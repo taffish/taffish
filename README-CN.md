@@ -12,9 +12,13 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 把脚本交给别人，对方就能从这行命令读出 FastQC 的版本（`0.12.1`）和 TAFFISH 的封装修订号（`r1`）。在命令名后加上 `--compile`，还能查看生成的 shell，看到它选用哪个容器镜像、把哪些参数传给 FastQC。至于这一步放在分析的什么位置、怎样与其他工具组合，仍由你的脚本决定。[为什么 TAFFISH 选择命令这一层](https://taffish.com/stories/positioning/)
 
+**阅读论文**：[*Bioinformatics*，2026](https://doi.org/10.1093/bioinformatics/btag825)
+
+---
+
 <a name="目录"></a>
 
-[工作原理](#taffish-如何工作) · [快速安装](#快速安装) · [离线安装](#本地或离线安装) · [试用 FastQC](#首次使用) · [更新与升级](#更新与升级) · [更多指南](#按需查阅)
+**本页导航**：[工作原理](#taffish-如何工作) · [快速安装](#快速安装) · [离线安装](#本地或离线安装) · [试用 FastQC](#首次使用) · [更新与升级](#更新与升级) · [更多指南](#按需查阅) · [论文与开源](#论文与开源)
 
 <a name="taffish-生态入口"></a>
 
@@ -169,6 +173,10 @@ FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 Fast
 | <a name="cli-人类语言"></a><a name="shell-自动补全"></a><a name="vim-语法高亮"></a>配置 shell 或 CLI 显示语言 | `taf config language zh` 或 `taf config language en`。[语言设置与语言包](docs/standards/zh-CN/localization.md) · [Shell 补全](completion/README.md) · [Vim 语法高亮](vim-highlight/README.md) |
 | <a name="mcp--ai-集成"></a>接入 AI 客户端 | [MCP 客户端配置](https://github.com/taffish/taffish-docs/blob/main/zh/mcp-clients.cn.md) · [MCP 工具与权限](docs/standards/zh-CN/mcp-interface-spec.md) |
 | <a name="从源码构建"></a>从源码构建或参与开发 | [源码构建](docs/dev/zh-CN/build-from-source.md) · [开发文档](docs/README.zh-CN.md) · [贡献指南](CONTRIBUTING.md) |
+
+## 论文与开源
+
+Kaiyuan Han et al. [TAFFISH: shell-native command-level reproducibility for bioinformatics](https://doi.org/10.1093/bioinformatics/btag825). *Bioinformatics*. 2026;42(12):btag825.
 
 <a name="许可证"></a>
 

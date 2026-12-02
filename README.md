@@ -12,9 +12,13 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 TAFFISH works at the level of a single command. Here, `0.12.1` identifies the FastQC version and `r1` the TAFFISH package revision. Add `--compile` immediately after the command name to inspect the generated shell, including the container image and the arguments passed to FastQC. Your analysis script still determines how this step fits into the rest of the workflow. [Why TAFFISH works at the command level](https://taffish.com/stories/positioning/)
 
+**Read the paper:** [*Bioinformatics*, 2026](https://doi.org/10.1093/bioinformatics/btag825)
+
+---
+
 <a name="table-of-contents"></a>
 
-[How it works](#how-taffish-works) · [Install](#quick-install) · [Install offline](#local-or-offline-install) · [Try FastQC](#first-run) · [Updates](#updates-and-upgrades) · [Guides](#guides)
+**On this page:** [How it works](#how-taffish-works) · [Install](#quick-install) · [Install offline](#local-or-offline-install) · [Try FastQC](#first-run) · [Updates](#updates-and-upgrades) · [Guides](#guides) · [Paper and license](#paper-and-open-source)
 
 <a name="taffish-ecosystem"></a>
 
@@ -169,6 +173,10 @@ Both Hub commands default to user scope. For system-installed apps, use `--syste
 | <a name="human-cli-language"></a><a name="shell-completion"></a><a name="vim-syntax-highlighting"></a>Configure my shell or CLI language | `taf config language en` or `taf config language zh`. [Language settings and packs](docs/standards/en/localization.md) · [Shell completion](completion/README.md) · [Vim syntax](vim-highlight/README.md) |
 | <a name="mcp--ai-integration"></a>Connect an AI client | [MCP client setup](https://github.com/taffish/taffish-docs/blob/main/en/mcp-clients.en.md) · [MCP tools and permissions](docs/standards/en/mcp-interface-spec.md) |
 | <a name="build-from-source"></a>Build or contribute to TAFFISH | [Build from source](docs/dev/en/build-from-source.md) · [Developer documentation](docs/README.en.md) · [Contributing](CONTRIBUTING.md) |
+
+## Paper and Open Source
+
+Kaiyuan Han et al. [TAFFISH: shell-native command-level reproducibility for bioinformatics](https://doi.org/10.1093/bioinformatics/btag825). *Bioinformatics*. 2026;42(12):btag825.
 
 <a name="license"></a>
 
