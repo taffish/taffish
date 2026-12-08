@@ -61,7 +61,10 @@ TAFFISH_LICENSE_TRANSACTION=
 TAFFISH_LICENSE_DEST=
 TAFFISH_LICENSE_PLACED=0
 TAFFISH_PLATFORM_ARCHIVE=
+TAFFISH_RAW_FALLBACK_URL=
+TAFFISH_RELEASE_MISSING=
 TAFFISH_ARCHIVE_PARTS=0
+TAFFISH_ARCHIVE_EXPECTED_SHA256=
 TAFFISH_ARCHIVE_SHA256=
 TAFFISH_ARCHIVE_VERIFICATION=
 TAFFISH_SHARE_OVERRIDE_ROOT=
@@ -287,13 +290,27 @@ taffish_normalize_target_arch() {
 taffish_try_download_file() {
     _taf_url=$1
     _taf_out=$2
-    rm -f "$_taf_out"
+    rm -f "$_taf_out" || taffish_die "failed to clear download destination: $_taf_out"
     if taffish_command_exists curl; then
-        if curl -fsSL \
-            --retry "$TAFFISH_INSTALL_RETRY" \
-            --connect-timeout "$TAFFISH_INSTALL_CONNECT_TIMEOUT" \
-            "$_taf_url" -o "$_taf_out"; then
+        set -- -fsSL --retry "$TAFFISH_INSTALL_RETRY" \
+            --connect-timeout "$TAFFISH_INSTALL_CONNECT_TIMEOUT" "$_taf_url" -o "$_taf_out"
+        if [ -n "$TAFFISH_RAW_FALLBACK_URL" ] && [ "$URL" != "$TAFFISH_RAW_FALLBACK_URL" ]; then
+            _taf_curl_status=0
+            # Capture only stderr, retaining normal stdout and the original diagnostic.
+            { _taf_curl_message=$(LC_ALL=C curl "$@" 2>&1 >&3) || _taf_curl_status=$?; } 3>&1
+            [ -z "$_taf_curl_message" ] || printf '%s\n' "$_taf_curl_message" >&2
+            [ "$_taf_curl_status" -ne 0 ] || return 0
+            _taf_download_error=curl:$_taf_curl_status
+            # 35 covers many TLS failures. Only a complete, unambiguous reset
+            # diagnostic is evidence that the Release connection was interrupted.
+            case "$_taf_curl_status:$_taf_curl_message" in
+                47:*|'35:curl: (35) Recv failure: Connection reset by peer')
+                    _taf_download_error='release-unavailable' ;;
+            esac
+        elif curl "$@"; then
             return 0
+        else
+            _taf_download_error=curl:$?
         fi
     elif taffish_command_exists wget; then
         if wget -q \
@@ -301,11 +318,21 @@ taffish_try_download_file() {
             --timeout "$TAFFISH_INSTALL_CONNECT_TIMEOUT" \
             -O "$_taf_out" "$_taf_url"; then
             return 0
+        else
+            _taf_download_error=wget:$?
         fi
     else
         taffish_die "curl or wget is required for download"
     fi
-    rm -f "$_taf_out"
+    rm -f "$_taf_out" || taffish_die "failed to clean up partial download: $_taf_out"
+    if [ -n "$TAFFISH_RAW_FALLBACK_URL" ]; then
+        # Only network/HTTP failures qualify. Local I/O, TLS trust and
+        # unrecognized downloader errors must not be treated as a missing asset.
+        case "$_taf_download_error" in
+            release-unavailable|curl:5|curl:6|curl:7|curl:16|curl:18|curl:22|curl:28|curl:52|curl:55|curl:56|curl:92|wget:4|wget:8) ;;
+            *) taffish_die "download failed ($_taf_download_error): $_taf_url" ;;
+        esac
+    fi
     return 1
 }
 
@@ -353,10 +380,9 @@ taffish_manifest_hash() {
     ' "$_taf_manifest"
 }
 
-taffish_verify_sha256_entry() {
+taffish_expected_sha256() {
     _taf_manifest=$1
     _taf_asset=$2
-    _taf_file=$3
 
     if _taf_expected=$(taffish_manifest_hash "$_taf_manifest" "$_taf_asset"); then
         :
@@ -374,12 +400,18 @@ taffish_verify_sha256_entry() {
     [ "${#_taf_expected}" -eq 64 ] || \
         taffish_die "invalid SHA256 length for $_taf_asset"
 
-    _taf_actual=$(taffish_sha256_file "$_taf_file")
-    _taf_expected=$(taffish_to_lower "$_taf_expected")
-    _taf_actual=$(taffish_to_lower "$_taf_actual")
-    [ "$_taf_expected" = "$_taf_actual" ] || \
-        taffish_die "SHA256 mismatch for $_taf_asset (expected $_taf_expected, got $_taf_actual)"
-    taffish_info "verified SHA256: $_taf_asset"
+    taffish_to_lower "$_taf_expected"
+}
+
+taffish_check_sha256() {
+    [ "$2" = "$3" ] || taffish_die "SHA256 mismatch for $1 (expected $2, got $3)"
+    taffish_info "verified SHA256: $1"
+}
+
+taffish_verify_sha256_entry() {
+    _taf_expected=$(taffish_expected_sha256 "$1" "$2") || exit 1
+    _taf_actual=$(taffish_sha256_file "$3") || exit 1
+    taffish_check_sha256 "$2" "$_taf_expected" "$_taf_actual"
 }
 
 # Transport metadata is untrusted. Only canonical, sequential names are accepted;
@@ -432,10 +464,8 @@ taffish_normalize_fingerprint() {
     printf '%s' "$1" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]'
 }
 
-taffish_verify_gpg_manifest() {
-    _taf_manifest=$1
-    _taf_signature=$2
-    _taf_key=$3
+taffish_prepare_gpg_key() {
+    _taf_key=$1
     taffish_command_exists gpg || taffish_die "gpg is required for --verify gpg"
     taffish_command_exists gpgv || taffish_die "gpgv is required for --verify gpg"
 
@@ -465,8 +495,11 @@ taffish_verify_gpg_manifest() {
     GNUPGHOME=$_taf_gnupg gpg --batch --no-autostart --yes --dearmor \
         --output "$_taf_keyring" "$_taf_key" >/dev/null 2>&1 || \
         taffish_die "failed to prepare isolated release verification keyring"
-    _taf_gpgv_status=$(gpgv --status-fd 1 --keyring "$_taf_keyring" \
-        "$_taf_signature" "$_taf_manifest" 2>/dev/null) || \
+}
+
+taffish_verify_manifest_signature() {
+    _taf_gpgv_status=$(gpgv --status-fd 1 --keyring "$TMPDIR_INSTALL/gnupg/release-key.gpg" \
+        "$2" "$1" 2>/dev/null) || \
         taffish_die "checksum manifest signature verification failed"
     _taf_validsig_count=$(printf '%s\n' "$_taf_gpgv_status" | \
         awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {count += 1} END {print count + 0}')
@@ -475,9 +508,14 @@ taffish_verify_gpg_manifest() {
     _taf_signer_fingerprint=$(printf '%s\n' "$_taf_gpgv_status" | \
         awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print $NF; exit}')
     _taf_signer_fingerprint=$(taffish_normalize_fingerprint "$_taf_signer_fingerprint")
-    [ "$_taf_signer_fingerprint" = "$_taf_expected_fingerprint" ] || \
-        taffish_die "checksum manifest signer fingerprint mismatch (expected $_taf_expected_fingerprint, got $_taf_signer_fingerprint)"
-    taffish_info "verified GPG signature: $_taf_expected_fingerprint"
+    [ "$_taf_signer_fingerprint" = "$TAFFISH_RELEASE_KEY_FINGERPRINT" ] || \
+        taffish_die "checksum manifest signer fingerprint mismatch (expected $TAFFISH_RELEASE_KEY_FINGERPRINT, got $_taf_signer_fingerprint)"
+    taffish_info "verified GPG signature: $TAFFISH_RELEASE_KEY_FINGERPRINT"
+}
+
+taffish_verify_gpg_manifest() {
+    taffish_prepare_gpg_key "$3"
+    taffish_verify_manifest_signature "$1" "$2"
 }
 
 taffish_official_raw_source_p() {
@@ -702,30 +740,103 @@ taffish_archive_sidecar() {
     fi
 }
 
-taffish_verify_platform_archive() {
-    if [ "$TAFFISH_INSTALL_VERIFY" != none ]; then
-        taffish_archive_sidecar ARCHIVE-SHA256SUMS || taffish_die "archive checksum manifest is unavailable"
-        _taf_outer_sig=
-        _taf_outer_key=
-        if [ "$TAFFISH_INSTALL_VERIFY" = gpg ] || [ "$TAFFISH_INSTALL_VERIFY" = auto ]; then
-            if taffish_archive_sidecar ARCHIVE-SHA256SUMS.asc; then
-                _taf_outer_sig=$TMPDIR_INSTALL/ARCHIVE-SHA256SUMS.asc
-            fi
-            if [ -n "$RELEASE_KEY_FILE" ]; then
-                cp "$RELEASE_KEY_FILE" "$TMPDIR_INSTALL/archive-key.asc" || taffish_die "failed to snapshot release key"
-                _taf_outer_key=$TMPDIR_INSTALL/archive-key.asc
-            elif [ -n "$RELEASE_KEY_URL" ]; then
-                taffish_download_file "$RELEASE_KEY_URL" "$TMPDIR_INSTALL/archive-key.asc"
-                _taf_outer_key=$TMPDIR_INSTALL/archive-key.asc
-            elif taffish_archive_sidecar TAFFISH-RELEASE-KEY.asc; then
-                _taf_outer_key=$TMPDIR_INSTALL/TAFFISH-RELEASE-KEY.asc
+taffish_prepare_archive_verification() {
+    TAFFISH_ARCHIVE_VERIFICATION=none
+    TAFFISH_ARCHIVE_EXPECTED_SHA256=
+    [ "$TAFFISH_INSTALL_VERIFY" != none ] || return 0
+    if ! taffish_archive_sidecar ARCHIVE-SHA256SUMS; then
+        if [ "$1" = release ]; then
+            TAFFISH_RELEASE_MISSING='ARCHIVE-SHA256SUMS'
+            return 0
+        fi
+        taffish_die "archive checksum manifest is unavailable"
+    fi
+    _taf_outer_manifest=$TMPDIR_INSTALL/ARCHIVE-SHA256SUMS
+    TAFFISH_ARCHIVE_EXPECTED_SHA256=$(taffish_expected_sha256 "$_taf_outer_manifest" "$TAFFISH_PLATFORM_ARCHIVE") || exit 1
+    TAFFISH_ARCHIVE_VERIFICATION=sha256
+    [ "$TAFFISH_INSTALL_VERIFY" != sha256 ] || return 0
+
+    _taf_outer_key=
+    if [ -n "$RELEASE_KEY_FILE" ]; then
+        cp "$RELEASE_KEY_FILE" "$TMPDIR_INSTALL/archive-key.asc" || taffish_die "failed to snapshot release key"
+        _taf_outer_key=$TMPDIR_INSTALL/archive-key.asc
+    elif [ -n "$RELEASE_KEY_URL" ]; then
+        taffish_download_file "$RELEASE_KEY_URL" "$TMPDIR_INSTALL/archive-key.asc"
+        _taf_outer_key=$TMPDIR_INSTALL/archive-key.asc
+    fi
+    _taf_auto_without_gpg=0
+    if [ "$TAFFISH_INSTALL_VERIFY" = auto ] &&
+       { ! taffish_command_exists gpg || ! taffish_command_exists gpgv; }; then
+        # The official online route needs only the checksum and the package here.
+        [ -z "$TAFFISH_RAW_FALLBACK_URL" ] || return 0
+        _taf_auto_without_gpg=1
+    fi
+    if [ -z "$_taf_outer_key" ] && taffish_archive_sidecar TAFFISH-RELEASE-KEY.asc; then
+        _taf_outer_key=$TMPDIR_INSTALL/TAFFISH-RELEASE-KEY.asc
+    fi
+
+    _taf_outer_sig=
+    if taffish_archive_sidecar ARCHIVE-SHA256SUMS.asc; then
+        _taf_outer_sig=$TMPDIR_INSTALL/ARCHIVE-SHA256SUMS.asc
+    fi
+    [ "$_taf_auto_without_gpg" = 0 ] || return 0
+    if [ -n "$_taf_outer_key" ] && { [ -n "$_taf_outer_sig" ] || [ -n "$TAFFISH_RAW_FALLBACK_URL" ]; }; then
+        taffish_prepare_gpg_key "$_taf_outer_key"
+    fi
+    if [ -n "$_taf_outer_key" ] && [ -n "$_taf_outer_sig" ]; then
+        taffish_verify_manifest_signature "$_taf_outer_manifest" "$_taf_outer_sig"
+        TAFFISH_ARCHIVE_VERIFICATION=gpg
+    elif [ "$1" = release ]; then
+        if [ -z "$_taf_outer_key" ]; then
+            TAFFISH_RELEASE_MISSING='TAFFISH-RELEASE-KEY.asc'
+        else
+            TAFFISH_RELEASE_MISSING='ARCHIVE-SHA256SUMS.asc'
+        fi
+    elif [ "$TAFFISH_INSTALL_VERIFY" = gpg ]; then
+        [ -n "$_taf_outer_sig" ] || taffish_die "--verify gpg requires a checksum signature"
+        taffish_die "--verify gpg requires a release key"
+    fi
+}
+
+taffish_check_archive_digest() {
+    TAFFISH_ARCHIVE_SHA256=$(taffish_sha256_file "$1") || exit 1
+    if [ -n "$TAFFISH_ARCHIVE_EXPECTED_SHA256" ]; then
+        taffish_check_sha256 "$TAFFISH_PLATFORM_ARCHIVE" "$TAFFISH_ARCHIVE_EXPECTED_SHA256" "$TAFFISH_ARCHIVE_SHA256"
+    fi
+}
+
+taffish_download_github_archive() {
+    if [ "$TAFFISH_INSTALL_VERIFY" = gpg ]; then
+        taffish_need_command gpg
+        taffish_need_command gpgv
+    fi
+    for _taf_channel in release raw; do
+        if [ "$_taf_channel" = raw ]; then
+            taffish_warn "Release asset unavailable ($TAFFISH_RELEASE_MISSING); trying same-tag GitHub raw"
+            URL=$TAFFISH_RAW_FALLBACK_URL
+        fi
+        TAFFISH_RELEASE_MISSING=
+        taffish_prepare_archive_verification "$_taf_channel"
+        # With a valid checksum entry, check the archive even if another
+        # asset was unavailable. A confirmed mismatch always stops the install.
+        if [ "$TAFFISH_RELEASE_MISSING" != ARCHIVE-SHA256SUMS ]; then
+            taffish_info "downloading $URL"
+            if taffish_try_download_file "$URL" "$1"; then
+                taffish_check_archive_digest "$1"
+            elif [ "$_taf_channel" = release ]; then
+                TAFFISH_RELEASE_MISSING=$TAFFISH_PLATFORM_ARCHIVE
+            else
+                taffish_die "download failed: $URL"
             fi
         fi
-        taffish_verify_payload "$TMPDIR_INSTALL/ARCHIVE-SHA256SUMS" "$_taf_outer_sig" "$_taf_outer_key" \
-            "$TAFFISH_PLATFORM_ARCHIVE" "$1"
-    fi
-    TAFFISH_ARCHIVE_VERIFICATION=$TAFFISH_INSTALL_VERIFICATION_LEVEL
-    TAFFISH_ARCHIVE_SHA256=$(taffish_sha256_file "$1")
+        if [ -z "$TAFFISH_RELEASE_MISSING" ]; then
+            case "$_taf_channel" in
+                release) taffish_info "platform package source: GitHub Release ($URL)" ;;
+                raw) taffish_info "platform package source: GitHub raw ($URL)" ;;
+            esac
+            return 0
+        fi
+    done
 }
 
 taffish_download_file() {
@@ -1077,6 +1188,9 @@ taffish_print_dry_run() {
     printf '  source tag        : %s\n' "$(taffish_version_tag)"
     if [ -n "$TAFFISH_PLATFORM_ARCHIVE" ]; then
         printf '  platform package  : %s\n' "${ARCHIVE:-$URL}"
+        if [ -n "$TAFFISH_RAW_FALLBACK_URL" ]; then
+            printf '  raw fallback      : %s\n' "$TAFFISH_RAW_FALLBACK_URL"
+        fi
     fi
     printf '  SIF cache policy  : %s\n' "$TAFFISH_INSTALL_EFFECTIVE_SIF_POLICY"
     printf '  verification      : %s\n' "$TAFFISH_INSTALL_VERIFY"
@@ -2097,7 +2211,7 @@ Options:
 EOF
     printf '  --version VERSION         Release version [%s]\n' "$DEFAULT_VERSION"
     cat <<'EOF'
-  --provider PROVIDER       Raw provider: github or gitee [@DEFAULT_PROVIDER@]
+  --provider PROVIDER       Download provider: github or gitee [@DEFAULT_PROVIDER@]
   --raw-base-url URL        Override raw base URL. It should point at a tag,
                             for example .../raw/v<version>
   --os OS                   Override target OS (darwin|macos|linux)
@@ -2151,6 +2265,9 @@ Release tarball layout:
   vim-highlight/
 
 Platform package URLs (0.12.0 and later):
+  Official GitHub online installs try https://github.com/taffish/taffish/releases/download/v<version>/<package>
+  first, then the same tag on raw if a required download is unavailable.
+  Checksum and signature failures stop the install.
   <fixed-tag raw base>/target/packages-<version>/taffish-<version>-darwin-arm64.tar.xz
   <fixed-tag raw base>/target/packages-<version>/taffish-<version>-linux-amd64.tar.gz
   For --archive or --url with these names, request the matching --version.
@@ -2391,6 +2508,10 @@ if [ -n "$ARCHIVE$URL" ] && [ -n "$SHARE_URL" ]; then
 fi
 if [ -n "$TAFFISH_PLATFORM_ARCHIVE" ] && [ -z "$ARCHIVE$URL" ]; then
     URL=$(taffish_raw_file_url "$(taffish_package_directory)/$TAFFISH_PLATFORM_ARCHIVE")
+    if [ "$TAFFISH_INSTALL_PROVIDER" = github ] && taffish_official_raw_source_p && [ -z "$SHARE_URL" ]; then
+        TAFFISH_RAW_FALLBACK_URL=$URL
+        URL="https://github.com/$REPO/releases/download/$(taffish_version_tag)/$TAFFISH_PLATFORM_ARCHIVE"
+    fi
     case "$TAFFISH_INSTALL_PROVIDER:$TAFFISH_PLATFORM_ARCHIVE" in
         gitee:*-darwin-arm64.tar.xz) TAFFISH_ARCHIVE_PARTS=1 ;;
     esac
@@ -2434,11 +2555,14 @@ if [ -n "$ARCHIVE" ] || [ -n "$URL" ]; then
             taffish_die "failed to snapshot local archive: $ARCHIVE"
     elif [ "$TAFFISH_ARCHIVE_PARTS" = 1 ]; then
         taffish_download_archive_parts "$URL" "$TARBALL"
+    elif [ -n "$TAFFISH_RAW_FALLBACK_URL" ]; then
+        taffish_download_github_archive "$TARBALL"
     else
         taffish_download_file "$URL" "$TARBALL"
     fi
-    if [ -n "$TAFFISH_PLATFORM_ARCHIVE" ]; then
-        taffish_verify_platform_archive "$TARBALL"
+    if [ -n "$TAFFISH_PLATFORM_ARCHIVE" ] && [ -z "$TAFFISH_RAW_FALLBACK_URL" ]; then
+        taffish_prepare_archive_verification default
+        taffish_check_archive_digest "$TARBALL"
     fi
     STAGE_PARENT=$TMPDIR_INSTALL/stage
     case "$TAFFISH_PLATFORM_ARCHIVE" in

@@ -8,7 +8,7 @@ This directory contains the POSIX `sh` installers for TAFFISH binary releases.
 
 - `install-taffish.template.sh`: canonical POSIX `sh` implementation.
 - `generate-installers.sh`: renders and checks the provider-specific scripts.
-- `install-taffish.sh`: GitHub/default raw installer.
+- `install-taffish.sh`: GitHub installer.
 - `install-taffish.gitee.sh`: Gitee/China raw installer.
 
 Do not edit the generated installers independently. Change the template and run:
@@ -20,10 +20,14 @@ install/generate-installers.sh --check
 
 ## Versioned downloads
 
-The **0.12.0** installers select one package for the host OS and architecture.
-Both providers use `target/packages-<version>/` under the requested `v<version>`
-tag for 0.12.0 and later. Selecting `--version 0.11.0` uses the individual
-programs and share files from that tag. [0.12.0 release notes](../docs/releases/v0.12.0.md)
+For **0.12.0 and later**, the installers select one package for the host OS and architecture.
+By default, the GitHub installer from `main` first tries the Release assets for the requested tag.
+If the package or a verification file required by the selected mode is unavailable there, it retries from
+`target/packages-<version>/` on the same GitHub tag. The log identifies the selected source.
+A checksum mismatch, invalid signature or incorrect key fingerprint stops installation.
+With the default `--verify auto` and no usable GPG tools, the official GitHub installer fetches the archive and its SHA-256 manifest. Use `--verify gpg` to require signatures.
+Gitee serves packages from `target/packages-<version>/` on the requested tag.
+Selecting `--version 0.11.0` uses the individual programs and share files from that tag. [0.12.0 release notes](../docs/releases/v0.12.0.md)
 
 | Platform | File in the tag | Extraction |
 | --- | --- | --- |
@@ -112,7 +116,7 @@ installs them as `$BIN_DIR/taf`, `$BIN_DIR/taffish`, and
 
 Verification defaults to `--verify auto`:
 
-- official GitHub/Gitee raw installs require a matching `SHA256SUMS` entry for
+- official GitHub and Gitee installs require a matching `SHA256SUMS` entry for
   every selected binary before any command is replaced;
 - when the signed manifest, release key, `gpg`, and `gpgv` are available, the
   installer also verifies the signature against the built-in TAFFISH release

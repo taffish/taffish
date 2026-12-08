@@ -22,6 +22,8 @@ PROVIDERS = {
     "github": ("install-taffish.sh", "https://raw.githubusercontent.com/taffish/taffish"),
     "gitee": ("install-taffish.gitee.sh", "https://gitee.com/taffish-org/taffish/raw"),
 }
+GITHUB_RELEASE = "https://github.com/taffish/taffish/releases/download"
+ARCHIVE_SIDECARS = ("ARCHIVE-SHA256SUMS", "ARCHIVE-SHA256SUMS.asc", "TAFFISH-RELEASE-KEY.asc")
 RUNTIME_FILES = {"darwin": "SBCL-NOTICES.txt", "linux": "LISPWORKS-RUNTIME.txt"}
 PART_SIZE = 8 * 1024 * 1024
 
@@ -129,16 +131,24 @@ url= out=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     https://*) url=$1; shift ;;
-    -o) out=$2; shift 2 ;;
+    -o|-O) out=$2; shift 2 ;;
     *) shift ;;
   esac
 done
 printf '%s\\n' "$url" >> "$REQUEST_LOG"
 case "$url" in
+  "$RELEASE_BASE"/*) source_file=$MIRROR/release/${url#"$RELEASE_BASE"/} ;;
   "$EXPECTED_BASE"/*) source_file=$MIRROR/${url#"$EXPECTED_BASE"/} ;;
-  *) exit 22 ;;
+  *) exit 2 ;;
 esac
-[ -f "$source_file" ] || exit 22
+if [ -f "$source_file.download-status" ]; then
+  printf 'partial download' > "$out"
+  if [ -f "$source_file.download-stderr" ]; then cat "$source_file.download-stderr" >&2; fi
+  exit "$(cat "$source_file.download-status")"
+fi
+if [ ! -f "$source_file" ]; then
+  case "$0" in */wget) exit 8 ;; *) exit 22 ;; esac
+fi
 case "$source_file" in
   *.part-ab)
     if [ -f "$MIRROR/interrupt-second" ]; then
@@ -149,11 +159,13 @@ esac
 cp "$source_file" "$out"
 """)
         curl.chmod(0o755)
+        (tools / "wget").symlink_to(curl)
 
     def setUp(self):
         self.case = Path(self.temp.name) / self._testMethodName
         self.case.mkdir()
         self.mirror = self.case / "mirror"
+        self.release_assets = self.mirror / "release/v0.12.0"
         self.checkout = self.mirror / "v0.12.0"
         self.install_dir = self.checkout / "install"
         self.install_dir.mkdir(parents=True)
@@ -220,6 +232,13 @@ cp "$source_file" "$out"
             self.sign(outer + (b"\n" if fault == "bad-outer-signature" else b"")))
         if fault == "missing-outer":
             manifest.unlink()
+        assets = self.mirror / "release" / ("v" + version)
+        assets.mkdir(parents=True, exist_ok=True)
+        for filename in (name, *ARCHIVE_SIDECARS):
+            if (directory / filename).is_file():
+                shutil.copyfile(directory / filename, assets / filename)
+            else:
+                (assets / filename).unlink(missing_ok=True)
         return name
 
     def write_parts(self, archive):
@@ -234,8 +253,10 @@ cp "$source_file" "$out"
         Path(str(archive) + ".parts").write_bytes(checksums(parts))
         return parts
 
-    def install(self, provider, osname, version, prefix, *extra, success=True, accept=True, terminal=None):
+    def install(self, provider, osname, version, prefix, *extra, success=True, accept=True, terminal=None,
+                raw_base=None, env_overrides=None):
         installer, base = PROVIDERS[provider]
+        base = raw_base or base
         log = self.case / "requests"
         log.write_text("")
         executions = self.case / "program-invocations"
@@ -243,8 +264,9 @@ cp "$source_file" "$out"
         base_env = {k: v for k, v in os.environ.items() if not k.startswith("TAFFISH_")}
         env = dict(base_env, HOME=str(self.case),
                    PATH=os.pathsep.join((str(self.case / "bin"), str(self.root / "bin"), os.environ["PATH"])),
-                   EXPECTED_BASE=base, MIRROR=str(self.mirror), REQUEST_LOG=str(log),
+                   EXPECTED_BASE=base, RELEASE_BASE=GITHUB_RELEASE, MIRROR=str(self.mirror), REQUEST_LOG=str(log),
                    PROGRAM_LOG=str(executions), RECEIPT_FAIL_ONCE=str(self.case / "receipt-failure"))
+        env.update(env_overrides or {})
         command = ["sh", str(self.install_dir / installer), "--prefix", str(prefix), "--version", version,
                    "--os", osname, "--arch", "arm64" if osname == "darwin" else "amd64",
                    "--retry", "0", "--config-profile", "none", "--no-doctor", *extra]
@@ -258,7 +280,10 @@ cp "$source_file" "$out"
             result = run_with_terminal(command, env, self.case, terminal)
         self.assertEqual(success, result.returncode == 0, result.stdout)
         requests = log.read_text().splitlines()
-        self.assertTrue(all(url.startswith(base + "/v" + version + "/") for url in requests), requests)
+        allowed = (base + "/v" + version + "/",)
+        if provider == "github" and version != "0.11.0":
+            allowed += (GITHUB_RELEASE + "/v" + version + "/",)
+        self.assertTrue(all(url.startswith(allowed) for url in requests), requests)
         return result.stdout, requests
 
     def test_default_provider_download_and_upgrade(self):
@@ -277,11 +302,13 @@ cp "$source_file" "$out"
                     output, requests = self.install(provider, osname, "0.12.0", prefix, "--verify", "gpg")
                     self.assertIn("update=ok", output)
                     directory_url = PROVIDERS[provider][1] + "/v0.12.0/target/packages-0.12.0/"
+                    if provider == "github":
+                        directory_url = GITHUB_RELEASE + "/v0.12.0/"
+                        self.assertIn("platform package source: GitHub Release", output)
                     payloads = (name + ".parts", name + ".part-aa") if (
                         provider == "gitee" and osname == "darwin") else (name,)
                     self.assertCountEqual(requests, [directory_url + asset for asset in
-                                          (*payloads, "ARCHIVE-SHA256SUMS", "ARCHIVE-SHA256SUMS.asc",
-                                           "TAFFISH-RELEASE-KEY.asc")])
+                                                     (*payloads, *ARCHIVE_SIDECARS)])
                     for statement in ('source_kind = "bundle"', 'verification = "gpg"',
                                       f'provider = "{provider}"', f'archive_asset = "{name}"'):
                         self.assertIn(statement, receipt.read_text())
@@ -291,6 +318,192 @@ cp "$source_file" "$out"
                         exe = prefix / "bin" / program
                         self.assertEqual(subprocess.check_output([exe, "--version"], text=True).split(),
                                          [program, "0.12.0"])
+
+    def test_github_release_availability_falls_back_to_one_raw_set(self):
+        version = "0.12.0"
+        name = self.release("linux")
+        prefix = self.case / "installed"
+        raw = PROVIDERS["github"][1] + "/v0.12.0/target/packages-0.12.0/"
+        release = GITHUB_RELEASE + "/v0.12.0/"
+        for filename, transfer_status in ((name, 22), (name, 18), *( (s, 22) for s in ARCHIVE_SIDECARS)):
+            with self.subTest(asset=filename, status=transfer_status):
+                marker = self.release_assets / (filename + ".download-status")
+                marker.write_text(str(transfer_status))
+                output, requests = self.install("github", "linux", version, prefix, "--verify", "gpg")
+                marker.unlink()
+                first_raw = next(i for i, url in enumerate(requests) if url.startswith(raw))
+                self.assertIn(release + filename, requests[:first_raw])
+                self.assertCountEqual(requests[first_raw:], [raw + s for s in (name, *ARCHIVE_SIDECARS)])
+                self.assertIn("trying same-tag GitHub raw", output)
+                self.assertIn("platform package source: GitHub raw", output)
+                self.assertIn('verification = "gpg"', (prefix / "share/taffish/install-receipt.toml").read_text())
+        # Both candidates lack the required archive. The prior installation must survive.
+        receipt = prefix / "share/taffish/install-receipt.toml"
+        before = receipt.read_bytes()
+        (self.release_assets / name).unlink()
+        (self.checkout / "target/packages-0.12.0" / name).unlink()
+        _, requests = self.install("github", "linux", version, prefix, success=False)
+        self.assertIn(release + name, requests)
+        self.assertIn(raw + name, requests)
+        self.assertEqual(receipt.read_bytes(), before)
+
+    def test_github_release_integrity_failures_never_fetch_raw(self):
+        name = self.release("linux")
+        prefix = self.case / "installed"
+        self.install("github", "linux", "0.12.0", prefix, "--local")
+        protected = [prefix / "share/taffish/install-receipt.toml", *(prefix / "bin" / n for n in PROGRAMS)]
+        before = {p: p.read_bytes() for p in protected}
+        raw_files = self.checkout / "target/packages-0.12.0"
+        good_files = {p.name: p.read_bytes() for p in raw_files.iterdir()}
+        for fault, expected in (
+                ("bad-archive", "SHA256 mismatch"), ("bad-outer-signature", "signature verification failed"),
+                ("bad-binary", "SHA256 mismatch"), ("bad-inner-signature", "signature verification failed"),
+                ("bad-key", "fingerprint mismatch"), ("bad-archive-missing-signature", "SHA256 mismatch"),
+                ("invalid-manifest-missing-signature", "has no entry")):
+            with self.subTest(fault=fault):
+                self.release("linux", fault=fault)
+                for filename, content in good_files.items():
+                    (raw_files / filename).write_bytes(content)
+                if fault == "bad-key":
+                    shutil.copyfile(ROOT / "test/installer/fixtures/untrusted-public-key.asc",
+                                    self.release_assets / ARCHIVE_SIDECARS[2])
+                if fault.endswith("-missing-signature"):
+                    (self.release_assets / ARCHIVE_SIDECARS[1]).unlink()
+                    bad_file = name if fault.startswith("bad-archive") else ARCHIVE_SIDECARS[0]
+                    (self.release_assets / bad_file).write_bytes(b"HTTP 200 but not the requested data")
+                for mode in ("auto", "gpg"):
+                    output, requests = self.install("github", "linux", "0.12.0", prefix,
+                                                    "--verify", mode, success=False)
+                    self.assertIn(expected, output)
+                    self.assertTrue(requests)
+                    self.assertTrue(all(r.startswith(GITHUB_RELEASE + "/") for r in requests), requests)
+                    self.assertEqual({p: p.read_bytes() for p in protected}, before)
+
+    def test_github_curl_redirect_and_handshake_failures(self):
+        name = self.release("linux")
+        prefix = self.case / "installed"
+        release = GITHUB_RELEASE + "/v0.12.0/"
+        raw = PROVIDERS["github"][1] + "/v0.12.0/target/packages-0.12.0/"
+        status_file = self.release_assets / (name + ".download-status")
+        stderr_file = self.release_assets / (name + ".download-stderr")
+        reset = "curl: (35) Recv failure: Connection reset by peer"
+        tls_error = "curl: (35) OpenSSL: error:0A000410:SSL routines::sslv3 alert handshake failure"
+        for status, diagnostic, fallback in (
+                (47, "curl: (47) Maximum (50) redirects followed", True),
+                (35, reset, True),
+                (35, tls_error, False),
+                (35, "", False),
+                (35, reset + "\n" + tls_error, False),
+                (35, tls_error + "\n" + reset, False),
+                (35, "curl: (35) error loading certificate file: /tmp/Connection reset by peer", False),
+                (60, "curl: (60) SSL certificate problem: certificate has expired", False)):
+            with self.subTest(status=status, diagnostic=diagnostic):
+                status_file.write_text(str(status))
+                stderr_file.write_text(diagnostic + "\n")
+                output, requests = self.install("github", "linux", "0.12.0", prefix,
+                                                "--verify", "gpg", success=fallback)
+                if diagnostic:
+                    self.assertIn(diagnostic.splitlines()[-1], output)
+                self.assertCountEqual([url for url in requests if url.startswith(release)],
+                                      [release + item for item in (*ARCHIVE_SIDECARS, name)])
+                raw_requests = [url for url in requests if url.startswith(raw)]
+                if fallback:
+                    self.assertCountEqual(raw_requests, [raw + item for item in (*ARCHIVE_SIDECARS, name)])
+                    self.assertIn("platform package source: GitHub raw", output)
+                    receipt = (prefix / "share/taffish/install-receipt.toml").read_text()
+                    self.assertIn('archive_verification = "gpg"', receipt)
+                else:
+                    self.assertEqual(raw_requests, [])
+
+    def test_github_auto_uses_existing_raw_verification_policy(self):
+        name = self.release("linux")
+        prefix = self.case / "installed"
+        raw_dir = self.checkout / "target/packages-0.12.0"
+        (self.release_assets / ARCHIVE_SIDECARS[1]).unlink()
+        (raw_dir / ARCHIVE_SIDECARS[1]).unlink()
+        raw = PROVIDERS["github"][1] + "/v0.12.0/target/packages-0.12.0/"
+        output, requests = self.install("github", "linux", "0.12.0", prefix)
+        self.assertIn("platform package source: GitHub raw", output)
+        self.assertIn(raw + name, requests)
+        receipt = (prefix / "share/taffish/install-receipt.toml").read_text()
+        self.assertIn('archive_verification = "sha256"', receipt)
+        self.assertIn('verification = "sha256"', receipt)
+        self.install("github", "linux", "0.12.0", prefix, "--verify", "gpg", success=False)
+        for mode, assets in (("none", [name]), ("sha256", [name, ARCHIVE_SIDECARS[0]])):
+            with self.subTest(mode=mode):
+                _, requests = self.install("github", "linux", "0.12.0", prefix, "--verify", mode)
+                self.assertCountEqual(requests, [GITHUB_RELEASE + "/v0.12.0/" + asset for asset in assets])
+
+    def test_github_custom_raw_sources_and_explicit_key(self):
+        self.release("linux")
+        prefix = self.case / "installed"
+        custom = "https://example.invalid/mirror"
+        fork = "https://raw.githubusercontent.com/fork/taffish"
+        for base, options, env in ((custom, ["--raw-base-url", custom + "/v0.12.0"], {}),
+                                   (custom, [], {"TAFFISH_INSTALL_RAW_BASE_URL": custom + "/v0.12.0"}),
+                                   (fork, ["--repo", "fork/taffish"], {})):
+            with self.subTest(base=base, options=options, env=env):
+                _, requests = self.install("github", "linux", "0.12.0", prefix, *options, raw_base=base,
+                                           env_overrides=env)
+                self.assertTrue(requests)
+                self.assertTrue(all(r.startswith(base + "/v0.12.0/") for r in requests), requests)
+        release = GITHUB_RELEASE + "/v0.12.0/"
+        for flag, key in (("--release-key-url", release + "absent-explicit-key.asc"),
+                          ("--release-key-file", str(self.case / "absent-explicit-key.asc"))):
+            with self.subTest(flag=flag):
+                _, requests = self.install("github", "linux", "0.12.0", prefix, flag, key, success=False)
+                self.assertTrue(all(r.startswith(release) for r in requests), requests)
+                self.assertNotIn(release + ARCHIVE_SIDECARS[2], requests)
+
+    def test_download_client_errors_and_auto_without_gpg(self):
+        # Give the installer ordinary shell utilities, one controlled downloader and no GPG tools.
+        name = self.release("linux")
+        for client, unavailable, local_error, tls_error in (("curl", 28, 23, 60), ("wget", 4, 3, 5)):
+            with self.subTest(client=client):
+                tools = self.case / client
+                tools.mkdir()
+                for tool in ("awk", "cat", "chmod", "cmp", "cp", "cut", "date", "dirname", "find", "grep",
+                             "gzip", "head", "id", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sh",
+                             "sha256sum", "shasum", "tar", "tr", "uname", "wc"):
+                    path = shutil.which(tool)
+                    if path:
+                        (tools / tool).symlink_to(path)
+                (tools / client).symlink_to(self.root / "bin" / client)
+                env = {"PATH": str(tools)}
+                prefix = self.case / ("installed-" + client)
+                marker = self.release_assets / (name + ".download-status")
+                release = GITHUB_RELEASE + "/v0.12.0/"
+                raw = PROVIDERS["github"][1] + "/v0.12.0/target/packages-0.12.0/"
+                raw_dir = self.checkout / "target/packages-0.12.0"
+                for directory in (self.release_assets, raw_dir):
+                    for optional_asset in ARCHIVE_SIDECARS[1:]:
+                        (directory / (optional_asset + ".download-status")).write_text(str(tls_error))
+                output, requests = self.install("github", "linux", "0.12.0", prefix, env_overrides=env)
+                self.assertIn("platform package source: GitHub Release", output)
+                self.assertEqual(requests, [release + ARCHIVE_SIDECARS[0], release + name])
+                receipt = (prefix / "share/taffish/install-receipt.toml").read_text()
+                self.assertIn('archive_verification = "sha256"', receipt)
+                self.assertIn('verification = "sha256"', receipt)
+                marker.write_text(str(unavailable))
+                output, requests = self.install("github", "linux", "0.12.0", prefix, env_overrides=env)
+                self.assertIn("platform package source: GitHub raw", output)
+                self.assertEqual(requests, [release + ARCHIVE_SIDECARS[0], release + name,
+                                            raw + ARCHIVE_SIDECARS[0], raw + name])
+                for status in (local_error, tls_error):
+                    marker.write_text(str(status))
+                    _, requests = self.install("github", "linux", "0.12.0", prefix, env_overrides=env, success=False)
+                    self.assertTrue(all(url.startswith(GITHUB_RELEASE + "/") for url in requests), requests)
+                marker.unlink()
+                _, requests = self.install("github", "linux", "0.12.0", prefix, "--verify", "gpg",
+                                           env_overrides=env, success=False)
+                self.assertEqual(requests, [])
+                for flag, key, expected in (
+                        ("--release-key-file", str(self.case / "absent-key.asc"), [release + ARCHIVE_SIDECARS[0]]),
+                        ("--release-key-url", release + "absent-key.asc",
+                         [release + ARCHIVE_SIDECARS[0], release + "absent-key.asc"])):
+                    _, requests = self.install("github", "linux", "0.12.0", prefix, flag, key,
+                                               env_overrides=env, success=False)
+                    self.assertEqual(requests, expected)
 
     def large_macos_release(self):
         # Incompressible data forces two actual 8 MiB transport chunks.
@@ -617,6 +830,12 @@ exec /bin/mv "$@"
             for provider in PROVIDERS:
                 output, requests = self.install(provider, "darwin", version, prefix, "--dry-run")
                 self.assertIn(f"/target/packages-{version}/taffish-{version}-darwin-arm64.tar.xz", output)
+                release_url = f"{GITHUB_RELEASE}/v{version}/taffish-{version}-darwin-arm64.tar.xz"
+                if provider == "github":
+                    self.assertIn(release_url, output)
+                    self.assertIn("raw fallback", output)
+                else:
+                    self.assertNotIn(GITHUB_RELEASE, output)
                 self.assertFalse(requests)
         self.assertFalse(prefix.exists())
 
@@ -630,7 +849,7 @@ exec /bin/mv "$@"
             if flag == "--archive":
                 self.assertFalse(requests)
             else:
-                self.assertIn(url, requests)
+                self.assertCountEqual(requests, [url, *(url.rsplit("/", 1)[0] + "/" + s for s in ARCHIVE_SIDECARS)])
             receipt = (prefix / "share/taffish/install-receipt.toml").read_text()
             self.assertIn('verification = "gpg"', receipt)
             self.assertIn(f'archive_sha256 = "{digest(local.read_bytes())}"', receipt)

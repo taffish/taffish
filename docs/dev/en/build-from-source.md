@@ -257,6 +257,8 @@ cd packages-0.12.0
 
 Publish the two archives, macOS `.parts` manifest and every listed `.part-*` file, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc` directly from `target/packages-<version>/` under the same tag on GitHub and Gitee. The signing helper stays local.
 
+Also attach the two complete platform archives, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc` to the GitHub Release for that tag. Verify that all five assets are downloadable and byte-identical to the tagged files. On each platform, install from the default GitHub source with `--verify gpg` and check that the log reports `GitHub Release` and both manifests pass signature verification.
+
 Once the release payload is staged in the checkout, run `bash test/ci-release-payloads.sh "$new_test_dir"` from the repository root on each platform, followed by `test/run-tests.sh --target-dir "$new_test_dir/target"`. Use a fresh test directory with an existing parent. Verify an upgrade from the published 0.11.0 on the same prefix, then check anonymous downloads from both tagged sources after publication. [Installer instructions](../../../install/README.md)
 
 ## Current Public API Boundary

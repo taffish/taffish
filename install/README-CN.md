@@ -8,7 +8,7 @@
 
 - `install-taffish.template.sh`：唯一 canonical POSIX `sh` 实现。
 - `generate-installers.sh`：生成并检查 provider-specific 脚本。
-- `install-taffish.sh`：GitHub/默认 raw 安装器。
+- `install-taffish.sh`：GitHub 安装器。
 - `install-taffish.gitee.sh`：Gitee/中国地区 raw 安装器。
 
 不要分别编辑两个生成脚本。修改模板后运行：
@@ -20,8 +20,11 @@ install/generate-installers.sh --check
 
 ## 按版本选择下载文件
 
-**0.12.0** 的两个安装器都按主机操作系统和架构选择一个平台包。从 0.12.0 起，GitHub 和 Gitee
-都从所选 `v<version>` 标签下的 `target/packages-<version>/` 提供下载。
+从 **0.12.0** 起，两个安装器都按主机操作系统和架构选择平台包。
+来自 `main` 的 GitHub 安装器默认优先从指定标签的官方 Release 获取附件。该来源的包或当前校验模式所需的文件无法取得时，
+安装器从 GitHub 同一标签的 `target/packages-<version>/` 重新获取，并在日志中显示最终来源。
+文件摘要、签名或公钥指纹校验失败时，安装立即停止。默认 `--verify auto` 在本机缺少 GPG 工具时，从官方 GitHub 获取完整包和 SHA-256 清单。需要强制验签时使用 `--verify gpg`。
+Gitee 通过所选标签的 `target/packages-<version>/` 提供下载。
 指定 `--version 0.11.0` 时，安装器从该标签逐个下载程序和配套文件。[0.12.0 发布说明（英文）](../docs/releases/v0.12.0.md)
 
 | 平台 | 标签内文件名 | 解包工具 |
@@ -104,7 +107,7 @@ vim-highlight/
 
 默认校验模式是 `--verify auto`：
 
-- 官方 GitHub/Gitee raw 安装必须在替换命令前，让每个选中二进制匹配
+- 官方 GitHub 和 Gitee 安装必须在替换命令前，让每个选中二进制匹配
   `SHA256SUMS` 中唯一的条目；
 - signed manifest、release key、`gpg` 和 `gpgv` 可用时，还会根据内置 TAFFISH
   release-key fingerprint 校验签名；

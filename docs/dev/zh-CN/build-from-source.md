@@ -254,6 +254,8 @@ cd packages-0.12.0
 
 直接从 `target/packages-<version>/` 收录两个压缩包、macOS `.parts` 清单及其列出的全部 `.part-*` 文件、`ARCHIVE-SHA256SUMS`、`ARCHIVE-SHA256SUMS.asc` 和 `TAFFISH-RELEASE-KEY.asc`，在 GitHub 和 Gitee 使用同一版本标签及目录。签名助手留在本地。
 
+在该标签的 GitHub Release 中同时上传两个平台完整包、`ARCHIVE-SHA256SUMS`、`ARCHIVE-SHA256SUMS.asc` 和 `TAFFISH-RELEASE-KEY.asc`。逐件确认这五个附件可下载且与标签内文件逐字节一致。两端分别从 GitHub 默认来源用 `--verify gpg` 安装，确认日志显示 `GitHub Release`，包外、包内两份清单均通过验签。
+
 发布载荷在候选工作树就位后，两平台分别从仓库根目录执行 `bash test/ci-release-payloads.sh "$new_test_dir"` 和 `test/run-tests.sh --target-dir "$new_test_dir/target"`。测试目录使用已有父目录下的新路径。核对同前缀从官方 0.11.0 原地升级，并在发布后测试两个固定标签入口的匿名下载。[安装器说明](../../../install/README-CN.md)
 
 ## 当前公开 API 边界
