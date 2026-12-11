@@ -2,7 +2,11 @@
 
 [English](README.md) · [简体中文](README-CN.md) · [Website](https://taffish.com/) · [Browse the Hub](https://taffish.github.io/)
 
-**Bring reproducibility back to the shell.** TAFFISH packages bioinformatics tools and lightweight workflows as versioned commands you can use in an existing shell script, HPC job or workflow.
+**Don’t just run it. Reproduce it.**
+
+TAFFISH brings reproducibility back to the shell by packaging bioinformatics
+tools and lightweight workflows as versioned commands. Install a specific
+version and use it in your existing shell scripts, HPC jobs, or workflow systems.
 
 For example, with the FastQC app installed, this line runs quality control on a FASTQ file in the current directory.
 

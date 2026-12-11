@@ -2,7 +2,10 @@
 
 [English](README.md) · [简体中文](README-CN.md) · [官网](https://taffish.com/) · [浏览 Hub](https://taffish.github.io/)
 
-**将可复现性带回 shell。** TAFFISH 把生物信息学工具和轻量流程封装成带版本的命令，可以直接用在已有的 shell 脚本、HPC 作业或工作流中。
+**Don’t just run it. Reproduce it.**
+
+TAFFISH 将可复现性带回 Shell。它将生物信息学工具和轻量流程封装成带版本的命令。
+安装指定版本后，即可在已有的 Shell 脚本、HPC 作业或工作流中使用。
 
 例如，安装 FastQC app 后，下面这行命令就能对当前目录中的 FASTQ 文件做质量检查。
 
