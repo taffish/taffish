@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use TAFFISH in your research, please cite the article below."
+type: software
+title: TAFFISH
+authors:
+  - given-names: Kaiyuan
+    family-names: Han
+repository-code: "https://github.com/taffish/taffish"
+url: "https://taffish.com/"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "TAFFISH: shell-native command-level reproducibility for bioinformatics"
+  authors:
+    - given-names: Kaiyuan
+      family-names: Han
+    - given-names: Ting
+      family-names: Wang
+    - given-names: Shishi
+      family-names: Yuan
+    - given-names: Caiyi
+      family-names: Ma
+    - given-names: Wei
+      family-names: Su
+    - given-names: Xiaolong
+      family-names: Li
+    - given-names: Kejun
+      family-names: Deng
+    - given-names: Hao
+      family-names: Lin
+    - given-names: Hao
+      family-names: Lyu
+  journal: Bioinformatics
+  year: 2026
+  volume: 42
+  issue: 12
+  start: btag825
+  doi: 10.1093/bioinformatics/btag825
+  url: "https://doi.org/10.1093/bioinformatics/btag825"
