@@ -136,7 +136,8 @@
 
 (defun %compiler-context (arguments args &optional source-path)
   (let* ((user (han.os:current-user))
-         (home (or (han.os:home-directory)
+         (home (or (let ((name (han.os:home-directory)))
+                     (and name (han.host:native-namestring (pathname name))))
                    (han.host:getenv "HOME")
                    (%fallback-homedir user)))
          (backend (%resolve-compiler-backend
@@ -161,6 +162,17 @@
             :column (taffish.core:taffish-error-column condition)
             :source-string (taffish.core:taffish-error-source-string condition))
       (list :message (format nil "~A" condition))))
+
+(defun %compiler-failure (condition &rest details)
+  ;; Preserve the full structured error. Keep the text-only diagnostic short.
+  (let* ((problem (%compiler-condition-plist condition))
+         (message (getf problem :message))
+         (limit 320))
+    (%tool-success
+     (format nil "TAF compilation failed. No shell generated. ~A~A"
+             (subseq message 0 (min limit (length message)))
+             (if (> (length message) limit) "..." ""))
+     (list* :ok nil :error problem details))))
 
 (defun %line-kind-keyword (kind)
   (cond
@@ -240,31 +252,40 @@
                    (%compiler-string-prefix-p "taf-app:" (getf block :tag)))
                  blocks))
 
-(defun %taf-call-lines (source)
-  (let ((items nil)
-        (line-number 1)
-        (start 0)
-        (len (length source)))
-    (labels ((emit (end)
-               (let ((line (subseq source start end)))
-                 (when (%substring-present-p "[[taf:" line)
-                   (push (list :line line-number
-                               :text line)
-                         items)))))
-      (loop for i from 0 below len do
-        (when (char= (char source i) #\Newline)
-          (emit i)
-          (incf line-number)
-          (setf start (1+ i))))
-      (emit len))
-    (nreverse items)))
+(defun %taf-call-lines (program steps)
+  ;; Preserve one summary per original code line, even for a pipeline.
+  (let ((numbers (make-hash-table)))
+    (loop for step across steps do (setf (gethash (getf step :line) numbers) t))
+    (loop for line in (taffish.core:taf-program-lines program)
+          for n = (taffish.core:taf-line-line-number line)
+          when (gethash n numbers)
+            collect (list :line n :text (taffish.core:taf-line-raw-string line)))))
 
-(defun %taffish-source-summary (source program)
+(defun %flow-selection (steps args)
+  (let ((id (gethash "step" args)) (scope (gethash "scope" args "user"))
+        (entry (gethash "entry" args)) (scenario (gethash "scenario" args)))
+    (unless (and (typep id '(integer 1 *)) (<= id (length steps))
+                 (member scope '("user" "system") :test #'equal)
+                 (or (not entry) (stringp entry)) (or (not scenario) (stringp scenario)))
+      (error "Select a valid step number and local scope from the source summary."))
+    (taf.core:flow-step-help (aref steps (1- id))
+                             :scope (if (equal scope "user") :user :system)
+                             :entry entry :scenario scenario)))
+
+(defun %taffish-source-summary (source program &optional args)
   (let* ((lines (taffish.core:taf-program-lines program))
          (blocks (%program-blocks-summary program))
          (containers (%container-blocks-summary blocks))
          (taf-app-tags (%taf-app-blocks-summary blocks))
-         (taf-calls (%taf-call-lines source)))
+         (flow (taffish.core:analyze-taf-flow program))
+         (steps (getf flow :steps))
+         (taf-calls (%taf-call-lines program steps)))
+    (when (plusp (length steps))
+      (setf (getf flow :notice)
+            "Static source only. No runtime transfer observed. A later stdin file redirect overrides a pipe into that step."))
+    (when (and args (some (lambda (k) (nth-value 1 (gethash k args)))
+                          '("step" "entry" "scenario")))
+      (setf (getf flow :child) (%flow-selection steps args)))
     (list :ok t
           :bytes (length source)
           :line-kinds (%line-kind-counts lines)
@@ -272,8 +293,17 @@
           :blocks blocks
           :containers containers
           :taf-app-tags taf-app-tags
+          :flow flow
           :taf-calls taf-calls
           :uses-taf-app (or taf-app-tags taf-calls))))
+
+(defun %source-summary-result (summary)
+  (let ((flow (getf summary :flow)))
+    (%tool-success
+     (format nil "TAF source contains ~D declared argument(s) and ~D App step(s). ~A"
+             (length (getf summary :args)) (length (getf flow :steps))
+             (or (getf flow :notice) "Static source only. Nothing ran."))
+     summary)))
 
 (defun %parse-taffish-source (source)
   (taffish.core:parse-taf source))
@@ -304,14 +334,11 @@
             (%compile-taffish-source source arguments)
           (declare (ignore shell))
           (%tool-success
-           "TAF source is valid."
+           "TAF source compiled. Nothing ran."
            (list :ok t
                  :summary (%taffish-source-summary source program))))
       (error (c)
-        (%tool-success
-         "TAF source is invalid."
-         (list :ok nil
-               :error (%compiler-condition-plist c)))))))
+        (%compiler-failure c)))))
 
 (defun %call-taffish-compile-source (arguments)
   (let ((source (%ensure-taf-source-size
@@ -319,7 +346,7 @@
     (multiple-value-bind (shell program)
         (%compile-taffish-source source arguments)
       (%tool-success
-       "Compiled TAF source to shell code."
+       "TAF source compiled. See structuredContent.shell for the preview. Nothing ran."
        (list :ok t
              :shell shell
              :bytes (length shell)
@@ -329,9 +356,7 @@
   (let* ((source (%ensure-taf-source-size
                   (%required-json-string arguments "source")))
          (program (%parse-taffish-source source)))
-    (%tool-success
-     "Summarized TAF source."
-     (%taffish-source-summary source program))))
+    (%source-summary-result (%taffish-source-summary source program arguments))))
 
 (defun %call-taffish-validate-file (arguments)
   (multiple-value-bind (source file)
@@ -341,16 +366,12 @@
             (%compile-taffish-source source arguments file)
           (declare (ignore shell))
           (%tool-success
-           "TAF file is valid."
+           "TAF file compiled. Nothing ran."
            (list :ok t
                  :path (han.path:->namestring file)
                  :summary (%taffish-source-summary source program))))
       (error (c)
-        (%tool-success
-         "TAF file is invalid."
-         (list :ok nil
-               :path (han.path:->namestring file)
-               :error (%compiler-condition-plist c)))))))
+        (%compiler-failure c :path (han.path:->namestring file))))))
 
 (defun %call-taffish-compile-file (arguments)
   (multiple-value-bind (source file)
@@ -358,7 +379,7 @@
     (multiple-value-bind (shell program)
         (%compile-taffish-source source arguments file)
       (%tool-success
-       "Compiled TAF file to shell code."
+       "TAF file compiled. See structuredContent.shell for the preview. Nothing ran."
        (list :ok t
              :path (han.path:->namestring file)
              :shell shell
@@ -369,7 +390,6 @@
   (multiple-value-bind (source file)
       (%read-taf-source-file (%required-json-string arguments "path"))
     (let ((program (%parse-taffish-source source)))
-      (%tool-success
-       "Summarized TAF file."
+      (%source-summary-result
        (append (list :path (han.path:->namestring file))
-               (%taffish-source-summary source program))))))
+               (%taffish-source-summary source program arguments))))))

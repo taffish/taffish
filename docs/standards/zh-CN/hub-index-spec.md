@@ -9,7 +9,7 @@
 | `schema_version`、`packages`、`commands` | Draft v0.2 稳定 | 消费端命令已经依赖这些字段。 |
 | package entry 与 version record | Draft v0.2 已运行 | 公开 Hub 的 index 生产端与本地消费端都在使用这些记录。 |
 | dependencies | Draft v0.2 半稳定 | 已实现递归安装和循环检测；复杂多版本生态仍需持续验证。 |
-| 多源镜像 | 当前实现 | 通过 config source rewrite 实现，不属于 index schema 的直接职责。 |
+| 多源镜像 | 当前实现 | 配置决定索引地址和 Git 来源改写。参数库站点取决于实际选中的索引地址。 |
 
 ## 文件格式
 
@@ -23,7 +23,7 @@ hub index 是 JSON object，顶层必须包含：
 }
 ```
 
-`taf update` 对下载内容只做轻量检查，但 `taf info/search/list/install` 会解析 JSON 并检查 schema。
+`taf update` 替换当前索引前，要求内容是单份 UTF-8 JSON 文档，符合上面的 schema 和对象类型要求。任意层级的重复键都会被拒绝，包括转义解码后相同的键名。
 
 ## 顶层字段
 
@@ -32,8 +32,25 @@ hub index 是 JSON object，顶层必须包含：
 | `schema_version` | string | 是 | 必须是 `taffish.index/v1`。 |
 | `packages` | object | 是 | package name 到 package entry 的映射。 |
 | `commands` | object | 是 | command name 到 command entry 的映射。 |
+| `interface_catalog` | object | 否 | `manifest_url` 指定一份获准采用的参数库快照。 |
 
 可以添加额外顶层字段，但消费端不能依赖未规范字段。
+
+## 可选的 interface 参数库
+
+`interface_catalog.manifest_url` 必须是符合下列格式的字符串。
+
+```text
+https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<YYYY-MM-DD.N>/snapshot.json
+```
+
+`<commit>` 为 40 位小写十六进制 Git 提交号。日期必须有效，`N` 为无前导零的正整数。不接受分支、标签、其他主机、查询串或片段。索引决定采用哪份快照。线上内容依赖所选官方站点和 HTTPS 的可信性，这个字段不提供独立的清单签名。
+
+当 `locations_version: 1` 时，按 ZIP 和 App 来源表各自 `source` 声明的提交、路径取件。两者须来自同一提交和发布目录，可以复用早期快照的文件。分片表可使用同目录的另一提交。仅未声明 `locations_version` 的旧清单按清单所在的提交和目录取件。
+
+每条记录都要与独立来源表和 `packages[app].versions[version_id]` 核对仓库、App 名、含 `-rN` 的完整包装版本、命令和源码提交。描述修订号与包装修订号分别记录。参数库可以只覆盖部分索引版本，但任一条记录不一致都会阻止新快照启用。
+
+新建和修订描述使用 [`help-v1`](taffish-project-spec.md#app-参数描述)。参数库读取器仍接受旧条目的 `help-v1-draft5`。库条目、已批准的审核记录与 CWL 原文所标明的 profile 和描述修订号须一致，原文须按自身 profile 通过 `ready` 检查。保留旧原文，迁移时提高描述修订号。
 
 ## package entry
 
@@ -319,11 +336,24 @@ exact artifact name 形如：
 2. `file://` URL。
 3. `http://` 或 `https://` URL。
 
-更新后应写入：
+CLI 先保存索引快照，再原子替换当前索引。
 
 ```text
 <home>/index/current.json
 <home>/index/snapshots/index-<timestamp>.json
 ```
 
-index 下载失败通常应提示网络或代理问题，并允许用户通过 `taf update --url <INDEX-URL>` 或 `TAFFISH_INDEX_URL` 指定来源。
+可通过 `taf update --url <INDEX-URL>` 或 `TAFFISH_INDEX_URL` 指定来源。参数库取件方式由实际选中的索引来源决定。
+
+| 索引来源 | 参数库来源 |
+| --- | --- |
+| 官方 GitHub | 从 GitHub 取清单、来源表和完整 ZIP。 |
+| 官方 Gitee | 从清单开始全程使用 Gitee。有分片时逐片校验并重组，否则取整包。失败时不会自动切到 GitHub。 |
+| 本地路径或 `file://` | 只读索引所在目录下的 `interface-catalog/<commit>/<path>`。优先取整包，整包缺失时才使用已声明的分片。 |
+| 其他 HTTP(S) 地址 | 只更新索引。遇到参数库指针时给出警告，不发起额外请求。 |
+
+索引失败时退出码为 1，保留原索引。索引更新成功时退出码为 0，即使可选参数库更新失败也一样。此时 CLI 向 stderr 发出警告，保留原库指针。缺少 `interface_catalog` 时静默跳过这一步。两套独立缓存见 [home 布局](system-home-spec.md)。
+
+采用缓存描述前，客户端会核对当前 Index 的来源。GitHub 和 Gitee 同属官方来源，本地文件单独归类，其他网络来源不能授权采用。跨来源同步失败时保留原库和已安装副本，待选定来源同步成功后再补齐。每份 CWL 在解压前按 32 MiB 上限检查。
+
+每个来源类别分别保留已采用清单地址的首个已验证 SHA-256，并跨快照保留每个完整发布身份、描述修订对应的 CWL 原文摘要。允许旧修订以相同原文重新出现。摘要冲突时保留当前库指针。归档丢失后可以在相同摘要约束下重新获取。

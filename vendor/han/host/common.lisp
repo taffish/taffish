@@ -19,8 +19,8 @@
              (if (zerop code) 1 code)))
     (ignore-errors (finish-output *error-output*))))
 
-(defmacro %with-cli-error-boundary ((prefix) &body body)
-  "Internal boundary for executable entry points, not library operations."
+(defmacro with-cli-error-boundary ((prefix) &body body)
+  "Run an executable entry point. Report unhandled errors to stderr and exit 1."
   `(let ((*cli-error-prefix* ,prefix))
      (handler-case
          #+ccl (%call-with-ccl-cli-interrupt (lambda () ,@body))
@@ -34,6 +34,10 @@
        (error (condition)
          (%report-cli-error *cli-error-prefix* condition)
          (quit 1)))))
+
+;; Retain the original entry point for programs vendoring Han 0.4.x.
+(defmacro %with-cli-error-boundary ((prefix) &body body)
+  (list* 'with-cli-error-boundary (list prefix) body))
 
 (defun %call-with-character-output-string (function)
   "Call FUNCTION with an output stream backed by a full CHARACTER string."
@@ -127,7 +131,16 @@ Signal an error if the pathname host cannot represent those levels."
   (let ((p (%->pathname x)))
     (if (and (null (pathname-name p)) (null (pathname-type p)))
         p
-        (let ((file (unless (%directory-pathname-p p) (file-namestring p))))
+        ;; A physical component already has the representation MAKE-PATHNAME
+        ;; needs. FILE-NAMESTRING can add escapes that name a different sibling.
+        (let* ((name (pathname-name p))
+               (type (pathname-type p))
+               (file (cond ((%directory-pathname-p p) nil)
+                           ((or (typep p 'logical-pathname) (not (stringp name)))
+                            (file-namestring p))
+                           ((member type '(nil :unspecific)) name)
+                           ((stringp type) (concatenate 'string name "." type))
+                           (t (file-namestring p)))))
           (make-pathname
            :directory (if (plusp (length file))
                           (append (pathname-directory-list p) (list file))
@@ -159,42 +172,75 @@ Signal an error if the pathname host cannot represent those levels."
             (error condition)))))
     file))
 
-#-(and ecl unicode (or darwin linux))
-(defun %prepare-native-file (path)
-  ;; String inputs come from OS interfaces such as argv and environment
-  ;; variables. Do not parse their metacharacters as CL pathname patterns.
-  (let ((file (etypecase path
-                (pathname path)
-                (string (%literal-file-pathname path)))))
-    (%ensure-parent-directories-for-file file)))
+(define-condition %native-path-error (file-error)
+  ((detail :initarg :detail :reader %native-path-detail))
+  (:report (lambda (condition stream)
+             (format stream "Cannot use ~S as a native path: ~A"
+                     (file-error-pathname condition) (%native-path-detail condition)))))
+
+(defun %native-path-error (path detail)
+  (error '%native-path-error :pathname path :detail detail))
+
+(defun %valid-file-name-p (name)
+  (and (stringp name) (plusp (length name)) (not (find (code-char 0) name))
+       (every #'char-unicode-scalar name)))
+
+(defun %physical-name (path)
+  #+sbcl (sb-ext:native-namestring path)
+  #+ccl (ccl:native-translated-namestring path)
+  #+lispworks (sys:remove-namestring-escape-chars (namestring path))
+  #-(or sbcl ccl lispworks) (namestring path))
+
+(defun native-namestring (path)
+  "Return a literal Unix path string or the native spelling of a physical pathname."
+  (let ((name
+          (etypecase path
+            (string path)
+            (pathname
+             (when (or (typep path 'logical-pathname) (wild-pathname-p path))
+               (%native-path-error path "expected a concrete physical pathname"))
+             (or (ignore-errors (%physical-name path))
+                 (and (eq (pathname-type path) :unspecific)
+                      (stringp (pathname-name path))
+                      (ignore-errors (%physical-name (make-pathname :type nil :defaults path)))))))))
+    (unless (%valid-file-name-p name)
+      (%native-path-error path "expected a nonempty UTF-8 filename without NUL"))
+    name))
 
 (defun %native-open-name (path)
-  (etypecase path
-    (string path)
-    (pathname #+ccl (ccl:native-translated-namestring path)
-              #-ccl (namestring path))))
+  (native-namestring path))
 
-(define-condition %replacement-file-error (file-error)
-  ((reason :initarg :reason :reader %replacement-error-reason))
+#-(and ecl unicode (or darwin linux))
+(defun %prepare-native-file (path)
+  ;; Relative open(2) names use the process directory, even if a caller
+  ;; rebound *DEFAULT-PATHNAME-DEFAULTS* for other Lisp I/O.
+  (let* ((*default-pathname-defaults* #p"")
+         (name (native-namestring path))
+         (file (if (pathnamep path) path (%literal-file-pathname name))))
+    (%ensure-parent-directories-for-file file)))
+
+(define-condition atomic-replacement-error (file-error)
+  ((reason :initarg :reason :reader atomic-replacement-error-reason)
+   (detail :initarg :detail :reader %replacement-detail))
   (:report (lambda (condition stream)
              (format stream "Atomic file replacement failed for ~S: ~A"
-                     (file-error-pathname condition)
-                     (%replacement-error-reason condition)))))
+                     (file-error-pathname condition) (%replacement-detail condition)))))
+
+(defun %replacement-failure (name reason message &rest arguments)
+  (error 'atomic-replacement-error :pathname name :reason reason
+         :detail (apply #'format nil message arguments)))
 
 (defun %replacement-file-id (name allow-missing)
   (check-type name string)
-  (when (or (zerop (length name)) (find (code-char 0) name)
-            (find-if-not #'char-unicode-scalar name))
-    (error '%replacement-file-error :pathname name
-           :reason "expected a nonempty UTF-8 filename without NUL"))
+  (unless (%valid-file-name-p name)
+    (%replacement-failure name :invalid-path "expected a nonempty UTF-8 filename without NUL"))
   (multiple-value-bind (mode device inode) (%literal-file-stat name)
     ;; Backends return a negative errno or the mode from lstat(2).
     (cond ((and allow-missing (= mode -2)) (values nil nil)) ; ENOENT
           ((minusp mode)
-           (error '%replacement-file-error :pathname name
-                  :reason (format nil "cannot inspect file (errno ~D)" (- mode))))
+           (%replacement-failure name :inspect "cannot inspect file (errno ~D)" (- mode)))
           ((/= #o100000 (logand mode #o170000))
-           (error '%replacement-file-error :pathname name :reason "expected a regular file"))
+           (%replacement-failure name :not-regular "expected a regular file"))
           (t (values device inode)))))
 
 (defun atomic-replace-file (source target)
@@ -207,15 +253,27 @@ must control concurrent changes to the two directory entries."
     (multiple-value-bind (target-device target-inode) (%replacement-file-id target t)
       (when (and (eql source-device target-device) (eql source-inode target-inode))
         ;; POSIX rename would silently succeed without removing the source.
-        (error '%replacement-file-error :pathname target :reason "source and target are the same file"))
+        (%replacement-failure target :same-file "source and target are the same file"))
       (let ((errno (%literal-rename-errno source target)))
         (unless (zerop errno)
-          (error '%replacement-file-error :pathname target
-                 :reason (format nil "rename from ~S failed (errno ~D)" source errno))))
+          (%replacement-failure target (if (= errno 18) :cross-device :rename) ; EXDEV
+                                "rename from ~S failed (errno ~D)" source errno)))
       t))
   #-(and (or sbcl lispworks (and ccl 64-bit-target) (and ecl unicode)) (or darwin macosx linux))
   (error "Atomic file replacement is unsupported on ~A/~A (~S to ~S)."
          (lisp-implementation-type) (software-type) source target))
+
+(define-condition file-lock-error (simple-error)
+  ((path :initarg :path :reader file-lock-error-path)
+   (operation :initarg :operation :reader file-lock-error-operation)
+   (errno :initarg :errno :initform nil :reader file-lock-error-errno)))
+
+(define-condition file-lock-timeout (file-lock-error) ())
+
+(defun %lock-failure (path operation errno message &rest arguments)
+  (error (if (eq operation :timeout) 'file-lock-timeout 'file-lock-error)
+         :path path :operation operation :errno errno
+         :format-control message :format-arguments arguments))
 
 (defun call-with-exclusive-file-lock (lock-path function &key (timeout 5))
   "Call FUNCTION with no arguments while holding an exclusive flock on LOCK-PATH.
@@ -231,7 +289,8 @@ signaling an error. Zero makes a single nonblocking attempt."
                 #+linux (logior 1 #o100 #o4000 #o2000000)))
     (multiple-value-bind (fd open-error) (%open-lock-file (%native-open-name lock-path) flags)
       (unless fd
-        (error "Cannot open lock file ~A (errno ~D)." file open-error))
+        (%lock-failure lock-path :open open-error
+                       "Cannot open lock file ~A (errno ~D)." file open-error))
       (unwind-protect
            (loop with deadline = (+ (get-internal-real-time)
                                     (ceiling (* timeout internal-time-units-per-second)))
@@ -239,10 +298,10 @@ signaling an error. Zero makes a single nonblocking attempt."
                  when (null errno) return (funcall function)
                  ;; EINTR or EWOULDBLOCK can be retried until the deadline.
                  unless (member errno '(4 #+(or darwin macosx) 35 #+linux 11))
-                   do (error "Cannot lock ~A (errno ~D)." file errno)
+                   do (%lock-failure lock-path :lock errno "Cannot lock ~A (errno ~D)." file errno)
                  do (let ((remaining (- deadline (get-internal-real-time))))
                       (when (<= remaining 0)
-                        (error "Timed out waiting for lock ~A." file))
+                        (%lock-failure lock-path :timeout nil "Timed out waiting for lock ~A." file))
                       (sleep (min 1/100 (/ remaining internal-time-units-per-second)))))
         (%close-lock-file fd))))
   #-(and (or sbcl lispworks (and ccl 64-bit-target) (and ecl unicode)) (or darwin macosx linux))
@@ -277,15 +336,30 @@ signaling an error. Zero makes a single nonblocking attempt."
          (%probe-directory-found-p dir found)
          (%directory-pathname found))))
 
-(defun home-directory ()
-  "Return the namestring of an existing home directory, or NIL.
-Try HOME first, then the implementation's user home directory."
+(defun %environment-directory (raw)
+  ;; Append the slash before parsing, so a final component cannot become
+  ;; a filename pattern. Never silently probe a differently spelled sibling.
+  (when (plusp (length raw))
+    (let ((dir (%literal-file-pathname
+                (if (char= (char raw (1- (length raw))) #\/)
+                    raw
+                    (concatenate 'string raw "/")))))
+      (when (or (typep dir 'logical-pathname) (wild-pathname-p dir))
+        (%native-path-error raw "environment directory requires a concrete physical pathname"))
+      dir)))
+
+(defun %home-directory (raw)
   (flet ((existing-directory (path)
            (when (or (stringp path) (pathnamep path))
              (let ((dir (directory-exists-p path)))
                (when dir (namestring dir))))))
-    (or (existing-directory (getenv "HOME"))
+    (or (existing-directory (%environment-directory raw))
         (existing-directory (ignore-errors (user-homedir-pathname))))))
+
+(defun home-directory ()
+  "Return the CL namestring of an existing home directory, or NIL.
+Try nonempty HOME as a literal Unix path, then the Lisp user home directory."
+  (%home-directory (getenv "HOME")))
 
 (defun %directory-entry-wildcard (directory)
   (make-pathname :name :wild
@@ -400,6 +474,18 @@ Try HOME first, then the implementation's user home directory."
     "/opt/homebrew/bin" "/opt/local/bin")
   "Unix directories searched after the entries in PATH.")
 
+#-(or sbcl lispworks (and ccl 64-bit-target (or darwin linux)))
+(defun %literal-file-pathname (path)
+  (pathname path))
+
+(defun %program-file (program &optional directory)
+  ;; PATH entries and command names are native strings. Parsing either as
+  ;; a CL pattern can miss a literal file (for example, tool[1] on SBCL).
+  (ignore-errors
+    (let* ((path (if (pathnamep program) program (%literal-file-pathname program)))
+           (file (file-exists-p (if directory (merge-pathnames path directory) path))))
+      (when file (native-namestring file)))))
+
 (defun %find-executable (program &key all)
   (let ((search-dirs (append
                       (let ((path (getenv "PATH")))
@@ -408,12 +494,14 @@ Try HOME first, then the implementation's user home directory."
                       *default-executable-search-paths*))
         (matches '()))
     (dolist (entry search-dirs)
-      (let* ((dir (directory-exists-p (if (string= entry "") "." entry)))
-             (file (and dir (file-exists-p (merge-pathnames program dir)))))
+      (let* ((name (cond ((zerop (length entry)) "./")
+                         ((char= #\/ (char entry (1- (length entry)))) entry)
+                         (t (concatenate 'string entry "/"))))
+             (dir (ignore-errors (directory-exists-p (%literal-file-pathname name))))
+             (file (and dir (%program-file program dir))))
         (when file
-          (unless all
-            (return-from %find-executable (namestring file)))
-          (pushnew (namestring file) matches :test #'string=))))
+          (unless all (return-from %find-executable file))
+          (pushnew file matches :test #'string=))))
     (when matches (values-list (nreverse matches)))))
 
 (defun find-executable (program)
@@ -422,8 +510,8 @@ A path containing a slash or backslash is tried directly first. Otherwise
 search PATH, then the Unix fallback directories. Only file existence is tested."
   (when (and (stringp program) (plusp (length program)))
     (when (or (find #\/ program) (find #\\ program))
-      (let ((file (file-exists-p program)))
-        (when file (return-from find-executable (namestring file)))))
+      (let ((file (%program-file program)))
+        (when file (return-from find-executable file))))
     (%find-executable program :all t)))
 
 (defun shell-command-argv (command &optional shell)
@@ -431,7 +519,7 @@ search PATH, then the Unix fallback directories. Only file existence is tested."
 When SHELL is NIL, search for bash first, then sh. An explicit SHELL names a file."
   (let ((shell-path (or shell (find-executable "bash") (find-executable "sh")
                         (error "No shell executable found."))))
-    (unless (file-exists-p shell-path)
+    (unless (%program-file shell-path)
       (error "Shell executable does not exist: ~A" shell-path))
     (list shell-path "-c" command)))
 
@@ -453,7 +541,7 @@ When SHELL is NIL, search for bash first, then sh. An explicit SHELL names a fil
            (error "Failed to delete directory ~A: can't find rm executable."
                   (namestring existing-dir)))
          (multiple-value-bind (out err code)
-             (run-program-sync (list rm "-rf" (namestring existing-dir))
+             (run-program-sync (list rm "-rf" (native-namestring existing-dir))
                                :output :string
                                :error-output :string
                                :ignore-error-status t)
@@ -464,13 +552,46 @@ When SHELL is NIL, search for bash first, then sh. An explicit SHELL names a fil
                     err))
            t))))))
 
+(defun %remove-checked-tree (name)
+  ;; Never use a shell or search the caller's PATH for the removal program.
+  (multiple-value-bind (out err code)
+      (run-program-sync (list "/bin/rm" "-r" "--" name))
+    (declare (ignore out))
+    (unless (eql code 0) (%native-path-error name err))
+    t))
+
+(defun %delete-directory-tree-checked (directory if-does-not-exist remove-tree)
+  ;; Trailing slashes change lstat(2)'s treatment of a final symlink.
+  ;; Do not call truename or convert literal input into a CL namestring.
+  (let* ((name (string-right-trim "/" (native-namestring directory)))
+         (leaf (subseq name (1+ (or (position #\/ name :from-end t) -1)))))
+    (when (member leaf '("" "." "..") :test #'string=)
+      (%native-path-error directory "refusing a root, dot or parent directory"))
+    (let ((mode (%literal-file-stat name)))
+      (cond ((and (= mode -2) (eq if-does-not-exist :ignore)) nil)
+            ((minusp mode)
+             (%native-path-error directory (format nil "cannot inspect directory (errno ~D)" (- mode))))
+            ((/= (logand mode #o170000) #o040000)
+             (%native-path-error directory "expected a directory, not a symbolic link or file"))
+            (t (funcall remove-tree name))))))
+
+(defun delete-directory-tree-checked (directory &key (if-does-not-exist :ignore))
+  "Remove a directory, rejecting final symlinks. The caller must control its parent."
+  (check-type if-does-not-exist (member :ignore :error))
+  #+(and (or sbcl lispworks (and ccl 64-bit-target) (and ecl unicode)) (or darwin macosx linux))
+  (%delete-directory-tree-checked directory if-does-not-exist #'%remove-checked-tree)
+  #-(and (or sbcl lispworks (and ccl 64-bit-target) (and ecl unicode)) (or darwin macosx linux))
+  (error 'unsupported-host-function :function-name 'delete-directory-tree-checked
+         :implementation (lisp-implementation-type)))
+
+(defun %temporary-directory (lookup)
+  (or (some (lambda (name) (%environment-directory (funcall lookup name)))
+            '("TMPDIR" "TEMP" "TMP"))
+      #p"/tmp/"))
+
 (defun temporary-directory ()
-  "Return the implementation's temporary directory pathname."
-  (%directory-pathname
-   (or (getenv "TMPDIR")
-       (getenv "TEMP")
-       (getenv "TMP")
-       "/tmp/")))
+  "Use the first nonempty TMPDIR, TEMP or TMP as a directory, or /tmp/."
+  (%temporary-directory #'getenv))
 
 (defun escape-sh-token (value)
   "Return VALUE escaped as one POSIX shell token."

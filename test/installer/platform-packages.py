@@ -254,7 +254,7 @@ cp "$source_file" "$out"
         return parts
 
     def install(self, provider, osname, version, prefix, *extra, success=True, accept=True, terminal=None,
-                raw_base=None, env_overrides=None):
+                raw_base=None, env_overrides=None, use_default_version=False):
         installer, base = PROVIDERS[provider]
         base = raw_base or base
         log = self.case / "requests"
@@ -267,9 +267,11 @@ cp "$source_file" "$out"
                    EXPECTED_BASE=base, RELEASE_BASE=GITHUB_RELEASE, MIRROR=str(self.mirror), REQUEST_LOG=str(log),
                    PROGRAM_LOG=str(executions), RECEIPT_FAIL_ONCE=str(self.case / "receipt-failure"))
         env.update(env_overrides or {})
-        command = ["sh", str(self.install_dir / installer), "--prefix", str(prefix), "--version", version,
+        command = ["sh", str(self.install_dir / installer), "--prefix", str(prefix),
                    "--os", osname, "--arch", "arm64" if osname == "darwin" else "amd64",
                    "--retry", "0", "--config-profile", "none", "--no-doctor", *extra]
+        if not use_default_version:
+            command.extend(("--version", version))
         if accept and osname == "linux" and version != "0.11.0":
             command.append("--accept-runtime-license")
         if terminal is None:
@@ -298,26 +300,29 @@ cp "$source_file" "$out"
                     self.assertIn('source_kind = "raw"', receipt.read_text())
                     marker = home / "kept.txt"
                     marker.write_text("user data")
-                    name = self.release(osname)
-                    output, requests = self.install(provider, osname, "0.12.0", prefix, "--verify", "gpg")
-                    self.assertIn("update=ok", output)
-                    directory_url = PROVIDERS[provider][1] + "/v0.12.0/target/packages-0.12.0/"
-                    if provider == "github":
-                        directory_url = GITHUB_RELEASE + "/v0.12.0/"
-                        self.assertIn("platform package source: GitHub Release", output)
-                    payloads = (name + ".parts", name + ".part-aa") if (
-                        provider == "gitee" and osname == "darwin") else (name,)
-                    self.assertCountEqual(requests, [directory_url + asset for asset in
-                                                     (*payloads, *ARCHIVE_SIDECARS)])
-                    for statement in ('source_kind = "bundle"', 'verification = "gpg"',
-                                      f'provider = "{provider}"', f'archive_asset = "{name}"'):
-                        self.assertIn(statement, receipt.read_text())
-                    self.assertEqual(marker.read_text(), "user data")
-                    self.assert_installed_licenses(prefix, osname)
-                    for program in PROGRAMS:
-                        exe = prefix / "bin" / program
-                        self.assertEqual(subprocess.check_output([exe, "--version"], text=True).split(),
-                                         [program, "0.12.0"])
+                    for version, use_default in (("0.12.0", False), ("0.13.0", True)):
+                        name = self.release(osname, version)
+                        output, requests = self.install(provider, osname, version, prefix, "--verify", "gpg",
+                                                        use_default_version=use_default)
+                        self.assertIn("update=ok", output)
+                        directory_url = PROVIDERS[provider][1] + f"/v{version}/target/packages-{version}/"
+                        if provider == "github":
+                            directory_url = GITHUB_RELEASE + f"/v{version}/"
+                            self.assertIn("platform package source: GitHub Release", output)
+                        payloads = (name + ".parts", name + ".part-aa") if (
+                            provider == "gitee" and osname == "darwin") else (name,)
+                        self.assertCountEqual(requests, [directory_url + asset for asset in
+                                                         (*payloads, *ARCHIVE_SIDECARS)])
+                        for statement in ('source_kind = "bundle"', 'verification = "gpg"',
+                                          'archive_verification = "gpg"', f'version = "{version}"',
+                                          f'provider = "{provider}"', f'archive_asset = "{name}"'):
+                            self.assertIn(statement, receipt.read_text())
+                        self.assertEqual(marker.read_text(), "user data")
+                        self.assert_installed_licenses(prefix, osname)
+                        for program in PROGRAMS:
+                            exe = prefix / "bin" / program
+                            self.assertEqual(subprocess.check_output([exe, "--version"], text=True).split(),
+                                             [program, version])
 
     def test_github_release_availability_falls_back_to_one_raw_set(self):
         version = "0.12.0"

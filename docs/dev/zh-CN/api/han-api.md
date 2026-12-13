@@ -1,6 +1,12 @@
 # han API
 
-`han` 是 TAFFISH 的基础库。它提供参数、JSON、路径、OS、宿主适配、字符源和测试工具。它不应该依赖 TAFFISH 业务概念。
+`han` 系统为 TAFFISH 提供基础接口。加载顺序见[包与依赖说明](../han/system-map.md)。
+
+## 摘要与归档读取
+
+- [`han.digest`](../../../../vendor/han/docs/user/digest.zh-CN.md) `sha256-file` 读取文件原始字节，`sha256-string` 按严格 UTF-8 编码，`sha256-octets` 直接处理内存中的字节向量。默认结果为 64 个小写十六进制字符。
+- [`han.deflate`](../../../../vendor/han/docs/user/deflate.zh-CN.md) `inflate-octets` 解码单个原始 DEFLATE 流，支持限制输出大小。
+- [`han.zip`](../../../../vendor/han/docs/user/zip.zh-CN.md) `read-entry` 按名称读取成员。使用 `map-entry-chunks` 时，须等长度和 CRC-32 检查完成且调用正常返回，才能采信回调收到的数据。
 
 ## han.args
 

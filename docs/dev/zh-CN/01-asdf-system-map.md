@@ -1,6 +1,6 @@
 # ASDF 系统与模块地图
 
-TAFFISH 0.12.0 的主系统是 `taffish`。[ASDF 定义](../../../taffish.asd)要求 Han Lisp 0.3.0 或以上版本，仓库随附 [Han Lisp 0.3.0](han/README.md)。
+[主系统](../../../taffish.asd) `taffish` 和[开发系统](../../../taffish.dev.asd) `taffish.dev` 均要求 Han Lisp 0.5.0 或更高版本。当前源码随附 [Han Lisp 0.5.0](han/README.md)。
 
 ## 主系统加载顺序
 
@@ -29,6 +29,7 @@ taffish-core
   emitter/builtins/taffish
   emitter/builtins/shell
   emitter/builtins/container
+  flow
   compiler
   main
 
@@ -40,6 +41,18 @@ taf-core
   project/i18n
   project/common
   project/digest
+  project/interface-reader
+  project/interface-metadata
+  project/interface-io
+  project/interface-form-rules
+  project/interface-form
+  project/interface-bind-values
+  project/interface-bind-conditions
+  project/interface-bind-plan
+  project/interface-profile
+  project/interface-v1
+  project/interface-v1-form
+  project/interface-bind
   project/new
   project/check
   project/compile
@@ -47,9 +60,16 @@ taf-core
   project/run
   project/publish
   hub/i18n
-  hub/update
+  hub/catalog-common
   hub/info
+  hub/catalog-manifest
+  hub/catalog-verify
+  hub/catalog-fetch
+  hub/catalog-cache
+  hub/update
   hub/search
+  hub/install-interface-store
+  hub/install-interface
   hub/install
   hub/uninstall
   hub/list
@@ -57,6 +77,9 @@ taf-core
   hub/diagnostics
   hub/repair
   hub/upgrade
+  hub/installed-view
+  hub/flow-help
+  hub/invocation
   system/home
   system/config
   system/history-i18n
@@ -76,25 +99,45 @@ taf-cli
   run
   main
 
+docs/standards/en
+  taf-language-spec.md
+  taffish-project-spec.md
+  argument-passing.md
+  generated-shell-contract.md
+  runtime-container-spec.md
+
 taffish-mcp
   package
+  mode
   protocol
+  reference
   i18n
   compiler
   app
   project
   tools
+  interface
+  runner-policy
+  runner-oci
+  runner
+  invocation
   resources
   prompts
   server
   main
 ```
 
+MCP 在编译时内嵌上方五份英文规范。源码构建时保留这些输入。Common Lisp [MCP 执行模块](taffish-mcp/usage.md)编入 `taffish-mcp`，通过 [han.process](../../../vendor/han/docs/user/process.zh-CN.md) 监管进程、启动后台任务。执行能力默认关闭。
+
+查看 `help-v1` 静态检查时，从 `interface-v1` 和 `interface-v1-form` 入手。它们复用先加载的 `interface-bind-*` 模块判定示例。`interface-bind` 提供调用规划入口，另行检查包装器能否正确传参。
+
 ## 开发系统
 
-`taffish.dev.asd` 镜像生产系统的模块与文件顺序，然后在 `taffish-i18n`、`taffish-core`、
-两个 CLI 模块、`taf-core` 的每个子系统和 `taffish-mcp` 后追加对应 `test.lisp`。因此开发
-加载会验证与 delivery 相同的依赖顺序，同时不把测试定义带入 release binary。
+`taffish.dev.asd` 保持生产模块的加载顺序，在相应模块中加入测试。`taffish-mcp` 的专项测试包括 `reference-test`、`interface-test`、`invocation-test` 和 `runner-test`。正式二进制不含测试定义。
+
+Hub 测试还包括 `catalog-verify-test`、`catalog-fetch-test`、`catalog-test`、
+`install-interface-store-test` 和 `install-interface-test`。
+生产系统先加载项目的 interface 检查器，再加载 Hub，让 `taf check`、参数库校验和安装后检查共用同一套 CWL 规则。
 
 共享的 `display` 和 `progress` helper 也有仅开发系统加载的测试文件。
 `progress` 依赖已有显示宽度 helper，必须在需要报告人类状态的 project、Hub 命令实现之前加载。
@@ -104,11 +147,10 @@ taffish-mcp
 
 ## 加载顺序背后的意义
 
-`taffish-i18n` 在 `han` 之后、语言与业务层之前加载，提供不依赖 `taf-core` 的窄人类表现
-API。随后 `taffish-core` 定义 TAF 语言从源码到 shell 的完整编译能力，`taffish-cli`
-只是在其上包一层命令行入口。
+`taffish-i18n` 在 `han` 之后、语言与业务层之前加载，提供面向用户的文本显示接口，不依赖 `taf-core`。
+随后 `taffish-core` 负责从 TAF 源码到 shell 的完整编译过程，`taffish-cli` 提供编译器的命令行入口。
 
-`taf-core` 后加载，因为它需要把 `taffish-core` 的编译能力接入项目系统、hub 系统和运行系统。`taf-cli` 是用户命令的分发入口。`taffish-mcp` 在 CLI/core 模块之后加载，因为它是在已有 API 上提供一个保守的 AI 协议层，而不是定义新的业务逻辑。
+`taf-core` 将编译能力接入项目、Hub 和运行环境。`taffish-core/flow` 从 TAF 源码读取内联调用和重定向，`taf-core/hub/flow-help` 根据已核验的本地安装逐步查询子步骤帮助。`taf-cli` 负责分发用户命令。`taffish-mcp` 复用核心 API 完成查询与预览，审批和隔离运行由执行器负责。
 
 ## han 系统
 
@@ -117,6 +159,10 @@ API。随后 `taffish-core` 定义 TAF 语言从源码到 shell 的完整编译�
 ```text
 test
 host
+process
+digest
+deflate
+zip
 source
 os
 path
@@ -133,10 +179,10 @@ TAFFISH 的包边界大体和系统边界一致：
 | 包 | 主要目录 | 说明 |
 | --- | --- | --- |
 | `taffish.i18n` | `taffish-i18n/` | 共享的人类语言解析、catalog 与安全回退。 |
-| `taffish-core` | `taffish-core/` | TAF 编译器核心 API。 |
-| `taffish-cli` | `taffish-cli/` | `taffish` 命令实现。 |
-| `taf-core` | `taf-core/` | `taf` 命令背后的核心业务 API。 |
-| `taf-cli` | `taf-cli/` | `taf` 命令实现。 |
+| `taffish.core` | `taffish-core/` | TAF 编译器核心 API。 |
+| `taffish.cli` | `taffish-cli/` | `taffish` 命令实现。 |
+| `taf.core` | `taf-core/` | `taf` 命令背后的核心业务 API。 |
+| `taf.cli` | `taf-cli/` | `taf` 命令实现。 |
 | `taffish.mcp` | `taffish-mcp/` | 面向 AI 客户端的 MCP stdio server。 |
 | `han.*` | `vendor/han/` | 基础库子包。 |
 

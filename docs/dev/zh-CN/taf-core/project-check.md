@@ -4,15 +4,13 @@
 
 ## 作用
 
-`project-check` 的职责是把“一个目录看起来像 taf-app”升级为“一个结构经过验证的 taf-app 项目”。
+`%read-checked-project` 检查项目结构、`taffish.toml`、帮助文件和主 TAF。编译、构建、`taf run` 的编译步骤及安装时的源码构建都使用这个读取函数。缺少参数描述的旧 App 仍可构建。
 
-很多上层命令依赖它：
+`taf check` 调用 `project-check`，还会读取 `docs/interface.cwl`，离线按项目身份及文件声明的 profile 进行静态检查。缺少文件或使用合法模板可通过本地检查。描述无效或含不支持的能力时会报错。
 
-1. `project-compile`
-2. `project-build`
-3. `project-run`
-4. `project-publish`
-5. `hub-install` 中的源码构建
+`help-v1` 检查覆盖英文分段标题、声明类型、引用、证据、覆盖范围、规则及示例输入。完整示例复用调用判定器检查。示例的资源提示仅说明预期输入，检查时不打开资源。条件未决不能证明硬规则满足。文字准确性、工具实际行为和文件副作用须另行核验。
+
+旧版 draft2 至 draft5 按原规则检查。`taf publish` 要求 `help-v1` 下有效的 `ready` 描述，须与包名、命令、仓库及完整包装版本匹配。预演阶段检查工作树，正式发布前核对候选 Git 提交里的描述。允许部分覆盖。[App 参数描述](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述)
 
 ## TOML 子集
 
@@ -135,6 +133,9 @@ taffish.core:parse-taf
 | `:main-path` | main 相对路径。 |
 | `:main-file` | main 绝对路径。 |
 | `:help-file` | `docs/help.md`。 |
+| `:interface-status` | `:missing`、`:template` 或 `:ready`。 |
+| `:interface-profile`、`:interface-revision`、`:interface-sha256` | 文件存在时返回 profile、描述修订号及原始字节的 SHA-256。 |
+| `:interface-entry-coverage`、`:interface-stale-translations`、`:interface-binding-notes` | 入口清点范围及兼容性诊断。`help-v1` 不允许内嵌译文，其过期计数为零。 |
 | `:target-dir` | target 目录。 |
 | `:runtime-pipe` | runtime pipe。 |
 | `:runtime-command-mode` | runtime command mode。 |

@@ -22,7 +22,7 @@ def check_loader(implementation, work):
     for name in ("taffish.asd", "load-taffish.lisp"):
         shutil.copy2(ROOT / name, src / name)
     for name in ("vendor/han", "taffish-i18n", "taffish-core", "taf-core",
-                 "taffish-cli", "taf-cli", "taffish-mcp", "scripts"):
+                 "taffish-cli", "taf-cli", "taffish-mcp", "scripts", "docs/standards/en"):
         shutil.copytree(ROOT / name, src / name)
     version = re.search(r'^\s*:version "([^"]+)"', (src / "taffish.asd").read_text(), re.M)[1]
 

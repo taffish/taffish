@@ -357,6 +357,8 @@ ENV TAFFISH_NAME=~A"
 *.lx64fsl
 .DS_Store
 release.md
+/target/*
+!/target/.gitkeep
 ")
 
 ;;;; release.md
@@ -663,6 +665,32 @@ Options:
             "        run: |"
             "          echo \"::notice title=GHCR visibility::GHCR packages are private by default. If this image should be public, open the package settings on GitHub Packages and change visibility to Public. GitHub does not provide a stable Docker-push switch for this, and public packages cannot be made private again.\"")))
 
+(defun %write-interface-template (docs-dir name version release repository)
+  (let* ((command (concatenate 'string "taf-" name))
+         (app (han.json:json-object
+               (cons "appName" name) (cons "command" command)
+               (cons "repository" repository)
+               (cons "version" (format nil "~A-r~D" version release))))
+         (document
+           (han.json:json-object
+            (cons "cwlVersion" "v1.2")
+            (cons "$namespaces" (han.json:json-object
+                                 (cons "taffish" "https://taffish.com/ns/cwl#")))
+            (cons "class" "CommandLineTool") (cons "id" "#main")
+            (cons "label" name)
+            (cons "baseCommand" (vector command))
+            (cons "doc" "Edit this UTF-8 JSON template to describe the wrapper's actual inputs, outputs and basic usages.")
+            (cons "inputs" #()) (cons "outputs" #())
+            (cons "taffish:profile" "help-v1")
+            (cons "taffish:app" app)
+            (cons "taffish:revision" 1) (cons "taffish:status" "template")
+            (cons "taffish:baseLanguage" "en")
+            (cons "taffish:entryCoverage" "unknown")
+            (cons "taffish:entryBasis" "Unreviewed template. Inventory the public operations before publication."))))
+    (han.host:with-open-utf8-file (out (han.path:join-path docs-dir "interface.cwl")
+                                       :direction :output :if-exists :error)
+      (han.json:write-json document out))))
+
 (defun %make-all-default-files (project-dir src-dir docs-dir
                                 name tool-or-flow version release
                                 license repository-url image docker-p actions-p)
@@ -702,7 +730,8 @@ Options:
    "")
   (%write-string-to-file
    (han.path:join-path docs-dir "help.md")
-   (%make-help-string name)))
+   (%make-help-string name))
+  (%write-interface-template docs-dir name version release repository-url))
 
 (defun project-new (name args)
   (unless (%valid-project-name-p name)

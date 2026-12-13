@@ -25,6 +25,8 @@ Default paths:
 
 Paths should be normalized as directory paths and preserve trailing-slash directory semantics.
 
+For update, install and repair, the CLI resolves the configured home to a physical directory. Links inside managed paths, including index files and interface pointers, remain subject to safety checks. Use a UTF-8 locale for non-ASCII paths. On Linux with LispWorks, the plain C locale can cause a non-ASCII home override to be missed and the default directory to be used.
+
 ## Config File Location
 
 The config file name under each home is fixed:
@@ -108,7 +110,43 @@ Snapshot files:
 <home>/index/snapshots/index-<timestamp>.json
 ```
 
-The timestamp comes from UTC time. Safe filenames remove `:` and `-`.
+The timestamp uses UTC with `:` and `-` removed. A numeric suffix such as
+`.1` before `.json` distinguishes snapshots written in the same second.
+Writers use `<home>/index/.update.lock` when switching the active index or catalog.
+
+When the CLI syncs a catalog, `<home>/index/catalog-source.json` records the raw Index SHA-256 and its source class. The receipt uses `taffish.catalog-source/v1`. It stores no credentials or source URLs. If it is missing or out of sync with an existing catalog, run `taf update` again in the same scope before requesting a new copy.
+
+## Optional Interface Catalog Cache
+
+`taf update` creates this cache on demand in the selected user or system home.
+
+```text
+<home>/interface-catalog/
+  current.json
+  history-anchor.json
+  snapshots/<snapshot-id>/
+    snapshot.json
+    app-source-anchors.json
+    history.json
+    receipt.json
+  objects/<archive-sha256>.zip
+  staging/
+```
+
+`current.json` identifies a local snapshot and the digest of its receipt.
+The receipt records the source, pinned manifest, hashes, coverage counts and
+validator version. Each ZIP holds `catalog.json` and the original CWL and review
+files. Multiple snapshots can share the same ZIP. Temporary downloads and parts
+stay in the staging area.
+
+Each receipt pins `history.json`, the cumulative manifest and description digests for each source class. Immediately before switching `current.json`, the updater saves a second pointer in `history-anchor.json`. Install and repair use only `current.json`.
+
+If the current pointer is missing or its JSON file is truncated, preserve the cache and the history anchor. Run `taf update` in the original scope using the source class and pinned manifest named in the warning. The updater checks the selected snapshot again before restoring access, including after an interrupted first activation. If the source has already advanced, restore `current.json` and its referenced files from a known-good backup of this home, then run `taf update` against the current Index. A pre-anchor development cache which already lost its pointer has no evidence identifying an activated snapshot. Restore its known-good backup to preserve that history. The updater never selects an orphan directory by date.
+
+The catalog pointer changes only after verification. An index update can
+therefore succeed while the previous catalog remains active. System metadata
+and ZIPs are readable by users and writable by the administrator. See the
+[index specification](hub-index-spec.md) for the separate offline input layout.
 
 ## App Installation Layout
 
@@ -123,9 +161,16 @@ Inside that directory:
 ```text
 source/
 install.json
+interfaces/current.json
+interfaces/generations/<id>/interface.cwl
+interfaces/generations/<id>/provenance.json
 ```
 
 `source/` stores the cloned or copied taf-app source. `install.json` stores install metadata; see [TAFFISH Install Metadata Specification](install-metadata-spec.md).
+
+The optional `interfaces/` directory belongs to this installation. The pointer
+selects a complete pair of files. Removing the shared catalog does not remove
+an adopted copy. Neither file changes the source tree or its build snapshot.
 
 ## Command Bin
 

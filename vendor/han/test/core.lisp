@@ -1,6 +1,7 @@
 (in-package :han.test)
 
-(defparameter *tests* '())
+(defvar *tests* '()
+  "Current test registry. Reloading the runtime preserves caller registrations.")
 
 (defstruct test-case
   name

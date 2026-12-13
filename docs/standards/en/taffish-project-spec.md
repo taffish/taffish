@@ -11,6 +11,7 @@ This page defines taf-app project layout, `taffish.toml`, build artifacts, and r
 | `[container]` | Draft v0.2 stable | Image/tag consistency is already protected by checks. |
 | `[dependencies]` | Draft v0.2 semi-stable | Flow dependency synchronization and recursive installation exist; complex multi-version resolution still needs continued ecosystem validation. |
 | `[meta]`, `[upstream]` | Draft v0.2 optional | Ecosystem discovery and upstream provenance metadata. Local project commands do not require them. |
+| `docs/interface.cwl` | Frozen `help-v1` | The App authoring profile is versioned separately from the project specification. |
 | GitHub release flow | Current implementation | `taf publish` currently targets GitHub; Gitee is a mirror distribution layer. |
 
 ## Project Root
@@ -26,6 +27,7 @@ Typical project layout:
     main.taf
   docs/
     help.md
+    interface.cwl
   target/
   README.md
   LICENSE
@@ -33,6 +35,32 @@ Typical project layout:
 ```
 
 `docs/help.md` is read by the built command wrapper for `-h` and `--help`, so the current specification requires it to exist.
+
+New app projects keep `target/.gitkeep` in Git and ignore generated files under `target/`. `taf install` builds the versioned command from the app source.
+
+### App parameter description
+
+Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl` for tools and flows. Use the frozen `help-v1` profile of CWL v1.2. The [checked example](../../../test/taf-project/interface-v1.cwl) describes a fictional counter. Its explicit zero overrides a default of one, and its result goes to stdout even though the CWL output array is empty.
+
+| Operation | What the description must provide |
+| --- | --- |
+| `taf new` | The generated `template` identifies the wrapper and marks the entry inventory as unknown. Complete the description before publication. |
+| `taf check` | Checks the declared profile and project identity offline. A missing file or valid template passes. A malformed or unsupported description fails. Older draft2 through draft5 descriptions can still be checked under their original rules. |
+| `taf publish` | Requires `taffish:profile` set to `help-v1` and `taffish:status` set to `ready`, including for a dry run. The selected commit must contain the matching description. Declared gaps are allowed. A draft with status `ready` does not qualify. |
+| `taf update` and `taf install` | Update syncs the optional [catalog](hub-index-spec.md#optional-interface-catalog). Installation prefers the bundled file. Only a confirmed absence permits a local lookup for the exact release and source commit. Use `taf install APP VERSION --repair` for an installed version. |
+
+Use a regular file of 1 to 33,554,432 bytes (32 MiB) in the project's own `docs/` directory. A searchable symlinked `docs/` directory with no description still counts as missing. A dangling link or linked description fails the check.
+
+#### Writing a ready description
+
+1. **Identify the release.** Use one self-contained UTF-8 JSON document without a BOM or duplicate keys. Set `taffish:baseLanguage` to `en`. Write English labels, explanations and examples. Consumers handle translation separately. Omit `taffish:i18n` and `taffish:textRevision`. In `taffish:app`, match `repository`, `appName`, `command` and the full `version` such as `1.2.3-r2`. Track changes to the description with its own positive `taffish:revision`. Keep the source commit and SHA-256 of the final bytes outside the document.
+2. **Inventory the entry points.** Declare `taffish:entryCoverage`, explain its basis in `taffish:entryBasis` and list version-specific sources in `taffish:evidence`. A single CommandLineTool uses `#main`. A multi-entry `$graph` may omit it when no default operation exists. Choose an explicit entry in that case. Start each `baseCommand` array with the wrapper command. Record the origin and dispatch in `taffish:form.entry`.
+3. **Describe the inputs.** Give each input and record field a label and an English `doc` with five nonempty sections. Start their headings on separate lines in this order — `Purpose:`, `Value:`, `If omitted:`, `Conditions:`, `Example:`. Explain units, options, dependencies and native behavior. Keep types, CWL defaults and bindings in their standard fields. A missing key and an explicit null both use an available default. Only the latter counts as supplied. Zero, false, an empty string and an empty array are values.
+4. **Show how to use each entry.** Include at least one `basic` scenario in `taffish:form.scenarios`. Each basic scenario needs a `complete` example satisfying its types, hard rules and stdin requirement. List applicable input references in `inputs` and frequently edited ones in `common`. A record reference such as `{"input":"sample","segments":["a.b"]}` names one literal field. Assign the parent record in the example. Use `{"resourceHint":"example.txt"}` for a File example. An external stdin example uses `{"provided":true,"sourceHint":"A text stream"}`. These hints identify examples only. Suggestions and examples never set defaults.
+5. **Distinguish rules and effects.** Entry rules apply to every scenario. Scenario rules can narrow the task. `supplied` tests explicit input, `defined` tests a non-null effective value, and `emitted` tests whether the binding contributes words. Result and effect conditions cannot depend on `supplied`, even inside another predicate. Explain standard streams in `taffish:streams`, expected destinations in `form.results`, and potential creation, replacement, modification or deletion in `form.effects`. Include risks that can occur before failure. An empty `outputs` declares no CWL collection ports.
+6. **Document limits.** In `taffish:coverage`, assess inputs, outputs, bindings, rules, scenarios, results and effects separately. Each partial or unknown dimension needs a matching gap. An open input scope needs a scope review gap. Complete binding coverage requires bindings on individual fields, including record leaves, except for a File supplied through standard stdin alone. Keep a record of what was actually verified.
+
+Changing the profile string alone cannot migrate a draft. Review the identity, references, examples, coverage and side effects for the release, then run `taf check`. This check needs no CWL runner. It cannot establish that the prose is accurate, the example data exists or a tool will produce the stated results. Verify those claims separately. A logical argument list still needs the [wrapper's argument handling](argument-passing.md) and the intended shell context. A description grants no execution permission and leaves the wrapper's existing help and runtime behavior unchanged.
 
 ## Restricted TOML Subset
 
@@ -316,6 +344,8 @@ taf-samtools = ["1.20-r1", "latest"]
 
 ## Build Artifacts
 
+Local build and installation read regular files. A named pipe or device selected for copying or hashing is rejected before it is opened. Remove that entry from the project inputs and try again.
+
 `taf build` currently can produce a command wrapper and an optional container image.
 
 Command wrapper output:
@@ -339,7 +369,9 @@ At runtime, the wrapper:
 
 ## Release Conventions
 
-`taf publish` currently targets GitHub. The default mode is dry-run; git and `gh` operations run only when dry-run is explicitly disabled.
+`taf publish` currently targets GitHub. The default dry-run inspects Git content and publication state. Pass `--yes` to make the planned changes.
+
+When creating an App inside an existing Git repository, give the App its own Git working tree before publishing. TAFFISH pushes only the selected branch and release tag.
 
 Release tag:
 
@@ -349,7 +381,7 @@ v<version>-r<release>
 
 Before release:
 
-1. `project-check` passes.
+1. Project checks pass and the release commit contains a valid, ready `help-v1` description in `docs/interface.cwl` matching this exact project version. Partial coverage is accepted.
 2. `LICENSE` exists, is non-empty, and is not a placeholder.
 3. If release is enabled, `release.md` exists in the project root.
 4. The first line of `release.md` is non-empty and is not the default scaffold placeholder (`# TODO: release summary`).

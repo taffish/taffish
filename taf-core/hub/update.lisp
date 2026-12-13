@@ -1,177 +1,162 @@
 (in-package :taf.core)
 
-;;;; ============================================================
-;;;; hub / update.lisp
-;;;; ============================================================
-
-(defparameter *taffish-index-default-url* nil)
-
-(defun %hub-timestamp ()
-  (multiple-value-bind (second minute hour day month year)
-      (decode-universal-time (get-universal-time) 0)
-    (format nil "~4,'0D-~2,'0D-~2,'0DT~2,'0D:~2,'0D:~2,'0DZ"
-            year month day hour minute second)))
-
-(defun %hub-safe-timestamp (&optional (timestamp (%hub-timestamp)))
-  (with-output-to-string (out)
-    (loop for char across timestamp do
-      (unless (member char '(#\: #\-) :test #'char=)
-        (write-char char out)))))
-
-(defun %hub-string-prefix-p (prefix string)
-  (and (stringp prefix)
-       (stringp string)
-       (<= (length prefix) (length string))
-       (loop for i from 0 below (length prefix)
-             always (char= (char prefix i) (char string i)))))
-
-(defun %hub-trim-string (string)
-  (string-trim '(#\Space #\Tab #\Newline #\Return) string))
-
-(defun %hub-non-empty-string-p (string)
-  (and (stringp string)
-       (not (string= "" (%hub-trim-string string)))))
-
-(defun %hub-index-url (index-url)
-  (or (and (%hub-non-empty-string-p index-url) index-url)
-      (and (%hub-non-empty-string-p *taffish-index-default-url*)
-           *taffish-index-default-url*)
-      (%default-index-url)))
-
-(defun %hub-file-url-path (source)
-  (when (%hub-string-prefix-p "file://" source)
-    (subseq source (length "file://"))))
-
-(defun %hub-http-url-p (source)
-  (or (%hub-string-prefix-p "https://" source)
-      (%hub-string-prefix-p "http://" source)))
-
-(defun %hub-read-local-index-file (path)
-  (let ((file (han.path:file-exists-p path)))
-    (unless file
-      (%hub-error "update-local-missing" :path path))
-    (han.os:load-string file)))
-
-(defun %hub-curl-command (curl url)
-  (append
-   (let ((env (han.os:find-executable "env")))
-     (when env
-       (list env "LC_ALL=C" "LANG=C")))
-   (list curl
-         "--fail"
-         "--silent"
-         "--show-error"
-         "--location"
-         "--connect-timeout" "15"
-         "--max-time" "120"
-         "--retry" "3"
-         "--retry-delay" "2"
-         "--retry-all-errors"
-         url)))
-
-(defun %hub-download-index-url (url)
-  (let ((curl (han.os:find-executable "curl")))
-    (unless curl
-      (%hub-error "update-no-curl" :url url))
-    (multiple-value-bind (out err code)
-        (han.os:run-program
-         (%hub-curl-command curl url)
-         :output :string
-         :error-output :string
-         :ignore-error-status t)
-      (unless (and (integerp code) (= code 0))
-        (%hub-error "update-download"
-                    :url url
-                    :detail (%hub-trim-string err)))
-      out)))
+;;;; Commit the App Index first. Only the explicit CLI update opts in to the
+;;;; independently verified catalog. Other callers retain their existing plist.
 
 (defun %hub-read-index-source (source)
-  (cond
-    ((%hub-file-url-path source)
-     (%hub-read-local-index-file (%hub-file-url-path source)))
-    ((han.path:file-exists-p source)
-     (%hub-read-local-index-file source))
-    ((%hub-http-url-p source)
-     (%hub-download-index-url source))
-    (t
-     (%hub-error "update-source" :source source))))
-
-(defun %hub-index-current-file (home)
-  (han.path:join-path (%taffish-home-dir home "index") "current.json"))
-
-(defun %hub-index-snapshots-dir (home)
-  (%taffish-home-dir home "index/snapshots"))
-
-(defun %hub-index-snapshot-file (home timestamp)
-  (han.path:join-path
-   (%hub-index-snapshots-dir home)
-   (format nil "index-~A.json" (%hub-safe-timestamp timestamp))))
-
-(defun %hub-write-string-to-file (path string)
-  (ensure-directories-exist path)
-  (with-open-file (out path :direction :output
-                            :if-exists :supersede
-                            :if-does-not-exist :create)
-    (write-string string out)))
+  (let ((path (or (%hub-file-url-path source) source)))
+    (let ((bytes (cond ((%hub-http-url-p source) (%catalog-fetch-index source))
+                       ((han.path:file-exists-p path)
+                        (%catalog-read-bytes path +catalog-index-limit+))
+                       ((%hub-file-url-path source)
+                        (%hub-error "update-local-missing" :path path))
+                       (t (%hub-error "update-source" :source source)))))
+      (values (%catalog-decode bytes) bytes))))
 
 (defun %hub-validate-index-string (string source)
   (unless (%hub-non-empty-string-p string)
     (%hub-error "update-empty" :source source))
-  ;; Keep v1 deliberately light: later hub commands will parse the JSON strictly.
-  (unless (and (search "\"schema_version\"" string :test #'char=)
-               (search "taffish.index/v1" string :test #'char=))
-    (%hub-error "update-invalid" :source source))
-  string)
+  (let ((index (handler-case (%catalog-parse string) (%catalog-error () nil))))
+    (unless (and (hash-table-p index)
+                 (equal (gethash "schema_version" index) "taffish.index/v1")
+                 (hash-table-p (gethash "packages" index))
+                 (hash-table-p (gethash "commands" index)))
+      (%hub-error "update-invalid" :source source))
+    (values string index)))
+
+(defun %hub-stage-index (directory name text bytes)
+  (let ((path (han.path:join-path directory name)))
+    (if bytes
+        (with-open-file (out path :direction :output :if-exists :error
+                                 :element-type '(unsigned-byte 8))
+          (write-sequence bytes out))
+        (with-open-file (out path :direction :output :if-exists :error)
+          (write-string text out)))
+    path))
+
+(defun %hub-next-index-snapshot (home timestamp)
+  ;; Always called under the writer lock. Keep the usual name when available.
+  (loop for count from 0
+        for name = (if (zerop count) timestamp (format nil "~A.~D" timestamp count))
+        for file = (%hub-index-snapshot-file home name)
+        unless (%catalog-safe-file file t) return file))
+
+(defun %hub-publish-index-origin (home scope stage digest site)
+  ;; Write before the Index switch, under the same writer lock. Interrupted
+  ;; pairs with different hashes cannot authorize adopting a stale catalog.
+  (let ((file (han.path:join-path stage "catalog-source.json")))
+    (han.json:write-json-file
+     file (han.json:json-object (cons "schema" "taffish.catalog-source/v1")
+                                (cons "index_sha256" digest)
+                                (cons "trust" (%catalog-trust site))))
+    (%catalog-access scope "644" file)
+    (%catalog-replace file (%catalog-index-origin home))))
+
+(defun %hub-index-origin-token (home)
+  ;; A damaged optional marker grants no adoption rights. A legacy Index
+  ;; can still be stored while this path is unusable.
+  (let ((file (%catalog-index-origin home)))
+    (handler-case
+        (when (%catalog-safe-file file t)
+          (han.digest:sha256-octets (%catalog-read-bytes file +catalog-manifest-limit+)))
+      (%catalog-error () :unavailable)
+      (file-error () :unavailable)
+      (stream-error () :unavailable))))
+
+(defun %hub-save-index (home scope timestamp text bytes prior &optional catalog-site
+                                                                  (origin-token nil guard-origin))
+  (let* ((index-dir (%catalog-ensure-directory (%taffish-home-dir home "index")))
+         (snapshots (%catalog-ensure-directory (%hub-index-snapshots-dir home)))
+         (current (%hub-index-current-file home)))
+    (%catalog-access scope "755" index-dir snapshots)
+    (%call-with-catalog-temp-directory
+     index-dir
+     (lambda (dir)
+       (let* ((copy (%hub-stage-index dir "snapshot.json" text bytes))
+              (next (%hub-stage-index dir "current.json" text bytes))
+              (digest (han.digest:sha256-file next)))
+         (%catalog-access scope "644" copy next)
+         (%call-with-index-lock
+          home
+          (lambda ()
+            (unless (and (equal prior (%catalog-file-digest current))
+                         (or (not guard-origin) (equal origin-token (%hub-index-origin-token home))))
+              (%hub-error "update-race"))
+            (let ((snapshot (%hub-next-index-snapshot home timestamp)))
+              (when catalog-site
+                (%hub-publish-index-origin home scope dir digest catalog-site))
+              (%catalog-replace copy snapshot)
+              (%catalog-replace next current)
+              (values snapshot digest)))))))))
+
+(defun %print-catalog-update-result (catalog)
+  (case (getf catalog :status)
+    ((:updated :unchanged)
+     (%hub-print-message (if (eq (getf catalog :status) :updated)
+                             "catalog.updated" "catalog.unchanged")
+                         :generation (getf catalog :generation)
+                         :apps (getf catalog :apps) :versions (getf catalog :versions)
+                         :archive (%hub-message (if (getf catalog :reused)
+                                                    "catalog.reused" "catalog.fetched"))))
+    ((:failed :superseded)
+     (let ((active (getf catalog :active-generation)))
+       (handler-case
+           (write-line (%hub-message "catalog.warning"
+                                     :stage (getf catalog :stage) :reason (getf catalog :reason)
+                                     :detail (getf catalog :detail)
+                                     :state (if active
+                                                (%hub-message "catalog.retained" :generation active)
+                                                (%hub-message "catalog.unavailable")))
+                       *error-output*)
+         (stream-error () nil)))))
+  nil)
 
 (defun %print-hub-update-result (result)
   (%hub-print-message "update.header")
   (%print-hub-info-field "scope"
                          (string-downcase (string (getf result :scope))))
-  (%print-hub-info-field "source" (getf result :source))
+  (%print-hub-info-field "source" (%catalog-display-source (getf result :source)))
   (%print-hub-info-field "current" (getf result :current-file))
   (%print-hub-info-field "snapshot" (getf result :snapshot-file))
   (%print-hub-info-field "bytes" (getf result :bytes))
-  nil)
+  (%print-catalog-update-result (getf result :interface-catalog)))
 
-(defun hub-update (&key
-                     index-url
-                     (scope :user)
-                     user-home
-                     system-home
-                     (verbose t))
+(defun %hub-update-index (home scope source sync-interface-catalog)
+  (%operation-stage (if (%hub-http-url-p source) "download" "read-index"))
+  (let* ((timestamp (%hub-timestamp))
+         (current (%hub-index-current-file home))
+         (prior (%catalog-file-digest current))
+         (origin-token (%hub-index-origin-token home)))
+    (multiple-value-bind (text bytes) (%hub-read-index-source source)
+      (let ((index (nth-value 1 (%hub-validate-index-string text (%catalog-display-source source)))))
+        (%operation-stage "save-index")
+        (multiple-value-bind (snapshot digest)
+            (%hub-save-index home scope timestamp text bytes prior
+                             (and sync-interface-catalog (not (eq origin-token :unavailable))
+                                  (or (nth-value 1 (gethash "interface_catalog" index))
+                                      (stringp origin-token))
+                                  (or (%catalog-site source) :unsupported))
+                             origin-token)
+          (append (list :scope scope :home (%directory-namestring home)
+                        :source source :current-file (han.path:->namestring current)
+                        :snapshot-file (han.path:->namestring snapshot)
+                        :timestamp timestamp :bytes (length bytes))
+                  (when sync-interface-catalog
+                    (list :interface-catalog
+                          (%hub-sync-interface-catalog home scope source index digest)))))))))
+
+(defun hub-update (&key index-url (scope :user) user-home system-home (verbose t)
+                     (sync-interface-catalog nil))
   (%with-operation-progress (verbose)
-  (let* ((normalized-scope (%normalize-taffish-scope scope))
-         (user-home-path (%taffish-user-home user-home))
-         (system-home-path (%taffish-system-home system-home))
-         (home (%taffish-home :scope normalized-scope
-                              :user-home user-home-path
-                              :system-home system-home-path))
-         (source (%resolve-taffish-index-url
-                  :explicit-url index-url
-                  :scope normalized-scope
-                  :user-home user-home-path
-                  :system-home system-home-path))
-         (timestamp (%hub-timestamp))
-         (current-file (%hub-index-current-file home))
-         (snapshot-file (%hub-index-snapshot-file home timestamp))
-         (notice (%operation-stage (if (%hub-http-url-p source) "download" "read-index")))
-         (index-string (%hub-validate-index-string
-                        (%hub-read-index-source source)
-                        source)))
-    (declare (ignore notice))
-    (%operation-stage "save-index")
-    (%ensure-directory (%taffish-home-dir home "index"))
-    (%ensure-directory (%hub-index-snapshots-dir home))
-    (%hub-write-string-to-file snapshot-file index-string)
-    (%hub-write-string-to-file current-file index-string)
-    (let ((result (list :scope normalized-scope
-                        :home (%directory-namestring home)
-                        :source source
-                        :current-file (han.path:->namestring current-file)
-                        :snapshot-file (han.path:->namestring snapshot-file)
-                        :timestamp timestamp
-                        :bytes (length index-string))))
+    (let* ((scope (%normalize-taffish-scope scope))
+           (user (%taffish-user-home user-home))
+           (system (%taffish-system-home system-home))
+           (home (%hub-selected-root
+                  (%taffish-home :scope scope :user-home user :system-home system)))
+           (source (%resolve-taffish-index-url :explicit-url index-url :scope scope
+                                                :user-home user :system-home system))
+           (result (%hub-update-index home scope source sync-interface-catalog)))
       (when verbose
         (%operation-progress-yield)
         (%print-hub-update-result result))
-      result))))
+      result)))

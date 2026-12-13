@@ -1,34 +1,30 @@
 (in-package :han.os)
 
-;; limit need to be a fun return T/NIL by one arg(reversed-read-list)
 (defun %keep-read-by (read-fun stream limit)
-  (let ((limit-fun
-          (when limit
-            (cond
-              ((functionp limit) limit)
-              ((realp     limit) #'(lambda (l) (< (length l) limit)))
-              (t
-               (error "limit only support: (NIL :FUNCTION(input: out-list) :REAL-NUMBER)"))))))
-    (labels ((krb (out)
-               (if (and limit (not (funcall limit-fun out)))
-                   (nreverse out)
-                   (let* ((eof (gensym))
-                          (now (funcall read-fun stream nil eof)))
-                     (if (eql now eof)
-                         (nreverse out)
-                         (krb (push now out)))))))
-      (krb nil))))
+  ;; Decide before reading, so a stopped reader leaves the next item intact.
+  (unless (or (null limit) (realp limit) (functionp limit))
+    (error "LIMIT must be NIL, a real number or a function."))
+  (let ((eof (gensym))
+        (out nil))
+    (loop for count from 0
+          while (cond ((null limit) t)
+                      ((realp limit) (< count limit))
+                      (t (funcall limit out)))
+          do (let ((item (funcall read-fun stream nil eof)))
+               (when (eq item eof) (return))
+               (push item out)))
+    (nreverse out)))
 
 (defun keep-read (&optional (stream *standard-input*) (limit nil))
-  "keep read until limit[list-length or keep-function]"
+  "Read Lisp objects into a list until EOF or LIMIT stops the next read."
   (%keep-read-by #'read stream limit))
 
 (defun keep-read-char (&optional (stream *standard-input*) (limit nil))
-  "keep read-char until limit[list-length or keep-function]"
+  "Read characters into a list until EOF or LIMIT stops the next read."
   (%keep-read-by #'read-char stream limit))
 
 (defun keep-read-line (&optional (stream *standard-input*) (limit nil))
-  "keep read-line until limit[list-length or keep-function]"
+  "Read lines into a list until EOF or LIMIT stops the next read."
   (%keep-read-by #'read-line stream limit))
 
 (defun load-lines (input)

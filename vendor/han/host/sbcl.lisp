@@ -138,7 +138,8 @@
                       input
                       (directory nil dir-p)
                       (environment nil env-p))
-  (when (null (file-exists-p program))
+  ;; FIND-EXECUTABLE returns the native path, including literal brackets.
+  (unless (%program-file program)
     (error "(Need file path) Program file does not exist: ~A" program))
   (let* ((options (append (list :search t
                                 :wait nil

@@ -41,7 +41,8 @@ while not (root / "continue").exists():
 if os.environ.get("PROGRESS_FAIL"):
     print("fixture connection reset", file=sys.stderr)
     sys.exit(35)
-sys.stdout.write((root / "index.json").read_text())
+Path(sys.argv[sys.argv.index("--output") + 1]).write_bytes((root / "index.json").read_bytes())
+sys.stdout.write("200")
 ''')
     curl.chmod(0o755)
     env = DISPLAY["environment"](root / "home", root / "system")

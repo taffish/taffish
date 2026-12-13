@@ -1,8 +1,16 @@
 # han 基础库
 
-`han` 是 TAFFISH 内置的基础库，位于 `vendor/han/`。它不是独立业务层，而是为 TAFFISH 提供跨平台、解析、路径、JSON、命令行参数等基础能力。
+TAFFISH 使用 `vendor/han/` 中的 Common Lisp 基础库处理宿主适配、进程监管、参数解析、路径、JSON、摘要计算和归档读取。
 
-TAFFISH 内置 han-lisp v0.3.0，固定到提交 `bfec353dcb86919d0e7b753163cbe05c1bcc3a17`。收录的 39 个文件包括 ASDF 定义、加载器、Lisp 组件、单元测试和 MIT 许可。[上游发布说明](https://github.com/HermitHan/han-lisp/releases/tag/v0.3.0)
+当前源码收录 [Han Lisp v0.5.0](https://github.com/HermitHan/han-lisp/releases/tag/v0.5.0) 的全部 761 个文件，固定到提交 [`c8811c36718d593e4094fbb75eacdbbac8c9d7ba`](https://github.com/HermitHan/han-lisp/commit/c8811c36718d593e4094fbb75eacdbbac8c9d7ba)。[ASDF 系统](../../../../vendor/han/han.asd)选择运行时组件，源码快照还包含测试、文档和 [MIT 许可](../../../../vendor/han/LICENSE)。
+
+本次引入所用的 `han-lisp-0.5.0.tar.gz` 归档 SHA-256 为 `b814c716685ebb313fd62844b215048069104884dc34b35e7777ac8342747502`。
+
+## 升级到 Han 0.5
+
+整体替换快照，核对文件内容和权限模式。参数规格的内部布局已有变化，请在新的 Lisp 进程中确认 ASDF 选中了仓库内的副本，再重建三个命令。详见 [Han 迁移说明](../../../../vendor/han/docs/upgrade-0.5.zh-CN.md)和 [TAFFISH 构建步骤](../build-from-source.md)。
+
+共享安装切换版本或回退前，先停止写入，核对历史文件和锁路径。见[安装器升级检查](../../../../install/README-CN.md#升级和移除)。
 
 ## 作用
 
@@ -16,6 +24,7 @@ TAFFISH 需要在不同系统上稳定处理路径、环境变量、外部命令
 vendor/han
   -> taffish-core
   -> taf-core
+  -> taffish-mcp
 ```
 
 `han` 位于 TAFFISH 依赖链最底部。它不应该依赖 `taffish-core` 或 `taf-core`。如果 `han` 开始知道 TAF 语言或 hub 概念，说明边界已经被污染。
@@ -26,6 +35,10 @@ vendor/han
 | --- | --- | --- |
 | `han.test` | `test/` | 简单测试框架或测试辅助。 |
 | `han.host` | `host/` | 宿主实现差异、参数、平台相关实现。 |
+| [`han.process`](../../../../vendor/han/docs/user/process.zh-CN.md) | `process/` | 监管直接子进程，限制输出、处理取消，或启动后台程序。 |
+| [`han.digest`](../../../../vendor/han/docs/user/digest.zh-CN.md) | `digest/` | 为文件、流和字节向量计算 SHA-256 和 ZIP 兼容的 CRC-32。 |
+| [`han.deflate`](../../../../vendor/han/docs/user/deflate.zh-CN.md) | `deflate/` | 按输出上限解码原始 DEFLATE 数据。 |
+| [`han.zip`](../../../../vendor/han/docs/user/zip.zh-CN.md) | `zip/` | 只读访问包含 STORE 或 DEFLATE 成员的经典 ZIP 归档。 |
 | `han.source` | `source/` | 字符源抽象。 |
 | `han.os` | `os/` | IO、环境变量、shell 命令运行等 OS 能力。 |
 | `han.path` | `path/` | 路径处理与规范化。 |
@@ -44,7 +57,7 @@ vendor/han
 
 ## han.host 的作用
 
-`han.host` 负责隔离 Common Lisp 实现差异。随仓库分发的库包含 SBCL、LispWorks、macOS/Linux 上的 Unicode ECL 和 64 位 Clozure CL 后端。TAFFISH 0.12.0 的 macOS arm64 官方构建使用关闭 core 压缩支持的 SBCL，Linux x86_64 使用 LispWorks；CCL 和 ECL 继续用于开发与兼容性测试。具体装配条件见 [han.asd](../../../../vendor/han/han.asd)。
+`han.host` 负责隔离 Common Lisp 实现差异。随仓库分发的库包含 SBCL、LispWorks、macOS/Linux 上的 Unicode ECL 和 64 位 Clozure CL 后端。TAFFISH 0.13.0 的 macOS arm64 官方构建使用关闭 core 压缩支持的 SBCL，Linux x86_64 使用 LispWorks；CCL 和 ECL 继续用于开发与兼容性测试。具体装配条件见 [han.asd](../../../../vendor/han/han.asd)。
 
 如果某个上层模块需要判断 Lisp 实现，优先考虑是否应该把判断下沉到 `han.host`。
 
@@ -56,15 +69,6 @@ vendor/han
 2. 保持返回值简单、明确、可组合。
 3. 错误信息可以帮助定位底层问题，但不要假设调用者一定是 `taf` 或 `taffish`。
 4. 修改 `han.args`、`han.json`、`han.path` 后，应检查所有直接调用点。
-
-## 后续完善方向
-
-`han` 已经独立形成了一组细化文档。后续如果继续扩展，可以重点完善：
-
-1. `han.args` 参数规格与绑定。
-2. `han.path` 路径规范。
-3. `han.json` 支持范围。
-4. `han.os` 外部命令与环境变量约定。
 
 ## 细化文档
 

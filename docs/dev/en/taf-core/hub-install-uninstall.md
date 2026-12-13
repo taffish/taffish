@@ -15,12 +15,13 @@
 7. Write launcher.
 8. Write install metadata.
 9. Refresh command alias.
+10. After the app succeeds, run `%hub-post-install` to check its interface.
 
 `hub-install-from-project` installs a local/private TAFFISH project without
-reading the index. It runs `project-check`, builds an in-memory install record
-from the local `taffish.toml`, calls the same installer pipeline, records
-origin as `[local-project] <PROJECT-DIR>`, and does not auto-install
-dependencies in the first version.
+reading the index. It uses `%read-checked-project` to validate the project and
+builds an in-memory record from `taffish.toml`. The same installer records
+`[local-project] <PROJECT-DIR>` as the origin. This path does not automatically
+install dependencies and accepts only a bundled interface.
 
 ## Installation Directory
 
@@ -35,6 +36,11 @@ Main contents:
 ```text
 source/
 install.json
+interfaces/                 # optional, specific to this installed version
+  current.json
+  generations/<id>/
+    interface.cwl
+    provenance.json
 ```
 
 Command entries are placed in:
@@ -45,6 +51,28 @@ bin/<command-name>
 ```
 
 The artifact launcher points to the exact version. The command alias points to the newest installed version of that command.
+
+## Interface After Installation
+
+`hub/install-interface.lisp` checks the installed identity and prefers the
+original `docs/interface.cwl`. The source and frozen copy must agree, and
+the document must pass the shared static checks as `ready`. A template,
+invalid file or unsupported profile is reported and prevents catalog fallback.
+An installed legacy description retains its original profile. Do not reinterpret
+it as [`help-v1`](../../../standards/en/taffish-project-spec.md#app-parameter-description).
+
+For a pinned Git source, the regular file in the selected commit must match the installed bytes, even when checkout filters apply. An ignored file absent from that commit cannot qualify as bundled. A confirmed absence allows lookup in the same scope's [local catalog](hub-index-query.md). Without local Git objects, a verified legacy receipt can support this lookup only if both the source and the frozen copy lack the file. The canonical repository,
+app name, complete version including `-rN`, command and verified source commit
+must match exactly. The reader checks the selected CWL and approval record
+offline. Missing or rejected data does not roll back a successful app install.
+Run `taf update` to refresh the catalog, then use
+[`taf install APP VERSION --repair`](hub-maintenance.md) for an existing version.
+Ordinary repeat installation retains its duplicate check.
+
+`hub/install-interface-store.lisp` writes the original bytes and provenance
+as a pair, then atomically switches `interfaces/current.json`. The installed
+copy remains readable without the shared catalog. Uninstall removes it with
+that version's root and leaves the shared catalog intact.
 
 ## Install Metadata
 

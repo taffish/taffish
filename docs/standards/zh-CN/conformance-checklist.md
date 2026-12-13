@@ -70,6 +70,8 @@ notes:
 - `[command].name` 以 `taf-` 开头。
 - `[runtime].pipe` 和 `[runtime].command_mode` 是布尔值。
 - `docs/help.md` 存在。
+- 本地 `taf check` 允许缺少 `docs/interface.cwl` 或使用合法模板。文件存在时须通过所支持 profile 和项目身份的静态检查。
+- 新建或迁移的描述使用英文 `help-v1`。检查每个输入的五段说明，每个入口至少有一个基础用法，每个基础用法至少有一个完整示例。按对应版本复核 stdin、结果去向及潜在写入，记录覆盖缺口与核验依据。
 - 主 `.taf` 文件可以被解析。
 - 如果存在 `[container].dockerfile`，路径必须在项目内且文件存在。
 - 如果存在 `[container].image`，image tag 必须等于 `<version>-r<release>`。
@@ -270,7 +272,7 @@ notes:
 发布 taf-app 前，至少应通过：
 
 1. `.taf` 文件检查。
-2. taf-app 项目检查。
+2. taf-app 项目检查。 工具和 Flow 的待发布提交均须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`、状态为 `ready`，与项目的包名、命令、仓库及含 `-rN` 的完整版本匹配。允许部分覆盖。[App 参数描述](taffish-project-spec.md#app-参数描述)
 3. 如果有容器，runtime/container 检查。
 4. 如果要进入 hub，hub index 记录检查。
 5. 如果要验证安装，install metadata 检查。

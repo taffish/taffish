@@ -11,6 +11,7 @@
 | `[container]` | Draft v0.2 稳定 | image/tag 一致性已经由检查器保护。 |
 | `[dependencies]` | Draft v0.2 半稳定 | 已实现 flow 依赖同步和递归安装；复杂多版本解析仍需持续生态验证。 |
 | `[meta]`、`[upstream]` | Draft v0.2 可选 | 生态发现和上游溯源元数据。本地项目命令不强制要求。 |
+| `docs/interface.cwl` | 已冻结的 `help-v1` | App 描述规范与项目规范独立管理版本。 |
 | GitHub 发布流程 | 当前实现 | 当前 `taf publish` 面向 GitHub；Gitee 是镜像分发层。 |
 
 ## 项目根目录
@@ -26,6 +27,7 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
     main.taf
   docs/
     help.md
+    interface.cwl
   target/
   README.md
   LICENSE
@@ -33,6 +35,32 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
 ```
 
 `docs/help.md` 是构建出的 command wrapper 提供 `-h`/`--help` 时读取的文件，因此当前规范要求它存在。
+
+新项目只在 Git 中保留 `target/.gitkeep`，默认忽略 `target/` 下的构建产物。`taf install` 可用 App 源码构建对应版本的命令。
+
+### App 参数描述
+
+从 TAFFISH 0.13.0 起，`taf new` 为工具和 Flow 生成 `docs/interface.cwl`。请使用已冻结的 CWL v1.2 参数描述规范 `help-v1`。[通过检查的示例](../../../test/taf-project/interface-v1.cwl) 描述了一个虚构的计数工具。示例显式填写的 0 覆盖默认值 1，CWL 的输出数组虽然为空，工具仍向 stdout 写入结果。
+
+| 操作 | 对描述的要求 |
+| --- | --- |
+| `taf new` | 生成的 `template` 标明封装命令，入口覆盖范围为未知。发布前须补齐描述。 |
+| `taf check` | 离线核对所声明的 profile 与项目身份。缺少文件或使用合法模板可通过。描述无效或格式不受支持时失败。旧版 draft2 至 draft5 描述仍可按各自的原规则检查。 |
+| `taf publish` | 要求 `taffish:profile` 为 `help-v1`，`taffish:status` 为 `ready`。预演也要检查。选定的提交须包含匹配的描述。允许明确标注覆盖缺口。状态为 `ready` 的旧草案仍不符合发布条件。 |
+| `taf update` 与 `taf install` | 更新时同步可选的[参数库](hub-index-spec.md#可选的-interface-参数库)。安装时优先采用随包文件，仅在确认缺失后按完整版本和源码提交查询本地库。已装版本使用 `taf install APP VERSION --repair`。 |
+
+描述须是 1 至 33,554,432 字节（32 MiB）的普通文件，存放在项目自己的 `docs/` 目录中。旧项目的 `docs/` 如果是指向可访问目录的符号链接，且其中没有描述，仍按缺少文件处理。悬空链接或通过链接提供的描述会使检查失败。
+
+#### 编写可发布的描述
+
+1. **核对发布身份。** 使用一份自足的 UTF-8 JSON 文件，不带 BOM，不得有重复键。`taffish:baseLanguage` 设为 `en`，名称、说明和示例使用英文。译文由消费端另行处理。文件内不写 `taffish:i18n` 和 `taffish:textRevision`。`taffish:app` 内的 `repository`、`appName`、`command` 与完整的 `version`（如 `1.2.3-r2`）须与项目一致。描述用独立的正整数 `taffish:revision` 记录修订。源码提交和最终原文字节的 SHA-256 在文件外记录。
+2. **清点入口。** 声明 `taffish:entryCoverage`，用 `taffish:entryBasis` 说明清点依据，在 `taffish:evidence` 列出对应版本的资料来源。单入口 CommandLineTool 使用 `#main`。多入口 `$graph` 确无默认操作时可省略它，此时须显式选择入口。每个 `baseCommand` 数组以封装命令开头，用 `taffish:form.entry` 记录功能来源与实际分派。
+3. **解释参数。** 每个输入和记录字段都要有名称与五段英文 `doc`。各段正文非空，标题按 `Purpose:`、`Value:`、`If omitted:`、`Conditions:`、`Example:` 的顺序分别写在行首。说明单位、选项、依赖和软件原生行为。类型、CWL 默认值和绑定保留在标准字段中。有默认值时，缺键和显式 null 都会触发回填，只有后者算作显式提供。零、false、空串和空数组都是值。
+4. **逐入口给用法。** `taffish:form.scenarios` 至少有一个 `basic` 用法。每个基础用法至少提供一个满足类型、硬规则和 stdin 前提的 `complete` 示例。`inputs` 列出适用输入引用，`common` 列出其中的常用项。`{"input":"sample","segments":["a.b"]}` 引用的是名字含点号的单个记录字段。示例给父记录整体赋值。File 示例用 `{"resourceHint":"example.txt"}` 表示。外接 stdin 的示例写作 `{"provided":true,"sourceHint":"A text stream"}`。这些提示只用于说明。建议和示例均不参与默认回填。
+5. **区分规则与后果。** 入口规则适用于所有用法，用法规则可进一步收窄范围。`supplied` 判断是否显式提供，`defined` 判断有效值是否非 null，`emitted` 判断绑定是否贡献命令词。结果与副作用的条件不能直接或间接使用 `supplied`。在 `taffish:streams` 说明标准流，在 `form.results` 交代结果去向，在 `form.effects` 标明可能的新建、覆盖、修改或删除，尤其要说明失败前也可能发生的写入。空 `outputs` 仅表示未声明 CWL 输出收集端口。
+6. **说明边界。** 在 `taffish:coverage` 中分别评估输入、输出、绑定、规则、用法、结果和副作用。部分覆盖或未知的每个维度都须列出对应缺口。开放的输入范围须列出 scope 复核缺口。声明绑定完整时，普通参数及记录叶字段均须有绑定，仅通过标准 stdin 提供的 File 除外。保留实际核验过的内容和证据。
+
+迁移旧草案时，仅替换 profile 字符串无法完成迁移。先按对应版本复核身份、引用、示例、覆盖与副作用，再运行 `taf check`。静态检查无须 CWL runner。文案是否准确、示例数据是否存在、工具是否真的产生所述结果，均需另行验证。逻辑参数列表还须结合[封装命令的参数传递规则](argument-passing.md)和实际 shell 环境检查。描述不授予执行权限，封装命令的原有帮助和运行行为保持不变。
 
 ## 受限 TOML 子集
 
@@ -308,6 +336,8 @@ flow 中的 `[[taf:...]]` 依赖引用会在 `taf build` 时同步回 `[dependen
 
 ## 构建产物
 
+本地构建和安装读取普通文件。如果选中复制或计算摘要的条目是命名管道或设备，TAFFISH 会在打开它之前报错。移出该条目后即可重试。
+
 `taf build` 当前可以生成 command wrapper 和可选容器镜像。
 
 command wrapper 输出：
@@ -331,7 +361,9 @@ wrapper 运行时：
 
 ## 发布约定
 
-`taf publish` 当前面向 GitHub。默认是 dry-run，只有显式关闭 dry-run 后才执行 git/gh 操作。
+`taf publish` 当前面向 GitHub。默认 dry-run 检查 Git 将收录的内容和已有发布状态。传入 `--yes` 才执行计划中的发布操作。
+
+在已有 Git 仓库内部新建 App 时，发布前请先为 App 建立独立的 Git 工作树。TAFFISH 只推送选定分支与本次发版标签。
 
 发布 tag：
 
@@ -341,7 +373,7 @@ v<version>-r<release>
 
 发布前必须满足：
 
-1. `project-check` 通过。
+1. 常规项目检查通过，待发布提交的 `docs/interface.cwl` 是状态为 `ready` 的有效 `help-v1` 描述，身份与完整包装版本相符。允许部分覆盖。
 2. `LICENSE` 存在、非空且不是 placeholder。
 3. 如果启用 release，项目根目录必须有 `release.md`。
 4. `release.md` 第一行不能为空，且不能是默认脚手架占位符（`# TODO: release summary`）。

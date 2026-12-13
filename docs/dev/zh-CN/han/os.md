@@ -4,7 +4,7 @@
 
 ## 作用
 
-`han.host` 处理 Lisp 实现差异，`han.os` 提供上层更容易使用的接口。TAFFISH 代码通常优先使用 `han.os`，只有需要底层 process handle 时才用 `han.host`。
+文本命令与环境变量查询使用 `han.os`。限量捕获字节、取消和后台启动使用 [`han.process`](../../../../vendor/han/docs/user/process.zh-CN.md)。原生文件操作和底层子进程句柄由 [`han.host`](host.md) 处理。
 
 ## IO
 
@@ -16,7 +16,7 @@
 | `load-lines` | 从 stream 或 path 读取行列表。 |
 | `load-string` | 读取成字符串，行之间用 newline 连接。 |
 
-`load-string` shadow 了 CL 自带 `load-string` 概念，因此 package 中显式 shadow。
+`load-string` 由 `han.os` 包提供。
 
 path 输入会显式按 UTF-8 打开，使 index、config、locale pack 等文本在 SBCL 与 LispWorks
 上保持一致解码；stream 输入则保留其拥有者已经选择的 external format。
@@ -31,6 +31,8 @@ path 输入会显式按 UTF-8 打开，使 index、config、locale pack 等文�
 | `current-directory` | 当前目录 namestring。 |
 | `home-directory` | home 目录 namestring。 |
 | `find-executable` | 从 PATH 和 fallback path 查找程序。 |
+
+Han 0.5 跳过 home 与临时目录环境变量中的空值。`home-directory` 返回 CL namestring 或 `nil`。获取[操作系统字面路径](path.md)前，先把该 namestring 还原为 pathname。直接来自 Unix 环境的字符串保留原样。
 
 `find-executable` 当前只检查文件存在，不检查 executable permission bits。这一点在 doctor 文档中也应该记住。
 

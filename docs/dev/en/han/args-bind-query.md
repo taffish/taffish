@@ -64,7 +64,7 @@ Positional specs can start from `$0` or `$1`, and must be contiguous. During bin
 
 ## Builtin Bindings
 
-`bind-args` can receive an external builtin-table. TAFFISH passes its own built-in variable bindings. `%build-builtin-bindings` remains in `bind.lisp`, but the current main path recommends that callers construct builtins from context manually.
+TAFFISH creates an `equalp` table in [the binder](../../../../taffish-core/binder.lisp). Case variants in merged argument names or default references must all be absent from that table or resolve to the same object. Han 0.5 rejects inconsistent bindings before processing argv. A required argument whose default refers to a declared but missing argument reports `:missing-required`. An explicit empty string is still a value.
 
 ## get-arg
 

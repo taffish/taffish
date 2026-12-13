@@ -4,13 +4,14 @@
 
 ## Role
 
-`taf new` does more than create a directory. It generates a minimal project that can be checked, built, and published:
+`taf new` creates a project that authors can check and build locally. For a tool or flow, it writes an English `help-v1` template with the project identity, the wrapper as the first command word and `#main` as an initial entry. Replace the placeholders with verified [inputs, usages, results and evidence](../../../standards/en/taffish-project-spec.md#app-parameter-description) before marking it `ready`. The separate `docs/help.md` supplies terminal help.
 
 ```text
 <project>/
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
   .gitignore
@@ -19,6 +20,8 @@
   docker/Dockerfile                 optional
   .github/workflows/build-image.yml optional
 ```
+
+The generated `.gitignore` ignores `/target/*` and keeps `!/target/.gitkeep`. The command wrapper and snapshot stay available for local tests. When adopting these rules in an older app, remove any previously tracked generated files from the Git index separately.
 
 ## Input Arguments
 

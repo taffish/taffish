@@ -1,6 +1,6 @@
 # han ASDF And Package Boundaries
 
-`taffish.asd` loads the vendored ASDF system `han` at version `0.3.0`. [Vendored source](README.md)
+The [main and development systems](../01-asdf-system-map.md) both use `han` from [Han Lisp 0.5.0](README.md). All eleven packages load together.
 
 ## Load Order
 
@@ -9,6 +9,10 @@
 ```text
 test
 host
+process
+digest
+deflate
+zip
 source
 os
 path
@@ -19,12 +23,13 @@ args
 This order reflects dependency direction:
 
 1. `test` is minimal and supports tests for other han subsystems.
-2. `host` isolates Lisp implementation differences.
-3. `source` provides a character cursor abstraction.
-4. `os` wraps files, environment, and shell on top of host.
-5. `path` wraps pathname behavior on top of host.
-6. `json` provides JSON needed by index/config/metadata.
-7. `args` provides the TAFFISH argument system.
+2. `host` owns native child tokens. `process` uses them to supervise direct children.
+3. `digest` and `deflate` load before `zip`, which uses them to check CRC-32 and decode compressed entries.
+4. `source` provides a character cursor abstraction.
+5. `os` wraps files, environment, and shell on top of host.
+6. `path` wraps pathname behavior on top of host.
+7. `json` provides JSON needed by index/config/metadata.
+8. `args` provides the TAFFISH argument system.
 
 ## Package Responsibilities
 
@@ -32,6 +37,10 @@ This order reflects dependency direction:
 | --- | --- | --- |
 | `han.test` | `test/` | Tiny test framework. |
 | `han.host` | `host/` | Host operations for SBCL, LispWorks, Unicode ECL and 64-bit CCL. |
+| [`han.process`](../../../../vendor/han/docs/user/process.md) | `process/` | Supervise a child with output limits and cancellation, or launch a background program. |
+| [`han.digest`](../../../../vendor/han/docs/user/digest.md) | `digest/` | SHA-256 and ZIP-compatible CRC-32 for files, streams and bytes. |
+| [`han.deflate`](../../../../vendor/han/docs/user/deflate.md) | `deflate/` | Raw DEFLATE decoding with an output limit. |
+| [`han.zip`](../../../../vendor/han/docs/user/zip.md) | `zip/` | Read-only access to classic ZIP archives with STORE or DEFLATE entries. |
 | `han.source` | `source/` | Character source, mark, span, match, and consume. |
 | `han.os` | `os/` | IO, environment variables, executable lookup, shell command execution. |
 | `han.path` | `path/` | Pathname normalization, join, relative path, file and directory operations. |

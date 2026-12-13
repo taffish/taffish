@@ -73,6 +73,8 @@ notes:
 - `[command].name` starts with `taf-`.
 - `[runtime].pipe` and `[runtime].command_mode` are booleans.
 - `docs/help.md` exists.
+- For local `taf check`, a missing `docs/interface.cwl` or a valid template is allowed. A present description must pass static checks for the supported profile and project identity.
+- New or migrated descriptions use English `help-v1`. Check the five input sections, at least one basic usage per entry and at least one complete example per basic usage. Review stdin, result destinations and potential writes against the actual release. Record coverage gaps and the evidence for those checks.
 - The main `.taf` file can be parsed.
 - If `[container].dockerfile` exists, the path stays inside the project and the file exists.
 - If `[container].image` exists, its image tag equals `<version>-r<release>`.
@@ -281,7 +283,7 @@ notes:
 Before releasing a taf-app, at least run:
 
 1. `.taf` file checks.
-2. taf-app project checks.
+2. taf-app project checks. For tools and flows, the commit to publish contains a valid `docs/interface.cwl` with profile `help-v1` and status `ready` matching the package, command, repository and full version, including `-rN`. Partial coverage is allowed. [App parameter description](taffish-project-spec.md#app-parameter-description)
 3. Runtime/container checks if the app uses a container.
 4. Hub index record checks if the app will enter the Hub.
 5. Install metadata checks if installation is being verified.

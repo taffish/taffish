@@ -112,7 +112,8 @@
 (defun %make-project-core-context
     (command-name main-file args workdir &key container-backend)
   (let* ((user (han.os:current-user))
-         (home (or (han.os:home-directory)
+         (home (or (let ((name (han.os:home-directory)))
+                     (and name (han.host:native-namestring (pathname name))))
                    (han.host:getenv "HOME")
                    (%fallback-homedir user)))
          (force-backend (%resolve-container-backend container-backend))
@@ -146,7 +147,7 @@
                     :value (%project-repr (type-of args))))
   (let* ((parsed-options (%parse-project-compile-options options))
          (container-backend (getf parsed-options :container-backend))
-         (project (project-check start-dir nil))
+         (project (%read-checked-project start-dir))
          (main-file (getf project :main-file))
          (command-name (getf project :command-name))
          (taf-code (han.os:load-string main-file))

@@ -9,7 +9,7 @@
 ;;;; ------------------------------------------------------------
 
 (defparameter *taf-version*
-  "taf         0.12.0")
+  "taf         0.13.0")
 
 (defun run-taf-version ()
   (format t "~A~%" *taf-version*))
@@ -57,7 +57,7 @@ Project commands:
   publish     Publish to GitHub or resume an interrupted publish
 
 Hub commands:
-  update      Refresh the local index without upgrading apps
+  update      Refresh index and interface catalog without upgrading apps
   search      Search apps in the local index
   info        Show indexed app/version information
   install     Install from the index or a local project
@@ -149,6 +149,7 @@ More information:
 Create a new TAFFISH app project.
 
 Generated files include an ignored release.md draft for `taf publish --release`.
+Edit docs/interface.cwl to describe the wrapper's inputs and outputs.
 
 Options:
   -t, --tool                Create a tool project
@@ -201,6 +202,7 @@ Details:
   - validates required files and package/repository/command metadata
   - validates container, build and smoke metadata for containerized projects
   - parses the main .taf file and checks dependency/image consistency
+  - checks docs/interface.cwl against the supported CWL profile when present
   - reports project summary
 
 Options:
@@ -425,7 +427,7 @@ Note:
        (format t "~A~%" (%get-taf-run-help-string)))
       (:run
        (let* ((project (ignore-errors
-                         (taf.core:project-check (han.os:current-directory) nil)))
+                         (taf.core::%read-checked-project (han.os:current-directory))))
               (result (taf.core:project-run
                        :args args
                        :container-backend backend
@@ -466,7 +468,7 @@ Note:
 Publish the current TAFFISH app project to its GitHub repository.
 
 Details:
-  - runs taf check first
+  - the release commit must include a valid, ready docs/interface.cwl for this app and packaging version
   - reads [repository].url from taffish.toml
   - checks remote tags named v<version>-r<release>
   - remote git checks are non-interactive unless --prompt is given
@@ -630,12 +632,14 @@ Note:
   taf update [-h | --help]
   taf update [-u | --user | -s | --system] [--url <INDEX-URL>] [-y | --yes]
 
-Update the local TAFFISH index cache.
+Refresh the local TAFFISH index and its optional interface catalog.
 
 Details:
   - downloads a static TAFFISH index JSON file
   - writes index/current.json for the selected scope
   - writes a timestamped copy under index/snapshots/
+  - verifies and caches the advertised catalog without updating installed apps
+  - stays offline for local indexes and keeps the old catalog on failure
   - reads TAFFISH_INDEX_URL when --url is not given
   - defaults to the official TAFFISH index
 
@@ -695,7 +699,8 @@ Options:
        (format t "~A~%" (%get-taf-update-help-string)))
       (:update
        (taf.core:hub-update :scope scope
-                            :index-url index-url))
+                            :index-url index-url
+                            :sync-interface-catalog t))
       (t
        (%taf-cli-error "unknown-mode"
                        :command "update"
@@ -1017,6 +1022,8 @@ Details:
   - --all is dry-run by default; pass --yes to install
   - --all targets index latest; it does not automatically downgrade local apps
   - --prune-old requires a valid installed index latest and matching origins
+  - new installs prefer bundled interface.cwl, then the local catalog
+  - use --repair to fill missing interfaces without rebuilding healthy apps
   - --repair rebuilds only existing, verifiable indexed installations;
     it keeps backups, does not install missing apps/dependencies, and rejects
     --force, --from and --prune-old. Preview first with --dry-run
@@ -1033,7 +1040,7 @@ Options:
   -n, --dry-run             Print install plan without changing files
   -y, --yes                 Apply a batch install/repair plan
   -f, --force               Replace an existing installation of this version
-      --repair              Safely rebuild a verifiable existing installation
+      --repair              Repair an installed app or its interface
   -a, --all                 Install all indexed apps selected by --kind
       --all-installed       Select all installed versions; requires --repair
   -k, --kind <KIND>         Filter batch targets by tool, flow, or all [all]

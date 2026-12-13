@@ -19,7 +19,8 @@ here go deeper than installation and basic command usage.
 - Installer maintainers: use the source-adjacent
   [Installer Manual](../install/README.md) for provider generation,
   verification, transaction, permission, and conformance-test contracts.
-- To verify a 0.12.0 download, follow the [release verification instructions](../install/README.md#release-verification).
+- App authors: use the [English `help-v1` CWL profile and checked example](standards/en/taffish-project-spec.md#app-parameter-description) when preparing a version for publication.
+- To verify a platform package, follow the [release verification instructions](../install/README.md#release-verification).
 
 ## Documentation Scope
 
@@ -40,6 +41,7 @@ ecosystem repositories. Paper narratives remain outside this source tree.
 - [Developer Manual](dev/README.en.md)
 - [TAFFISH Specification Draft](standards/README.en.md)
 - [TAFFISH System Architecture](architecture/README.en.md)
+- [TAFFISH 0.13.0 release notes](releases/v0.13.0.md)
 - [TAFFISH 0.12.0 release notes](releases/v0.12.0.md)
 
 Chinese entries:

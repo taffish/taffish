@@ -75,7 +75,8 @@
         (if (minusp result)
             (let ((errno (lw:errno-value)))
               (if (= errno 22) ; EINVAL: final entry is not a symbolic link
-                  (multiple-value-bind (stat stat-errno) (sys:get-file-stat name)
+                  (multiple-value-bind (stat stat-errno) ;; This API takes a Lisp filespec, unlike readlink(2).
+                      (sys:get-file-stat (%literal-file-pathname name))
                     (if stat (values (sys:file-stat-mode stat) (sys:file-stat-device stat)
                                      (sys:file-stat-inode stat))
                         (- stat-errno)))

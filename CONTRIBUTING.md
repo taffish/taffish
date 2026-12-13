@@ -37,8 +37,8 @@ Build local binaries:
 sbcl --load load-taffish.lisp --compile
 ```
 
-The 0.12.0 release configuration uses SBCL built without core compression on Apple Silicon and LispWorks on Linux x86-64. CCL and ECL remain available for development and compatibility testing.
-The source tree includes Han Lisp 0.3.0. See [Build From Source](docs/dev/en/build-from-source.md) for the CCL, ECL, SBCL, and LispWorks commands.
+The 0.13.0 release configuration uses SBCL built without core compression on Apple Silicon and LispWorks on Linux x86-64. CCL and ECL remain available for development and compatibility testing.
+The current source tree includes [Han Lisp 0.5.0](docs/dev/en/han/README.md). See [Build From Source](docs/dev/en/build-from-source.md) for the CCL, ECL, SBCL, and LispWorks commands.
 
 ## Patch Expectations
 
@@ -60,8 +60,10 @@ fish -n completion/fish/taf.fish
 fish -n completion/fish/taffish.fish
 ```
 
-If you changed Lisp code, run the Common Lisp suite. If you changed shell
-completion, validate the relevant shell syntax when that shell is available.
+If you changed Lisp code, run the Common Lisp suite. When updating Han, verify
+the complete vendored snapshot, run Han’s own tests in a fresh process, and
+follow the [migration guide](vendor/han/docs/upgrade-0.5.md).
+If you changed shell completion, validate the relevant shell syntax when that shell is available.
 Check changes to host, process, path, or stream behavior with the macOS/SBCL
 and Linux/LispWorks release builds, and retain CCL/ECL compatibility coverage for affected paths.
 
@@ -80,15 +82,13 @@ It uses an isolated temporary tree. Regenerate both provider scripts from the te
 
 ## Code Boundaries
 
-TAFFISH is intentionally layered:
-
-- `vendor/han`: small portability and utility foundation;
-- `taffish-i18n`: human-language selection, catalogs, and safe fallback;
-- `taffish-core`: TAF language compiler core;
-- `taffish-cli`: compiler CLI entrypoint;
-- `taf-core`: project, Hub, system, config, history, and install logic;
-- `taf-cli`: user-facing `taf` CLI entrypoint;
-- `taffish-mcp`: conservative MCP interface for AI clients.
+- `vendor/han` provides portability, file I/O, process supervision, argument parsing and archive support.
+- `taffish-i18n` handles language selection, catalogs and fallback.
+- `taffish-core` compiles TAF source.
+- `taffish-cli` exposes the compiler through the `taffish` command.
+- `taf-core` manages projects, Hub data, installations, configuration and history.
+- `taf-cli` dispatches the `taf` subcommands.
+- `taffish-mcp` serves AI clients and includes the opt-in Common Lisp execution code.
 
 Please keep implementation-specific Common Lisp APIs behind `han.host` where possible. Production code should not directly depend on SBCL-only or LispWorks-only APIs outside the portability layer and loader code.
 

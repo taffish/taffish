@@ -63,6 +63,7 @@
 
    ;; parser
    :parse-taf
+   :analyze-taf-flow
 
    ;; input
    :normalize-input-args

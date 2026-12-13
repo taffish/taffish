@@ -4,7 +4,7 @@
 
 ## Role
 
-`han.host` handles Lisp implementation differences, while `han.os` provides easier interfaces for upper layers. TAFFISH code usually prefers `han.os`; use `han.host` only when a low-level process handle is needed.
+Use `han.os` for text commands and environment lookup, [`han.process`](../../../../vendor/han/docs/user/process.md) for bounded byte capture, cancellation and background launches, and [`han.host`](host.md) for native file operations and low-level child handles.
 
 ## IO
 
@@ -16,7 +16,7 @@
 | `load-lines` | Read a list of lines from a stream or path. |
 | `load-string` | Read as a string, joining lines with newlines. |
 
-`load-string` shadows the CL concept of `load-string`, so the package explicitly shadows it.
+`load-string` belongs to the `han.os` package.
 
 Path inputs are opened explicitly as UTF-8 so index, config, locale-pack, and
 other text files decode consistently on SBCL and LispWorks. Stream inputs keep
@@ -32,6 +32,8 @@ the external format already chosen by their owner.
 | `current-directory` | Current directory namestring. |
 | `home-directory` | Home directory namestring. |
 | `find-executable` | Find a program from PATH and fallback path. |
+
+Han 0.5 skips empty home and temporary directory environment values. `home-directory` returns a CL namestring or `nil`. Convert that namestring back to a pathname before obtaining a [literal OS name](path.md). Keep raw Unix environment strings literal.
 
 `find-executable` currently checks only file existence, not executable permission bits. This should also be remembered in doctor docs.
 

@@ -83,12 +83,17 @@ my-tool/
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
+  .gitignore
   release.md
+  target/.gitkeep
   docker/Dockerfile
   .github/workflows/build-image.yml
 ```
+
+发布前参照 [`help-v1` 示例](../../../test/taf-project/interface-v1.cwl)用英文填写生成的 `docs/interface.cwl` 模板。`docs/help.md` 继续提供简短的终端帮助。新项目的 Git 仓库保留 `target/.gitkeep`。本地生成的 wrapper 和冻结快照供开发测试，用户运行 `taf install` 时从发布源码构建。
 
 其中 `release.md` 是本地发布草稿，会被 `.gitignore` 忽略。它不是 app 源码的一部分，但 `taf publish --release` 会读取它。
 
@@ -138,7 +143,7 @@ taf check
 `taf check` 的意义不是测试科学结果，而是确认 app 符合 TAFFISH 生态契约。它至少应覆盖：
 
 1. `taffish.toml` 必需字段存在且类型正确。
-2. `[repository].url` 是 GitHub canonical URL。
+2. `[repository].url` 标明项目仓库，发布时须为规范的 GitHub URL。
 3. `[package].version` 和 `[package].release` 能形成合法 version id。
 4. `[package].main` 指向存在的 `.taf` 文件。
 5. `docs/help.md` 存在。
@@ -147,6 +152,7 @@ taf check
 8. 容器化 app 的主 `.taf` 文件引用同一个 image。
 9. 容器化 app 声明了合法 `[smoke]` 元数据。
 10. flow app 的 dependencies 与实际引用保持一致。
+11. 存在参数描述时，其内容须与项目和声明的 profile 相符。即使本地检查通过，缺文件、模板或旧草案仍须在发布前补齐或迁移。
 
 维护者还应运行最小本地 smoke test：
 
@@ -188,9 +194,11 @@ taf build --image --backend docker
 taf build --all --backend docker
 ```
 
-注意：`taf publish --release --yes --build` 会在发布 commit 前以幂等方式确保 command
-wrapper。发布身份建立后，使用同一命令续跑会校验该身份并跳过重建。它不负责构建或推送
-GHCR 镜像；远端镜像发布由 app 仓库自己的 GitHub Actions workflow 接力完成。
+建议发布 App 源码。普通 `taf publish` 无需预先构建命令，缺少 `target/` 目录也能发布。
+保留模板中的 `target/.gitkeep`，生成的脚本和快照不提交。旧 App 应先[检查 Git 会收录哪些文件](../../dev/zh-CN/taf-core/project-publish.md#作用)。
+
+如果希望在创建发布提交前顺便构建本地命令，可加 `--build`，续跑时也要保留该选项。
+发布身份建立后，TAFFISH 会核对该身份并跳过重建。GHCR 镜像由 App 仓库的 GitHub Actions 工作流另行构建和发布。
 
 ## 阶段五：发布前 dry-run
 
@@ -214,7 +222,7 @@ dry-run 应检查：
 如果远端仓库还不存在，维护者可以选择先手动创建，也可以在发布时使用：
 
 ```sh
-taf publish --release --yes --build --create-repo --public
+taf publish --release --yes --create-repo --public
 ```
 
 早期官方 Hub 推荐 public app 仓库。私有 app 可以用于内部测试，但不应进入公开 index。
@@ -224,23 +232,16 @@ taf publish --release --yes --build --create-repo --public
 正式发布：
 
 ```sh
-taf publish --release --yes --build
+taf publish --release --yes
 ```
 
 发布过程是有序的 inspect/ensure 状态机：
 
-1. 运行 `taf check`。
-2. 检查 `LICENSE`，拒绝空许可证或模板占位许可证。
-3. 读取 `[repository].url`。
-4. 检查 repository、policy、commit、branch、local tag、remote tag 与 Release 状态。
-5. 检查 latest/pre 策略。
-6. 从 `release.md` 准备 commit message 和 GitHub Release notes。
-7. 必要时构建 command wrapper。
-8. 复用所有不可变身份一致的已有对象。
-9. 必要时执行 `git add -A`，并把 `release.md` 从 git index 中移除。
-10. 只有项目仍有变更时才创建 commit。
-11. 确保 tag `v<version>-r<release>`、branch push、remote tag 和可选 Release 完成。
-12. 在本地 publish journal 中记录发布意图和进度。
+1. 核对项目身份、就绪的 interface、许可证和请求发布的 Release 说明，预检查 Git 会收录的项目身份文件与描述文件。
+2. 查询远端仓库和已有发布身份，按需在本地构建 wrapper。
+3. 复用匹配的本地提交，或暂存源码并创建提交。从该提交读取 `taffish.toml` 和 `docs/interface.cwl`，复核两者身份及描述的就绪状态。
+4. 按请求设置仓库与保护策略，推送已验证的提交，核对本地与远端标签，按所选渠道创建可选的 GitHub Release。
+5. 在本地发布日志记录进度，便于重试时按实际状态继续。
 
 任一阶段中断后，恢复网络并重新运行完全相同的命令。TAFFISH 会重新检查 Git/GitHub，
 只继续缺失阶段。已经匹配的完整发布会成为成功 no-op；commit、tag、repository policy
@@ -458,6 +459,7 @@ hubctl/target/hubctl check --finish
 - [ ] `command.name` 以 `taf-` 开头。
 - [ ] `src/main.taf` 可以被 `taf check` 解析。
 - [ ] `docs/help.md` 已更新。
+- [ ] 工具和 Flow 的待发布提交均须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`、状态为 `ready`，与项目的包名、命令、仓库及含 `-rN` 的完整版本匹配。允许部分覆盖。[App 参数描述](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)
 - [ ] `LICENSE` 不是空文件或模板占位文件。
 - [ ] 如果准备进入官方 index，已补 `[meta]` 供公开 Hub 发现和分类。
 - [ ] 如果包装第三方生信软件，已补 `[upstream]`，包括已知的上游 license 和 citation/DOI/PMID。

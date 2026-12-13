@@ -160,7 +160,7 @@ replan with fresh entries/probes. Missing installations are always blocked here;
 the --all caller alone may count not-installed as skipped-not-installed."
   (let ((plan (list :query query :requested-version-id version-id
                     :action :blocked :blocked-p t :reason "inspection-failed"
-                    :entry nil :resolved-result nil :validation nil :validations nil
+                    :entry nil :resolved-result nil :validation nil :validations nil :interface nil
                     :scope scope :home nil :bin-dir nil :preconditions nil)))
     (labels ((blocked (reason)
                (return-from %hub-repair-plan-one
@@ -180,10 +180,13 @@ the --all caller alone may count not-installed as skipped-not-installed."
                            ;; Canonicalization must not erase an unsafe leaf link.
                            ;; Ancestor aliases such as /tmp and /var remain valid.
                            (when (or (%hub-diagnostic-test "-L" raw-home)
-                                     (%hub-diagnostic-test "-L" raw-bin))
+                                     (and (eq normalized-scope :system) (%hub-diagnostic-test "-L" raw-bin)))
                              (blocked "unsafe-path"))
                            (%hub-installed-path-key raw-home t)))
-                   (bin (%hub-installed-path-key raw-bin t))
+                   (bin (if (eq normalized-scope :user)
+                            (handler-case (%hub-installed-path-key (%hub-checked-user-bin home) t)
+                              (error () (blocked "unsafe-path")))
+                            (%hub-installed-path-key raw-bin t)))
                    (resolved (handler-case (%hub-repair-resolve home query version-id index-record)
                                (error () (blocked "index-target-invalid")))))
               (setf (getf plan :scope) normalized-scope
@@ -576,7 +579,7 @@ Callers must bypass this function for dry runs and missing-target no-ops."
       (flet ((native-name (path)
                (etypecase path
                  (string path)
-                 (pathname (han.path:->namestring path)))))
+                 (pathname (han.host:native-namestring path)))))
         (han.host:atomic-replace-file (native-name source) (native-name target)))
       (%rename-to-exact-path source target directory-p))
   (%hub-repair-check-path target directory-p t)
@@ -587,7 +590,7 @@ Callers must bypass this function for dry runs and missing-target no-ops."
   (when (%hub-repair-present-p target) (%hub-repair-fail "filesystem-operation" nil (han.path:->namestring target)))
   ;; Preserve modes and symlinks as data in the old root; never follow them.
   (%hub-repair-run "cp" (list (if directory-p "-pRP" "-pP")
-                              (han.path:->namestring source) (han.path:->namestring target)))
+                              (han.host:native-namestring source) (han.host:native-namestring target)))
   (%hub-repair-check-path target directory-p t))
 
 (defun %hub-repair-journal-phase (transaction phase)
@@ -642,7 +645,7 @@ Callers must bypass this function for dry runs and missing-target no-ops."
 
 (defun %hub-repair-build-stage (source result plan)
   (%hub-repair-check-source-tree source)
-  (%hub-repair-check-project (project-check source nil nil) result)
+  (%hub-repair-check-project (%read-checked-project source nil) result)
   (let* ((build (project-build :start-dir source :command-p t :image-p nil :verbose nil
                               :user-home (getf plan :user-home) :system-home (getf plan :system-home)))
          (project (getf build :project)) (command (getf build :command))
@@ -777,6 +780,17 @@ Callers must bypass this function for dry runs and missing-target no-ops."
     (setf (gethash "status" object) "rolled-back")
     (%hub-repair-journal-phase transaction "rolled-back")))
 
+(defun %hub-repair-stage-interface (transaction result source metadata)
+  ;; The receipt already describes the final locations. Prepare the companion
+  ;; files inside the stage so switching or rolling back the root moves both.
+  (let ((staged (copy-list result)))
+    (setf (getf staged :install-root) (han.path:->namestring (getf transaction :stage-root))
+          (getf staged :source-dir) (han.path:->namestring source)
+          (getf staged :metadata-file) (han.path:->namestring metadata)
+          (getf staged :command-file)
+          (han.path:->namestring (han.path:join-path source "target/" (getf result :artifact-name))))
+    (%hub-post-install staged :previous-root (getf transaction :root))))
+
 (defun %hub-repair-apply-one (plan)
   "Apply one installed-identity repair under the caller's matching writer lock."
   (unless (%hub-repair-lock-covers-p (getf plan :home) (getf plan :bin-dir))
@@ -784,12 +798,14 @@ Callers must bypass this function for dry runs and missing-target no-ops."
   (%hub-repair-check-lock-owner)
   (let* ((fresh (%hub-repair-replan plan)) (result (getf fresh :resolved-result)))
     (when (getf fresh :blocked-p) (%hub-repair-fail (getf fresh :reason)))
+    (unless (equal (getf fresh :preconditions) (getf plan :preconditions))
+      (%hub-repair-fail "plan-changed"))
     (when (eq (getf fresh :action) :skip)
+      ;; A previous target in this batch may have repaired a shared alias.
+      (setf (getf plan :interface) (%hub-post-install result))
       (return-from %hub-repair-apply-one
         (list :package-name (getf fresh :package-name) :version-id (getf fresh :version-id)
               :scope (getf fresh :scope) :action :skip :reason "already-verified")))
-    (unless (equal (getf fresh :preconditions) (getf plan :preconditions))
-      (%hub-repair-fail "plan-changed"))
     (let* ((observation (%hub-repair-observation fresh))
            (alias-target (%hub-repair-alias-target fresh))
            (transaction (%hub-repair-new-transaction fresh))
@@ -817,7 +833,8 @@ Callers must bypass this function for dry runs and missing-target no-ops."
             (%hub-repair-journal-phase transaction "stage-built")
             (let ((metadata (han.path:join-path (getf transaction :stage-root) "install.json")))
               (han.json:write-json-file metadata (%hub-install-metadata-json result (getf result :record)) :indent 2)
-              (setf (gethash "new_metadata_sha256" object) (%project-sha256-file metadata)))
+              (setf (gethash "new_metadata_sha256" object) (%project-sha256-file metadata)
+                    (getf plan :interface) (%hub-repair-stage-interface transaction result source metadata)))
             (%hub-repair-prepare-entries transaction alias-target)
             (%operation-stage "verify" :target (getf fresh :artifact-name))
             (let ((again (%hub-repair-replan fresh)))

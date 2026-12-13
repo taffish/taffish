@@ -64,7 +64,7 @@ positional spec 可以从 `$0` 或 `$1` 开始，必须连续。绑定时根据�
 
 ## builtin bindings
 
-`bind-args` 可以接收外部 builtin-table。TAFFISH 会传入自己的内置变量绑定。`bind.lisp` 中保留了 `%build-builtin-bindings`，但当前主路径建议由调用者根据 context 手动构造 builtin。
+TAFFISH 在[绑定器](../../../../taffish-core/binder.lisp)中建立 `equalp` 表。合并的参数名或默认引用若有不同大小写拼写，必须全部缺席，或在内建表中指向同一对象。Han 0.5 在处理 argv 前拒绝不一致的绑定。必填参数的默认值若引用已声明但缺值的参数，会报告 `:missing-required`。显式空字符串仍是有效值。
 
 ## get-arg
 

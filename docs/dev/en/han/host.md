@@ -61,11 +61,17 @@ The append helper creates a missing parent directory and tolerates the specific 
 another process creates that same parent first. Other path and permission
 errors still propagate from directory preparation or the append operation.
 
+## Files and locks in Han 0.5
+
+Pass a physical pathname directly to `native-namestring` for one OS argument. A string passed to that function is already a literal filename. Shell quoting is separate. For critical reads, `read-regular-file-octets` checks the open file and supports a byte limit. `write-file-octets-exclusive` creates a new file. `write-file-octets-atomically` replaces one file, defaults to mode 0600 and syncs the file by default. The caller handles directory sync and multi-file transactions.
+
+`file-lock-error` covers acquisition and timeout failures. Once the protected callback starts, propagate its own conditions, including any nested lock error. See [the catalog lock](../../../../taf-core/hub/catalog-common.lisp) and [Han host guide](../../../../vendor/han/docs/user/host.md).
+
 ## Process API
 
 ### Executable Error Boundary
 
-The three CLI entry points use a private host error boundary around runtime I/O
+All three CLI entry points use [`han.host:with-cli-error-boundary`](../../../../vendor/han/docs/reference/host/with-cli-error-boundary.md) around runtime I/O
 and language initialization. Escaping errors are reported to stderr with the
 command's existing error prefix and exit status 1. If stderr or the condition's
 printer fails, reporting is best-effort and the command still exits unsuccessfully;
@@ -78,8 +84,7 @@ SIGINT. The CLI does not replace global LispWorks signal handlers.
 SIGTERM behavior is not changed. This is not a guarantee for native
 crashes or exhausted runtime resources.
 
-The boundary is internal, not an exported han API. It does not suppress warnings,
-change library condition handling, or alter ordinary CLI/MCP response contracts.
+Use the exported macro only at an executable entry point. Library functions continue to signal conditions to their callers.
 
 ### Process Operations
 
@@ -91,6 +96,12 @@ change library condition handling, or alter ordinary CLI/MCP response contracts.
 | `process-exit-code` | Get exit code. |
 | `process-wait` | Wait for process completion. |
 | `process-close` | Close related streams/resources. |
+
+### Supervised children
+
+Use [`han.process:run-program-supervised`](../../../../vendor/han/docs/user/process.md) with an absolute program path, separate arguments and an output budget. Check the stop reason, exit or signal, and completeness of each captured byte stream. A `:completed` result can have a nonzero exit code. Reaping covers the direct child only. The caller checks the container or descendants separately.
+
+On `supervision-error`, inspect the partial result, cleanup error and close error. A live `child-error-token` needs follow-up before retrying. Background launches use `start-background-program`. A PID alone cannot confirm completion. See [runner policy](../../../../taffish-mcp/runner-policy.lisp) and [run receipts](../../../../taffish-mcp/runner.lisp).
 
 ## SBCL Implementation
 

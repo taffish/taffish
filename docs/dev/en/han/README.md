@@ -1,8 +1,16 @@
 # han Base Library
 
-`han` is TAFFISH's built-in base library, located at `vendor/han/`. It is not an independent business layer; it provides foundational capabilities for cross-platform behavior, parsing, paths, JSON, command-line arguments, and related utilities.
+TAFFISH uses the Common Lisp library in `vendor/han/` for host access, process supervision, argument parsing, paths, JSON, digests and archive reading.
 
-TAFFISH vendors han-lisp v0.3.0 from commit `bfec353dcb86919d0e7b753163cbe05c1bcc3a17`. The 39 files include the ASDF systems, loaders, Lisp components, unit tests and MIT license. [Upstream release](https://github.com/HermitHan/han-lisp/releases/tag/v0.3.0)
+This checkout includes all 761 files from [Han Lisp v0.5.0](https://github.com/HermitHan/han-lisp/releases/tag/v0.5.0), pinned to commit [`c8811c36718d593e4094fbb75eacdbbac8c9d7ba`](https://github.com/HermitHan/han-lisp/commit/c8811c36718d593e4094fbb75eacdbbac8c9d7ba). The [ASDF system](../../../../vendor/han/han.asd) selects the runtime components. The snapshot also includes tests, documentation and the [MIT license](../../../../vendor/han/LICENSE).
+
+The `han-lisp-0.5.0.tar.gz` archive used for this import had SHA-256 `b814c716685ebb313fd62844b215048069104884dc34b35e7777ac8342747502`.
+
+## Upgrading to Han 0.5
+
+Replace the entire snapshot, verify its file contents and modes, then rebuild all three commands in a fresh Lisp process. Check that ASDF resolves the local copy. The internal argument specification layout changed. See the [Han migration guide](../../../../vendor/han/docs/upgrade-0.5.md) and [TAFFISH build steps](../build-from-source.md).
+
+Before switching or rolling back on a shared installation, stop writers and check history and lock paths. See the [installer upgrade checklist](../../../../install/README.md#upgrade-and-removal).
 
 ## Role
 
@@ -16,6 +24,7 @@ TAFFISH needs stable handling for paths, environment variables, external command
 vendor/han
   -> taffish-core
   -> taf-core
+  -> taffish-mcp
 ```
 
 `han` sits at the bottom of the TAFFISH dependency chain. It should not depend on `taffish-core` or `taf-core`. If `han` starts knowing about the TAF language or Hub concepts, the boundary has been polluted.
@@ -26,6 +35,10 @@ vendor/han
 | --- | --- | --- |
 | `han.test` | `test/` | Small test framework or test helpers. |
 | `han.host` | `host/` | Host implementation differences, arguments, and platform-specific implementation. |
+| [`han.process`](../../../../vendor/han/docs/user/process.md) | `process/` | Supervise a child with output limits and cancellation, or launch a background program. |
+| [`han.digest`](../../../../vendor/han/docs/user/digest.md) | `digest/` | SHA-256 and ZIP-compatible CRC-32 for files, streams and bytes. |
+| [`han.deflate`](../../../../vendor/han/docs/user/deflate.md) | `deflate/` | Raw DEFLATE decoding with an output limit. |
+| [`han.zip`](../../../../vendor/han/docs/user/zip.md) | `zip/` | Read-only access to classic ZIP archives with STORE or DEFLATE entries. |
 | `han.source` | `source/` | Character source abstraction. |
 | `han.os` | `os/` | OS capabilities such as IO, environment variables, and shell command execution. |
 | `han.path` | `path/` | Path handling and normalization. |
@@ -44,7 +57,7 @@ This means:
 
 ## Role Of han.host
 
-`han.host` isolates Common Lisp implementation differences. The vendored library has backends for SBCL, LispWorks, Unicode ECL on macOS/Linux, and 64-bit Clozure CL on macOS/Linux. TAFFISH 0.12.0 uses SBCL built without core compression for the macOS arm64 release and LispWorks for Linux x86_64. CCL and ECL remain available for development and compatibility testing. The component selection is defined in [han.asd](../../../../vendor/han/han.asd).
+`han.host` isolates Common Lisp implementation differences. The vendored library has backends for SBCL, LispWorks, Unicode ECL on macOS/Linux, and 64-bit Clozure CL on macOS/Linux. TAFFISH 0.13.0 uses SBCL built without core compression for the macOS arm64 release and LispWorks for Linux x86_64. CCL and ECL remain available for development and compatibility testing. The component selection is defined in [han.asd](../../../../vendor/han/han.asd).
 
 If an upper module needs to branch on Lisp implementation, first consider whether that branch should move down into `han.host`.
 
@@ -56,15 +69,6 @@ Changes to `han` require more care than changes to upper layers because the impa
 2. Keep return values simple, explicit, and composable.
 3. Error messages may help locate low-level problems, but should not assume the caller is necessarily `taf` or `taffish`.
 4. After changing `han.args`, `han.json`, or `han.path`, inspect all direct call sites.
-
-## Future Improvement Directions
-
-`han` already has its own detailed documentation set. Future expansion can focus on:
-
-1. `han.args` argument specification and binding.
-2. `han.path` path rules.
-3. `han.json` supported range.
-4. `han.os` external command and environment-variable conventions.
 
 ## Detailed Docs
 

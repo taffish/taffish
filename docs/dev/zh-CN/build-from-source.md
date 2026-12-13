@@ -26,16 +26,18 @@ Git
 
 各版本的维护者构建方式
 
-| 平台 | 0.11.0 | 0.12.0 当前准备 |
+| 平台 | 0.11.0 | 0.12.0 至 0.13.0 |
 | --- | --- | --- |
 | macOS Apple Silicon | SBCL，运行需 Homebrew `zstd` | 关闭 core 压缩支持的 SBCL，分发为 `.tar.xz` |
 | Linux x86_64 | LispWorks | LispWorks，分发为 `.tar.gz` |
 
-0.12.0 的 Apple Silicon 官方包要求 macOS 15 及以上，系统 `tar` 可以直接解包。当前关闭 core 压缩支持的 SBCL 构建只链接 macOS 系统库，无需 Homebrew `zstd`。Linux 安装需要 `tar` 和 `gzip`。安装预构建程序无需安装 Lisp 实现。Linux 维护者从源码重建官方程序时需要 LispWorks。CCL 和 ECL 的开发构建继续保留。每次发布前，两个平台都须核对最终包及签名，完成干净安装和从上一发布版升级的验收。
+0.13.0 的 Apple Silicon 平台包要求 macOS 15 及以上，系统 `tar` 可以直接解包。当前关闭 core 压缩支持的 SBCL 构建只链接 macOS 系统库，无需 Homebrew `zstd`。Linux 安装需要 `tar` 和 `gzip`。安装预构建程序无需安装 Lisp 实现。Linux 维护者从源码重建官方程序时需要 LispWorks。CCL 和 ECL 的开发构建继续保留。每次发布前，两个平台都须核对最终包及签名，完成干净安装和从上一发布版升级的验收。
 
 ## 开发加载
 
-仓库随附 [Han Lisp 0.3.0](han/README.md)，它为各 Lisp 实现提供可移植接口，构建时会自动加载。
+构建时自动加载 `vendor/han/` 中的 [Han Lisp 0.5.0](han/README.md)。仓库已包含离线构建所需的全部 Han 源码。
+
+升级 Han 后，请用新的 Lisp 进程和独立的构建缓存加载开发系统。执行 `(asdf:system-source-file "han")`，确认它指向当前仓库的 `vendor/han/han.asd`，再一起重建三个命令。MCP 执行代码随 Lisp 程序构建，无需另装 Python 适配器。外部测试仍会用到 Python。
 
 加载开发 system：
 
@@ -131,7 +133,7 @@ target/taffish-mcp
 ./target/taffish-mcp --version
 ```
 
-这些不带后缀的文件是本地构建输出。维护者签名及打包前会为它们添加版本化文件名，例如 `taf-darwin-arm64-0.12.0`。
+这些不带后缀的文件是本地构建输出。维护者签名及打包前会为它们添加版本化文件名，例如 `taf-darwin-arm64-0.13.0`。
 
 ## 二进制冒烟测试
 
@@ -205,21 +207,21 @@ target/taffish-mcp
 
 ## 平台发布包的制作
 
-已发布的 0.11.0 标签提供六个裸程序和签名的 `SHA256SUMS`。0.12.0 的打包配置采用 macOS arm64 上关闭 core 压缩支持的 SBCL，以及 Linux amd64 上的 LispWorks。签名前在各自平台逐个执行 `--version`，核对运行时依赖。正式发布时同步源码与安装器模板的默认版本，重新生成两个安装器。
+已发布的 0.11.0 标签提供六个裸程序和签名的 `SHA256SUMS`。0.13.0 的打包配置采用 macOS arm64 上关闭 core 压缩支持的 SBCL，以及 Linux amd64 上的 LispWorks。签名前在各自平台逐个执行 `--version`，核对运行时依赖。正式发布时同步源码与安装器模板的默认版本，重新生成两个安装器。
 
-将发布公钥 `TAFFISH-RELEASE-KEY.asc` 和六个程序放入 `target/`。程序文件名采用 `<程序>-<平台>-<版本>`，例如 `taf-darwin-arm64-0.12.0`。从仓库根目录运行统一的签名与打包入口：
+将发布公钥 `TAFFISH-RELEASE-KEY.asc` 和六个程序放入 `target/`。程序文件名采用 `<程序>-<平台>-<版本>`，例如 `taf-darwin-arm64-0.13.0`。从仓库根目录运行统一的签名与打包入口：
 
 ```sh
 cd target
-./make-sha-asc.sh
+./make-sha-asc.sh 0.13.0
 ```
 
-脚本从六个程序的文件名识别版本，生成并签署 `SHA256SUMS`，核对发布公钥和程序摘要，然后在 `packages-0.12.0/` 生成两个平台包。若同一份清单已有有效发布签名，则沿用该签名并继续打包。多个版本并存时，用 `./make-sha-asc.sh VERSION` 指定版本。无需再运行单独的 `package-release.sh`。
+脚本从六个程序的文件名识别版本，生成并签署 `SHA256SUMS`，核对发布公钥和程序摘要，然后在 `packages-0.13.0/` 生成两个平台包。若同一份清单已有有效发布签名，则沿用该签名并继续打包。多个版本并存时，用 `./make-sha-asc.sh VERSION` 指定版本。无需再运行单独的 `package-release.sh`。
 
 macOS 包还会自动生成每片最多 8 MiB 的传输文件（`.part-aa`、`.part-ab` 等）和有序的 `.parts` 摘要清单，供 Gitee 使用。Linux 仍为一个 `.tar.gz`。完整 macOS 包保留给 GitHub 和本地安装；切分不改变原包字节或既有签名。已有已签包只需补分片时，在 `target/` 运行：
 
 ```sh
-./make-sha-asc.sh --split-only packages-0.12.0/taffish-0.12.0-darwin-arm64.tar.xz
+./make-sha-asc.sh --split-only packages-0.13.0/taffish-0.13.0-darwin-arm64.tar.xz
 ```
 
 已有分片或传输清单拒绝覆盖。`.parts` 仅是传输元数据，不能代替已签署的整包摘要；此操作不会重新压缩或签名。打包端使用系统 `split`，安装端使用 `cat` 合并。
@@ -248,7 +250,7 @@ macOS 包还会自动生成每片最多 8 MiB 的传输文件（`.part-aa`、`.p
 进入输出目录，运行其中生成的签名脚本。它按 `ARCHIVE-SHA256SUMS` 核对两个压缩包，再用发布密钥生成 `ARCHIVE-SHA256SUMS.asc`。若该签名已存在，脚本会停止并保留原文件；旧包外签名仅对应其原始清单。
 
 ```sh
-cd packages-0.12.0
+cd packages-0.13.0
 ./make-sha-asc.sh
 ```
 
@@ -256,7 +258,15 @@ cd packages-0.12.0
 
 在该标签的 GitHub Release 中同时上传两个平台完整包、`ARCHIVE-SHA256SUMS`、`ARCHIVE-SHA256SUMS.asc` 和 `TAFFISH-RELEASE-KEY.asc`。逐件确认这五个附件可下载且与标签内文件逐字节一致。两端分别从 GitHub 默认来源用 `--verify gpg` 安装，确认日志显示 `GitHub Release`，包外、包内两份清单均通过验签。
 
-发布载荷在候选工作树就位后，两平台分别从仓库根目录执行 `bash test/ci-release-payloads.sh "$new_test_dir"` 和 `test/run-tests.sh --target-dir "$new_test_dir/target"`。测试目录使用已有父目录下的新路径。核对同前缀从官方 0.11.0 原地升级，并在发布后测试两个固定标签入口的匿名下载。[安装器说明](../../../install/README-CN.md)
+签名平台包就位后，在两个平台分别从仓库根目录运行以下命令。第一个脚本在新目录中校验并安装本机平台包，外部测试使用这次安装的程序。
+
+```sh
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  test/run-tests.sh --target-dir "$scratch/release/target"
+```
+
+核对同一安装前缀从正式 0.12.0 原地升级的结果，发布后再测试两个固定标签入口的匿名下载。[安装器说明](../../../install/README-CN.md)
 
 ## 当前公开 API 边界
 

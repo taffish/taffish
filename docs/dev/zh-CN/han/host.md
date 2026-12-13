@@ -57,11 +57,17 @@ LispWorks 的 UTF-8 输出流按实际文件描述符实现 `interactive-stream-
 可能发生的短写。父目录缺失时会先创建；如果另一进程恰好先创建了同一父目录，
 只容忍这一种竞态。其他路径或权限错误仍会从目录准备或追加操作中正常抛出。
 
+## Han 0.5 的文件和锁
+
+向操作系统传一个路径参数时，把物理 pathname 直接交给 `native-namestring`。传入的字符串会被当作字面文件名。shell 引用另行处理。读取重要文件时，`read-regular-file-octets` 可检查打开的文件并限制读取字节数。`write-file-octets-exclusive` 独占创建新文件。`write-file-octets-atomically` 替换单个文件，权限默认 0600，默认同步文件。目录同步和多文件事务由调用者负责。
+
+`file-lock-error` 涵盖获取锁失败和等待超时。受保护的回调开始后，自身的异常要原样传出，包括内部再次加锁时的错误。参见[参数库锁](../../../../taf-core/hub/catalog-common.lisp)和 [Han 宿主手册](../../../../vendor/han/docs/user/host.zh-CN.md)。
+
 ## process API
 
 ### 可执行程序错误边界
 
-三个 CLI 入口使用 host 内部错误边界包裹 runtime I/O 和语言初始化。逃逸的错误
+三个 CLI 入口都使用公开的 [`han.host:with-cli-error-boundary`](../../../../vendor/han/docs/reference/host/with-cli-error-boundary.zh-CN.md) 包裹运行时 I/O 和语言初始化。逃逸的错误
 使用原有命令错误前缀写入 stderr，并以状态码 1 退出。如果 stderr 或 condition 的
 打印函数再次失败，只尽力报告，然后仍然以失败退出；包括 MCP stdio 模式在内，
 都不使用 stdout 作为错误输出的备用通道。
@@ -72,8 +78,7 @@ LispWorks 保留已有中断处理，包括 SIGINT 时向 stdout 打印固定的
 SIGTERM 行为不变。这不保证覆盖原生崩溃或运行时
 资源耗尽等异常。
 
-该边界是内部实现，不是导出的 han API；它不屏蔽 warning，不改变库函数的
-condition 处理方式，也不改变正常 CLI/MCP 响应契约。
+导出的宏只用于可执行程序入口。库函数继续向调用者报告条件。
 
 ### 进程操作
 
@@ -85,6 +90,12 @@ condition 处理方式，也不改变正常 CLI/MCP 响应契约。
 | `process-exit-code` | 获取退出码。 |
 | `process-wait` | 等待进程结束。 |
 | `process-close` | 关闭相关 stream/resource。 |
+
+### 受监管的子进程
+
+调用 [`han.process:run-program-supervised`](../../../../vendor/han/docs/user/process.zh-CN.md) 时提供程序绝对路径、独立参数和输出字节上限。分别检查停止原因、退出码或信号，以及每路捕获字节是否完整。`:completed` 也可能伴随非零退出码。回收只涵盖直接子进程，容器或后代进程的状态由调用方另行确认。
+
+遇到 `supervision-error`，检查部分结果、清理错误和关闭错误。若仍有有效的 `child-error-token`，先处理该句柄，避免重复派发。后台启动使用 `start-background-program`，仅凭 PID 不能确认完成。见[执行策略](../../../../taffish-mcp/runner-policy.lisp)和[运行回执](../../../../taffish-mcp/runner.lisp)。
 
 ## SBCL 实现
 

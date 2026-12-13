@@ -485,13 +485,13 @@ Use --force to replace it."
            "[index]"
            (format nil "url = \"~A\"" (%default-index-url)))))
 
+(defun %china-index-url ()
+  (format nil "https://~A/~A/~A/raw/~A/index/index.json"
+          *default-gitee-host* *default-gitee-owner*
+          *default-index-repository* *default-index-branch*))
+
 (defun %taffish-config-china-template ()
-  (let ((index-url
-          (format nil "https://~A/~A/~A/raw/~A/index/index.json"
-                  *default-gitee-host*
-                  *default-gitee-owner*
-                  *default-index-repository*
-                  *default-index-branch*))
+  (let ((index-url (%china-index-url))
         (source-to
           (format nil "https://~A/~A/"
                   *default-gitee-host*

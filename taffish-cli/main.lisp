@@ -117,7 +117,8 @@
 
 (defun %make-core-context (cmd input-source argv)
   (let* ((user (han.os:current-user))
-         (home (or (han.os:home-directory)
+         (home (or (let ((name (han.os:home-directory)))
+                     (and name (han.host:native-namestring (pathname name))))
                    (han.host:getenv "HOME")
                    (%fallback-homedir user))))
     (list (cons :user    user)
@@ -227,7 +228,7 @@
       (han.host:quit 1))))
 
 (defun main (&optional (raw-argv (han.host:argv t)))
-  (han.host::%with-cli-error-boundary ("[TAFFISH-ERROR]")
+  (han.host:with-cli-error-boundary ("[TAFFISH-ERROR]")
     (han.host:prepare-runtime-io)
     (han.host:configure-runtime-io)
     (taffish.i18n:call-with-resolved-language

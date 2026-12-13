@@ -5,13 +5,16 @@
 ;;;; ============================================================
 
 (defparameter *taffish-mcp-version*
-  "taffish-mcp 0.12.0")
+  "taffish-mcp 0.13.0")
 
 (defparameter *mcp-default-protocol-version* "2025-11-25")
+(defparameter *mcp-legacy-protocol-versions*
+  '("2025-11-25" "2025-06-18" "2025-03-26" "2024-11-05"))
+(defparameter *mcp-modern-version* "2026-07-28")
 
 (defun help (&optional (stream *standard-output*))
   (let ((text
-          "taffish-mcp 0.12.0
+          "taffish-mcp 0.13.0
 
 Purpose:
   MCP stdio server for TAFFISH. It exposes conservative TAFFISH tools,
@@ -22,10 +25,11 @@ Transport:
   stdio JSON-RPC. stdout is reserved for MCP messages; logs go to stderr.
 
 Safety:
-  It does not expose run, publish, or container image build tools.
+  Execution is disabled by default. Only independently approved plans
+  can run in execute mode. Publishing and image builds are unavailable.
   Source/file compiler tools are read-only and never execute shell code.
-  App invocation compile validates arguments and returns shell code, but never
-  runs taf-apps.
+  App compilation previews TAF wrapper binding. It cannot verify underlying
+  tool options or authorize execution.
   Smoke metadata is exposed as data only; MCP never runs smoke tests.
 "))
     (when stream
@@ -212,23 +216,42 @@ Safety:
                (list :ok nil
                      :error (%mcp-error-object condition "business-error"))))
 
+(defun %protocol-versions ()
+  (coerce (cons *mcp-modern-version* *mcp-legacy-protocol-versions*) 'vector))
+
+(defun %protocol-capabilities (&optional modern)
+  (flet ((options () (if modern (%json-object) (%json-object (cons "listChanged" nil)))))
+    (%json-object (cons "tools" (options))
+                  (cons "resources" (options))
+                  (cons "prompts" (options)))))
+
+(defun %protocol-info ()
+  (%json-object (cons "name" "taffish-mcp")
+                (cons "title" "TAFFISH MCP Server")
+                (cons "version" *taffish-mcp-version*)))
+
+(defun %mode-instructions ()
+  (format nil "TAFFISH MCP (~A). ~A For syntax use taffish_get_help topic reference. For installed options start with taffish_get_app_interface(target), then select returned IDs. Never invent IDs or hashes. Use taffish_plan_invocation with kind=app and typed values to check a scenario. For exact raw argv and a shell preview only, use taffish_compile_app_invocation even without an interface. Compilation is preview only. It cannot validate App options or authorize a run. Publishing, arbitrary shell and image builds are unavailable."
+          (%mcp-mode)
+          (cond ((%mcp-execution-enabled-p)
+                 "Use taffish_run_plan to request independent human review. After approval, reuse the same keys. Check taffish_get_run_result before retrying. Management writes are disabled.")
+                ((%mcp-management-p) "No execution. Ask before changing local state.")
+                (t "Read-only. No writes or execution."))))
+
 (defun %initialize-result (params)
-  (let ((client-version (%json-string params "protocolVersion")))
+  (let ((client-version (%json-get params "protocolVersion")))
     (%json-object
      (cons "protocolVersion"
-           (or client-version *mcp-default-protocol-version*))
-     (cons "capabilities"
-           (%json-object
-            (cons "tools" (%json-object (cons "listChanged" nil)))
-            (cons "resources" (%json-object (cons "listChanged" nil)))
-            (cons "prompts" (%json-object (cons "listChanged" nil)))))
-     (cons "serverInfo"
-           (%json-object
-            (cons "name" "taffish-mcp")
-            (cons "title" "TAFFISH MCP Server")
-            (cons "version" *taffish-mcp-version*)))
-     (cons "instructions"
-      "TAFFISH MCP exposes conservative local TAFFISH tools, including read-only TAF source/file validation, compilation, summarization, taf-app inspection, project inspection, and safe app invocation compilation. It does not expose run, publish, or container image build."))))
+           (if (member client-version *mcp-legacy-protocol-versions* :test #'equal)
+               client-version *mcp-default-protocol-version*))
+     (cons "capabilities" (%protocol-capabilities))
+     (cons "serverInfo" (%protocol-info))
+     (cons "instructions" (%mode-instructions)))))
+
+(defun %discovery-result ()
+  (%json-object (cons "supportedVersions" (%protocol-versions))
+                (cons "capabilities" (%protocol-capabilities t))
+                (cons "instructions" (%mode-instructions))))
 
 (defun %empty-result ()
   (han.json:make-json-object))

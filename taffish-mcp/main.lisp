@@ -11,7 +11,7 @@
   (member arg '("-v" "--version" "version") :test #'string-equal))
 
 (defun main (&optional (raw-argv (han.host:argv)))
-  (han.host::%with-cli-error-boundary ("[TAFFISH-MCP-ERROR]")
+  (han.host:with-cli-error-boundary ("[TAFFISH-MCP-ERROR]")
     (han.host:prepare-runtime-io)
     (han.host:configure-runtime-io)
     (handler-case
@@ -25,6 +25,10 @@
              (han.host:quit 0))
             ((%taffish-mcp-version-option-p first)
              (version *standard-output*)
+             (han.host:quit 0))
+            ((member first '("approve" "_worker") :test #'equal)
+             (unless (= 2 (length raw-argv)) (error "Expected exactly one plan ID."))
+             (%runner-command first (second raw-argv))
              (han.host:quit 0))
             (t
              (run-stdio-server)

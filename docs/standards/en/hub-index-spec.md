@@ -9,7 +9,7 @@ This page defines the consumer-side specification for `taffish.index/v1`. The in
 | `schema_version`, `packages`, `commands` | Draft v0.2 stable | Consumer commands already depend on these fields. |
 | Package entry and version record | Draft v0.2 operational | Both index production and local consumers use these records in the public Hub. |
 | dependencies | Draft v0.2 semi-stable | Recursive installation and cycle detection are implemented; complex multi-version ecosystems still need continued validation. |
-| Multi-source mirrors | Current implementation | Implemented through config source rewrite, not directly through index schema. |
+| Mirrors | Current implementation | Configuration selects the index and rewrites Git sources. The selected index URL determines the catalog site. |
 
 ## File Format
 
@@ -23,7 +23,7 @@ A Hub index is a JSON object whose top level must contain:
 }
 ```
 
-`taf update` performs only lightweight checks on downloaded content, while `taf info/search/list/install` parse JSON and check the schema.
+Before replacing the current index, `taf update` requires a single UTF-8 JSON document with the schema and object fields shown above. Duplicate keys at any depth, including equivalent escaped names, are invalid.
 
 ## Top-Level Fields
 
@@ -32,8 +32,25 @@ A Hub index is a JSON object whose top level must contain:
 | `schema_version` | string | yes | Must be `taffish.index/v1`. |
 | `packages` | object | yes | Mapping from package name to package entry. |
 | `commands` | object | yes | Mapping from command name to command entry. |
+| `interface_catalog` | object | no | `manifest_url` selects one approved interface catalog snapshot. |
 
 Extra top-level fields may be added, but consumers must not depend on unspecified fields.
+
+## Optional Interface Catalog
+
+`interface_catalog.manifest_url` must be a string in this exact form.
+
+```text
+https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<YYYY-MM-DD.N>/snapshot.json
+```
+
+`<commit>` is a 40-character lowercase hexadecimal Git ID. The date must be valid and `N` a positive integer without leading zeros. Branches, tags, alternate hosts, query strings and fragments are invalid. The index selects the snapshot. Trust in online content relies on the selected official site and HTTPS. There is no independent manifest signature in this field.
+
+For `locations_version: 1`, read the ZIP and App source anchors from the commit and path declared by each asset's `source`. Both share a commit and release directory, which may belong to an earlier snapshot. A parts table may use its own commit in that directory. Only a legacy manifest without `locations_version` uses files next to the manifest at its commit.
+
+Each catalog entry must match an independent source anchor and `packages[app].versions[version_id]` by repository, App name, full packaging version including `-rN`, command and source commit. The description revision is separate from the packaging release. The catalog may cover a subset of the index. An inconsistent entry prevents activation of the entire snapshot.
+
+Use [`help-v1`](taffish-project-spec.md#app-parameter-description) for new and revised descriptions. The catalog reader also accepts `help-v1-draft5` for older entries. The catalog entry, approved review and original CWL must agree on the profile and description revision. The CWL must pass its own profile as `ready`. Preserve the original bytes and use a higher revision when migrating an entry.
 
 ## Package Entry
 
@@ -324,11 +341,24 @@ If the user queries an exact artifact name and also passes an inconsistent versi
 2. `file://` URLs.
 3. `http://` or `https://` URLs.
 
-After update, TAFFISH should write:
+The CLI saves an index snapshot and atomically replaces the current index.
 
 ```text
 <home>/index/current.json
 <home>/index/snapshots/index-<timestamp>.json
 ```
 
-Index download failures should normally mention network or proxy issues and allow users to choose a source through `taf update --url <INDEX-URL>` or `TAFFISH_INDEX_URL`.
+Select a source with `taf update --url <INDEX-URL>` or `TAFFISH_INDEX_URL`. Catalog downloads depend on the effective index source.
+
+| Index source | Catalog source |
+| --- | --- |
+| Official GitHub | GitHub manifest, anchors and complete ZIP. |
+| Official Gitee | Gitee from the manifest onward. Use verified parts when declared, otherwise the complete ZIP. No automatic switch to GitHub. |
+| Local path or `file://` | Local files only, under `interface-catalog/<commit>/<path>` beside the index. Prefer the ZIP, then declared parts if the ZIP is absent. |
+| Other HTTP(S) URL | Index only. A catalog pointer produces a warning and no additional request. |
+
+An index failure exits with code 1 and leaves the previous index active. After a successful index update, the CLI exits with code 0 even if the optional catalog cannot be updated. It warns on stderr and leaves the previous catalog pointer untouched. An absent `interface_catalog` skips this step silently. See the [home layout](system-home-spec.md) for the two independent caches.
+
+Before adopting a cached description, the client checks the source recorded for the current Index. GitHub and Gitee share the official source class. Local files form a separate class. Other web sources cannot authorize adoption. If switching sources fails, the previous catalog remains on disk and already installed copies stay usable. Refresh the chosen source successfully before adopting from it. The client checks each CWL entry against a 32 MiB limit before decompression.
+
+Within each source class, an accepted manifest URL keeps its first verified SHA-256. An exact release identity and description revision likewise retain the original CWL digest across later snapshots. Returning to an earlier revision with identical bytes is allowed. A conflict leaves the current catalog pointer in place. A missing archive can be fetched again under the same pins.

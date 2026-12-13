@@ -6,6 +6,13 @@
 
    ;; condition
    :unsupported-host-function
+   :file-lock-error
+   :file-lock-timeout
+   :file-lock-error-path
+   :file-lock-error-operation
+   :file-lock-error-errno
+   :atomic-replacement-error
+   :atomic-replacement-error-reason
 
    ;; parameters
    :*supported-implementations*
@@ -29,6 +36,8 @@
 	   :char-unicode-scalar
 	   :with-open-utf8-file
 	   :append-utf8-line
+   :native-namestring
+   :with-cli-error-boundary
 	   :atomic-replace-file
 	   :call-with-exclusive-file-lock
 	   :cwd
@@ -38,6 +47,7 @@
 	   :subdirectories
 	   :copy-file
 	   :delete-directory-tree
+   :delete-directory-tree-checked
 	   :temporary-directory
 	   :escape-sh-token
 	   :with-character-output-to-string
@@ -58,18 +68,49 @@
 	   :process-status
 	   :process-exit-code
 	   :process-wait
-   :process-close))
+   :process-close
+
+   ;; Verified file operations, identities and system services
+   :standard-output-terminal-p
+   :user-id
+   :secure-random-bytes
+   :file-info
+   :read-regular-file-octets
+   :write-file-octets-exclusive
+   :write-file-octets-atomically
+   :create-directory
+   :make-private-directory
+   :set-file-permissions
+   :file-operation-error
+   :file-operation-error-operation
+   :file-operation-error-errno
+
+   ;; Owned POSIX children. Legacy host-process handles stay separate.
+   :child-process-error
+   :child-error-operation
+   :child-error-errno
+   :child-error-token
+   :monotonic-time
+   :start-child
+   :child-status
+   :read-child-events
+   :terminate-child
+   :close-child
+   :reap-pending-children))
 
 (in-package :han.host)
 
 (defun %get-help-string ()
-  "han.host v0.3.0
+  "han.host v0.5.0
 
 Purpose:
-  Provide a small host-implementation portability layer for TAFFISH.
-  It hides SBCL, LispWorks, ECL and CCL differences behind one process/env/argv API.
+  Adapt process, file and system operations to SBCL, LispWorks, ECL and CCL.
+  Use han.process for bounded output and automatic child cleanup.
 
 Common usage:
+  (han.host:delete-directory-tree-checked private-directory)
+  (han.host:native-namestring pathname)
+  (han.host:with-cli-error-boundary (\"[ERROR]\") (main))
   (han.host:argv)
 	  (han.host:getenv \"HOME\")
 	  (han.host:cwd)
@@ -123,7 +164,7 @@ Note:
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.3.0"))
+  (let ((version "0.5.0"))
     (when stream
       (format stream "han.host v~A~%" version))
     version))

@@ -1,6 +1,6 @@
 # han ASDF 与包边界
 
-`taffish.asd` 加载内置的 ASDF 系统 `han`，版本为 `0.3.0`。[内置源码来源](README.md)
+[主系统和开发系统](../01-asdf-system-map.md)均使用内置的 [Han Lisp 0.5.0](README.md)。加载 ASDF 系统 `han` 时会一并加载十一个包。
 
 ## 加载顺序
 
@@ -9,6 +9,10 @@
 ```text
 test
 host
+process
+digest
+deflate
+zip
 source
 os
 path
@@ -19,12 +23,13 @@ args
 这个顺序反映了依赖方向：
 
 1. `test` 最小化，用于其他 han 子系统测试。
-2. `host` 隔离 Lisp 实现差异。
-3. `source` 提供字符游标抽象。
-4. `os` 在 host 上封装文件、环境和 shell。
-5. `path` 在 host 上封装 pathname。
-6. `json` 提供 index/config/metadata 所需 JSON。
-7. `args` 提供 TAFFISH 参数系统。
+2. `host` 封装宿主接口并管理子进程句柄，`process` 基于这些接口监管直接子进程。
+3. `digest` 和 `deflate` 先于 `zip` 加载，供后者校验 CRC-32 和解码压缩成员。
+4. `source` 提供字符游标抽象。
+5. `os` 在 host 上封装文件、环境和 shell。
+6. `path` 在 host 上封装 pathname。
+7. `json` 提供 index/config/metadata 所需 JSON。
+8. `args` 提供 TAFFISH 参数系统。
 
 ## 包职责
 
@@ -32,6 +37,10 @@ args
 | --- | --- | --- |
 | `han.test` | `test/` | 极小测试框架。 |
 | `han.host` | `host/` | SBCL、LispWorks、Unicode ECL 和 64 位 CCL 的宿主操作适配。 |
+| [`han.process`](../../../../vendor/han/docs/user/process.zh-CN.md) | `process/` | 监管直接子进程，限制输出、处理取消，或启动后台程序。 |
+| [`han.digest`](../../../../vendor/han/docs/user/digest.zh-CN.md) | `digest/` | 为文件、流和字节向量计算 SHA-256 和 ZIP 兼容的 CRC-32。 |
+| [`han.deflate`](../../../../vendor/han/docs/user/deflate.zh-CN.md) | `deflate/` | 按输出上限解码原始 DEFLATE 数据。 |
+| [`han.zip`](../../../../vendor/han/docs/user/zip.zh-CN.md) | `zip/` | 只读访问包含 STORE 或 DEFLATE 成员的经典 ZIP 归档。 |
 | `han.source` | `source/` | 字符源、mark、span、匹配与消费。 |
 | `han.os` | `os/` | IO、环境变量、可执行查找、shell 命令运行。 |
 | `han.path` | `path/` | pathname 规范化、join、relative、文件目录操作。 |

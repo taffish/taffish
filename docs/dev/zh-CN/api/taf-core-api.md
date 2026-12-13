@@ -47,7 +47,7 @@
 (taf.core:project-check &optional start-dir verbose dependency-check-p)
 ```
 
-作用：查找项目根、读取 `taffish.toml`、检查 main TAF、返回 project plist。
+读取项目和主 TAF，若有 `docs/interface.cwl` 则对其做静态检查。缺少描述或使用合法模板可通过，描述无效或含不支持的能力会报错。
 
 返回字段包括：
 
@@ -57,6 +57,8 @@
 :target-dir :runtime-pipe :runtime-command-mode :container-image
 :dependencies :smoke :dockerfile :container-build-platforms
 ```
+
+始终返回 `:interface-status`（`:missing`、`:template` 或 `:ready`）。文件存在时，还会返回 profile、描述修订号、覆盖情况、诊断及 SHA-256。[项目检查结果](../taf-core/project-check.md#输出-project-plist)
 
 副作用：默认 verbose 时打印摘要，不修改文件。
 
@@ -159,7 +161,7 @@ command plist 保留原有字段，并以 additive 方式报告 `:status`、`:so
 
 作用：发布项目到 GitHub。
 
-默认 `dry-run t`，不会执行发布。
+默认 `:dry-run t` 仅检查发布条件，不执行发布。预演和发布均须有[状态为 ready 的 `help-v1` 描述](../taf-core/project-publish.md)。
 
 发布不要求当前版本高于历史版本。`:release-p t` 时，`:channel :latest`（默认）
 创建正式 GitHub Release 并标记为 Latest；`:pre` 创建 GitHub prerelease 且不设置
@@ -186,17 +188,29 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 抢回 Latest。旧返回字段 `:remote-latest` 仅是远端 tag 排序诊断，不代表 GitHub Latest，
 也不用于决定是否允许发布。
 
+## Interface API
+
+```lisp
+(taf.core:installed-interface-view target &key version (scope :user) user-home system-home)
+(taf.core:evaluate-interface-invocation document entry scenario values &optional context)
+(taf.core:plan-interface-invocation document entry scenario values &optional context)
+```
+
+1. 先读取选定的安装版本。仅 `:status :ready` 返回经过本机核验的 `:document`。同时保留该安装的 profile、描述修订、来源、SHA-256 与审核状态。读取不更新参数库，也不修复安装。
+2. 在已核实的 `help-v1` 描述里选择入口 ID 和用法键。`values` 为以输入 ID 为键的 JSON 对象。判定器返回 JSON 对象，包含有效输入、规则结论、已知的逻辑命令词、风险、缺口及诊断。交互或流信息缺失时，计划可能受限。
+3. 用规划器获取封装命令参数。检查返回 plist 中的 `:status`、`:diagnostics`、`:assessment` 及可能存在的 `:collection-restriction`。参数计划就绪不授予执行权限，规划过程不运行命令。
+
+数值的原始写法影响判断时，在 `taf.core:with-interface-number-tokens` 中读取描述、输入并完成判定。用 `taf.core:parse-unique-json` 读取输入对象。`taf.core:interface-number-lexemes` 和 `taf.core:interface-default-lexemes` 可取回本次读取记录的数值原文。不能根据已舍入的数值反推原文。
+
 ## Hub API
 
 ### `taf.core:hub-update`
 
 稳定性：稳定。
 
-作用：下载或读取 index，写入 `index/current.json` 和 snapshot。
+读取远端或本地索引，写入 `index/current.json` 及快照，返回 `:scope`、`:home`、`:source`、`:current-file`、`:snapshot-file`、`:timestamp` 和 `:bytes`。
 
-副作用：写 index 文件，可能访问网络或读取本地文件。
-
-返回：包含 `:scope`、`:home`、`:source`、`:current-file`、`:snapshot-file`、`:timestamp`、`:bytes` 的 plist。
+关键字参数 `:sync-interface-catalog` 默认为 `nil`。CLI 的 `taf update` 显式传入 `t`，同步索引声明的可选参数库，可能下载文件并更新本地参数库缓存。启用后，返回值另含 `:interface-catalog` plist，其中的 `:status` 单独记录参数库同步结果。[interface 参数库](../taf-core/hub-index-query.md#interface-参数库)
 
 ### `taf.core:hub-info` / `hub-info-many`
 
@@ -459,7 +473,7 @@ scope init 需要 root。它不修改 shell/editor 配置或权限，不启动�
 | `project-run` | 执行生成 shell。 |
 | `project-build` | 写 target，可能 build image。 |
 | `project-publish` | git/gh 发布操作。 |
-| `hub-update` | 写 index，可能访问网络。 |
+| `hub-update` | 写入索引，可能访问网络。启用 `:sync-interface-catalog` 时还可更新参数库缓存。 |
 | `hub-install` | clone/copy/build/write launcher。 |
 | `hub-install-all` | `yes-p` 为真时可能批量 clone/copy/build/write launcher。 |
 | `hub-upgrade` | `yes-p` 为真时可能安装新版本 app。 |

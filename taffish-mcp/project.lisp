@@ -105,7 +105,7 @@
 (defun %project-check-component (root)
   (handler-case
       (list :ok t
-            :check (taf.core:project-check root nil))
+            :check (taf.core::%read-checked-project root))
     (error (c)
       (list :ok nil
             :error (%project-error "project-check-failed"
@@ -313,6 +313,7 @@
             :optional-args (%app-optional-args args)
             :containers (and (listp summary)
                              (getf summary :containers))
+            :flow (and (listp summary) (getf summary :flow))
             :taf-calls (and (listp summary)
                             (getf summary :taf-calls))
             :dependencies (or (getf project :dependencies) nil)
@@ -321,13 +322,12 @@
             :trust (%project-trust-summary project)
             :help (getf inspect :help)
             :usage-note
-            "Use taffish_compile_project to validate project arguments and generate shell code without running it."))))
+            "Use taffish_compile_project to preview the TAF wrapper. No child execution or runtime data transfer is verified."))))
 
 (defun %call-summarize-project-usage (arguments)
   (let ((result (%project-usage-result arguments)))
     (%tool-success
      (if (getf result :ok)
-         (format nil "Summarized TAFFISH project usage: ~A"
-                 (getf result :name))
+         (%wrapper-usage-text result)
          "TAFFISH project usage is unavailable.")
      result)))

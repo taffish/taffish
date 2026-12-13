@@ -1,0 +1,186 @@
+(in-package :han.zip)
+
+;; PKWARE APPNOTE 4.3 and 4.4. Offsets refer to the open binary stream,
+;; never to a path reconstructed from a member name.
+(defstruct (entry (:copier nil))
+  (key nil :read-only t)
+  (method nil :read-only t)
+  (crc32 nil :read-only t)
+  (compressed-size nil :read-only t)
+  (size nil :read-only t)
+  (external-attributes nil :read-only t)
+  (offset nil :read-only t))
+
+(defun entry-name (entry) (copy-seq (entry-key entry)))
+
+(defstruct (archive (:copier nil))
+  stream entries index busy comment-bytes)
+
+(defun u16 (b i)
+  (logior (aref b i) (ash (aref b (1+ i)) 8)))
+
+(defun u32 (b i)
+  (logior (u16 b i) (ash (u16 b (+ 2 i)) 16)))
+
+(defun seek (stream offset)
+  (unless (file-position stream offset) (malformed "Cannot seek to offset ~D." offset)))
+
+(defun read-exactly (stream count)
+  (let ((buf (make-array count :element-type '(unsigned-byte 8))))
+    (unless (= count (read-sequence buf stream)) (malformed "Truncated ZIP structure."))
+    buf))
+
+(defun find-end-record (stream size)
+  ;; The end record is 22 bytes plus a comment of at most 65535 bytes.
+  (let* ((base (max 0 (- size 65557)))
+         (tail (progn (seek stream base) (read-exactly stream (- size base))))
+         (found nil))
+    (loop for i downfrom (- (length tail) 22) to 0
+          when (and (= (aref tail i) #x50) (= (u32 tail i) #x06054b50)
+                    (= (+ i 22 (u16 tail (+ i 20))) (length tail))) do
+            (when found (malformed "Ambiguous ZIP end record."))
+            (setf found i))
+    (unless found (malformed "Missing ZIP end record."))
+    (let* ((i found) (count (u16 tail (+ i 10)))
+           (bytes (u32 tail (+ i 12))) (offset (u32 tail (+ i 16))))
+      (when (or (= count #xffff) (= bytes #xffffffff) (= offset #xffffffff))
+        (unsupported "ZIP64"))
+      (unless (and (zerop (u16 tail (+ i 4))) (zerop (u16 tail (+ i 6)))
+                   (= count (u16 tail (+ i 8))))
+        (unsupported "multi-disk archive"))
+      (unless (and (= (+ offset bytes) (+ base i)) (<= (* 46 count) bytes))
+        (malformed "Invalid central directory extent."))
+      (values offset bytes count (u16 tail (+ i 20))))))
+
+(defun decode-name (raw unicode)
+  ;; Decode strictly. No replacement characters, host pathname parsing,
+  ;; case folding, Unicode normalization or legacy code-page guessing.
+  (let ((name (make-string (length raw))) (n 0) (i 0))
+    (labels ((continuation ()
+               (when (= i (length raw)) (malformed "Short UTF-8 filename."))
+               (let ((b (aref raw i)))
+                 (incf i)
+                 (unless (<= #x80 b #xbf) (malformed "Invalid UTF-8 continuation."))
+                 (logand b 63)))
+             (scalar (b)
+               (cond ((< b 128) b)
+                     ((not unicode) (unsupported "non-ASCII filename without UTF-8 flag"))
+                     (t (let* ((k (cond ((<= #xc2 b #xdf) 1)
+                                        ((<= #xe0 b #xef) 2)
+                                        ((<= #xf0 b #xf4) 3)
+                                        (t (malformed "Invalid UTF-8 leading byte."))))
+                               (u (logand b (ash 63 (- k)))))
+                          (dotimes (j k) (setf u (+ (ash u 6) (continuation))))
+                          (when (< u (aref #(0 128 2048 65536) k))
+                            (malformed "Overlong UTF-8 filename."))
+                          u)))))
+      (loop while (< i (length raw)) do
+        (let ((b (aref raw i)))
+          (incf i)
+          (let ((u (scalar b)))
+            (when (zerop u) (malformed "NUL in filename."))
+            (setf (char name n) (or (han.host:unicode-scalar-char u)
+                                    (malformed "Invalid Unicode scalar in filename.")))
+            (incf n)))))
+    (subseq name 0 n)))
+
+(defun check-name (name)
+  (when (or (zerop (length name)) (find #\\ name)
+            (and (> (length name) 1) (char= (char name 1) #\:)
+                 (find (char name 0) "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")))
+    (malformed "Invalid member name ~S." name))
+  (loop for start = 0 then (1+ end)
+        for end = (or (position #\/ name :start start) (length name)) do
+    (when (or (= start end) (string= name "." :start1 start :end1 end)
+              (string= name ".." :start1 start :end1 end))
+      (malformed "Unsafe member path ~S." name))
+    (when (= end (length name)) (return)))
+  name)
+
+(defun check-extra (extra)
+  (loop with size = (length extra) with i = 0 while (< i size) do
+    (when (> (+ i 4) size) (malformed "Truncated extra field header."))
+    (let ((tag (u16 extra i)) (len (u16 extra (+ i 2))))
+      (incf i (+ 4 len))
+      (when (> i size) (malformed "Truncated extra field."))
+      (case tag
+        (#x0001 (unsupported "ZIP64"))
+        ;; Timestamps, NTFS attributes, Unix times/IDs. These fields do
+        ;; not override filenames, decoding rules or compressed lengths.
+        ((#x5455 #x000a #x5855 #x7855 #x7875))
+        (otherwise (unsupported (format nil "extra field ~4,'0X" tag)))))))
+
+(defun check-method (method flags version)
+  (unless (member method '(0 8)) (unsupported (format nil "compression method ~D" method)))
+  (when (< version (if (= method 8) 20 10))
+    (malformed "Version needed is too low for ZIP method ~D." method))
+  (when (> version 20) (unsupported "version needed above 2.0"))
+  ;; Only the UTF-8 flag and DEFLATE compression-level hints are supported.
+  (unless (zerop (logandc2 flags (if (= method 8) #x0806 #x0800)))
+    (unsupported (format nil "general-purpose flags ~4,'0X" flags))))
+
+(defun check-attributes (attributes)
+  ;; The creator field is a hint, not proof of a regular file. Accept a
+  ;; missing type (including permission-only modes) or explicit S_IFREG.
+  ;; Reject contradictory Unix and DOS/Windows metadata on any creator.
+  (when (logtest attributes #x458)
+    (unsupported "directory, volume label, device or reparse point"))
+  (unless (member (ldb (byte 4 28) attributes) '(0 8))
+    (unsupported "link, directory or special file")))
+
+(defun local-data-offset (in offset boundary central raw)
+  (when (> (+ offset 30) boundary) (malformed "Local header outside member area."))
+  (seek in offset)
+  (let* ((h (read-exactly in 30)) (n (u16 h 26)) (extra (u16 h 28))
+         (data (+ offset 30 n extra)))
+    (unless (and (= (u32 h 0) #x04034b50) (= (u16 h 4) (u16 central 6))
+                 (= (u16 h 6) (u16 central 8)) (= (u16 h 8) (u16 central 10))
+                 (= (u32 h 10) (u32 central 12)) ; DOS time and date
+                 (= (u32 h 14) (u32 central 16)) (= (u32 h 18) (u32 central 20))
+                 (= (u32 h 22) (u32 central 24)) (= n (length raw)))
+      (malformed "Local and central headers disagree at ~D." offset))
+    (when (> (+ data (u32 h 18)) boundary) (malformed "Member overlaps central directory."))
+    (unless (equalp raw (read-exactly in n)) (malformed "Local and central names differ."))
+    (check-extra (read-exactly in extra))
+    data))
+
+(defun parse-directory (in file-size directory-limit count-limit entry-limit total-limit)
+  (multiple-value-bind (base size count comment-bytes) (find-end-record in file-size)
+    (check-limit size directory-limit :max-directory-size)
+    (check-limit count count-limit :max-entries)
+    (let ((pos base) (total 0) (index (make-hash-table :test 'equal))
+          (entries nil) (ranges nil))
+      (dotimes (i count)
+        (when (> (+ pos 46) (+ base size)) (malformed "Short central directory."))
+        (seek in pos)
+        (let* ((h (read-exactly in 46)) (flags (u16 h 8)) (method (u16 h 10))
+               (compressed (u32 h 20)) (length (u32 h 24)) (offset (u32 h 42))
+               (n (u16 h 28)) (extra (u16 h 30)) (comment (u16 h 32)))
+          (unless (= (u32 h 0) #x02014b50) (malformed "Invalid central directory signature."))
+          (when (or (= offset #xffffffff) (= compressed #xffffffff) (= length #xffffffff))
+            (unsupported "ZIP64"))
+          (unless (zerop (u16 h 34)) (unsupported "multi-disk member"))
+          (check-method method flags (u16 h 6))
+          (check-attributes (u32 h 38))
+          (incf pos (+ 46 n extra comment))
+          (when (> pos (+ base size)) (malformed "Central record out of bounds."))
+          (check-limit length entry-limit :max-entry-size)
+          (check-limit (incf total length) total-limit :max-total-size)
+          (when (and (zerop method) (/= compressed length))
+            (malformed "Inconsistent STORE lengths."))
+          (let* ((raw (read-exactly in n)) (name (check-name (decode-name raw (logbitp 11 flags)))))
+            (when (gethash name index) (malformed "Duplicate member name ~S." name))
+            (check-extra (read-exactly in extra))
+            (let* ((data (local-data-offset in offset base h raw))
+                   (entry (make-entry :key name :method method :crc32 (u32 h 16)
+                                      :compressed-size compressed :size length :offset data
+                                      :external-attributes (u32 h 38))))
+              (setf (gethash name index) entry)
+              (push entry entries)
+              (push (cons offset (+ data compressed)) ranges)))))
+      (unless (= pos (+ base size)) (malformed "Unexpected central directory data."))
+      (loop with last = 0 for (start . end) in (sort ranges #'< :key #'car) do
+        (when (< start last) (malformed "Overlapping member ranges."))
+        (setf last end))
+      (make-archive :stream in :entries (nreverse entries) :index index
+                    :comment-bytes comment-bytes))))

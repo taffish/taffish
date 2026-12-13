@@ -221,6 +221,9 @@
          (setf (getf state :commit) "commit-a")
          (interrupt operation :inspect-commit)
          nil)
+        (:verify-commit-interface
+         (check-equal (getf state :commit) (target context))
+         t)
         (:inspect-branch
          (matching-commit-result context :branch "remote branch"))
         (:create-branch
@@ -284,8 +287,8 @@
             (%taf-project-publish-fake-adapter
              ,state :interrupt-after ,interrupt-after))
           (taf.core::*publish-journal-user-home* ,journal-home))
-     (taf.core:project-new ,project-name
-                           '("--version" "1.2.3" "--release" "2"))
+     (%taf-new-publishable-project ,project-name
+                                   '("--version" "1.2.3" "--release" "2"))
      (%taf-project-write-string
       (%taf-project-path ,project-name "release.md")
       "# publish recovery test\n\nDeterministic release notes.\n")
@@ -410,6 +413,25 @@
                    (cons "package" "dep-tool")
                    (cons "version" "0.1.0-r1"))))))))
 
+(defun %check-project-interface-template (name version &optional repository)
+  (let* ((document (han.json:read-json-file (%taf-project-path name "docs" "interface.cwl")))
+         (app (gethash "taffish:app" document))
+         (command (format nil "taf-~A" name)))
+    (check-equal "v1.2" (gethash "cwlVersion" document))
+    (check-equal "CommandLineTool" (gethash "class" document))
+    (check-equal "help-v1" (gethash "taffish:profile" document))
+    (check-equal "template" (gethash "taffish:status" document))
+    (check-equal "unknown" (gethash "taffish:entryCoverage" document))
+    (check-true (plusp (length (gethash "taffish:entryBasis" document))))
+    (check-false (gethash "taffish:coverage" document))
+    (check-false (gethash "taffish:verification" document))
+    (check-equal name (gethash "appName" app))
+    (check-equal command (gethash "command" app))
+    (check-equal (list command) (coerce (gethash "baseCommand" document) 'list))
+    (check-equal version (gethash "version" app))
+    (when repository
+      (check-equal repository (gethash "repository" app)))))
+
 (deftest test-taf-project-new-default-flow ()
   (with-taf-project-temp-dir (dir)
     (taf.core:project-new "demo-flow" nil)
@@ -422,6 +444,7 @@
       (check-true (probe-file (%taf-project-path "demo-flow" "target" ".gitkeep")))
       (check-true (probe-file (%taf-project-dir "demo-flow" "docs")))
       (check-true (probe-file (%taf-project-path "demo-flow" "docs" "help.md")))
+      (%check-project-interface-template "demo-flow" "0.1.0-r1")
       (check-equal (%taf-project-string-contains-p toml "kind = \"flow\"") t)
       (check-equal (%taf-project-string-contains-p toml "license = \"Apache-2.0\"") t)
       (check-equal (%taf-project-string-contains-p
@@ -434,7 +457,8 @@
       (check-equal (%taf-project-string-contains-p license "Apache License") t)
       (check-equal (%taf-project-string-contains-p license "Version 2.0, January 2004") t)
       (check-equal (%taf-project-string-contains-p license "placeholder") nil)
-      (check-equal (%taf-project-string-contains-p gitignore "target/") nil)
+      (check-true (%taf-project-string-contains-p gitignore "/target/*"))
+      (check-true (%taf-project-string-contains-p gitignore "!/target/.gitkeep"))
       (check-equal (%taf-project-string-contains-p gitignore "release.md") t)
       (check-equal (%taf-project-string-contains-p release "# TODO: release summary") t))))
 
@@ -450,6 +474,8 @@
           (workflow (han.os:load-string
                      (%taf-project-path "demo_docker" ".github" "workflows"
                                         "build-image.yml"))))
+      (%check-project-interface-template
+       "demo_docker" "1.2.3-r2" "https://github.com/taffish/custom-demo-docker")
       (check-equal (%taf-project-string-contains-p toml "kind = \"tool\"") t)
       (check-equal (%taf-project-string-contains-p toml "license = \"Apache-2.0\"") t)
       (check-equal (%taf-project-string-contains-p
@@ -498,6 +524,22 @@
                     workflow
                     "publishing amd64-only manifest")
                    nil))))
+
+(deftest test-taf-project-new-stages-interface-and-keeps-build-local ()
+  (dolist (kind '("--flow" "--tool"))
+    (with-taf-project-temp-dir (dir)
+      (taf.core:project-new "staged-app" (list kind))
+      (let* ((root (han.path:->namestring (%taf-project-dir "staged-app")))
+             (build (taf.core:project-build :start-dir root :verbose nil))
+             (command (getf build :command)))
+        (taf.core::%publish-run-git/checked root '("init"))
+        (taf.core::%publish-run-git/checked root '("add" "-A"))
+        (check-equal '("docs/interface.cwl" "target/.gitkeep")
+                     (taf.core::%publish-string-lines
+                      (taf.core::%publish-run-git/checked
+                       root '("ls-files" "--" "docs/interface.cwl" "target/"))))
+        (check-true (probe-file (getf command :command-file)))
+        (check-true (probe-file (getf command :snapshot-dir)))))))
 
 (deftest test-taf-project-new-workflow-native-matrix-contract ()
   (let ((workflow (taf.core::%make-github-actions-build-image-workflow-string)))
@@ -590,6 +632,376 @@
         (taf.core:project-new "demo-bad-license"
                               '("--license" "GPL-3.0"))))
      t)))
+
+(defun %taf-project-ready-interface ()
+  (han.os:load-string (asdf:system-relative-pathname
+                       :taffish.dev "test/taf-project/interface-ready.cwl")))
+
+(defun %taf-project-help-v1 ()
+  (han.os:load-string (asdf:system-relative-pathname
+                       :taffish.dev "test/taf-project/interface-v1.cwl")))
+
+(defun %taf-new-publishable-project (name options)
+  (taf.core:project-new name options)
+  (let* ((file (%taf-project-path name "docs" "interface.cwl"))
+         (template (han.json:read-json-file file))
+         (document (han.json:parse-json (%taf-project-help-v1))))
+    (dolist (key '("taffish:app" "baseCommand"))
+      (setf (gethash key document) (gethash key template)))
+    (han.json:write-json-file file document)))
+
+(deftest test-taf-project-interface-author-states ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" '("--tool"))
+    (let ((root (%taf-project-dir "contract-demo"))
+          (file (%taf-project-path "contract-demo" "docs" "interface.cwl")))
+      (flet ((expect (status)
+               (check-equal ""
+                            (with-output-to-string (*standard-output*)
+                              (let ((project (taf.core:project-check root nil)))
+                                (check-equal status (getf project :interface-status))
+                                (check-equal "contract-demo" (getf project :name)))))))
+        (expect :template)
+        (%taf-project-write-string file (%taf-project-ready-interface))
+        (expect :ready)
+        (check-error (error) (taf.core:project-new "contract-demo" nil))
+        (expect :ready)
+        (delete-file file)
+        (expect :missing)))))
+
+(deftest test-taf-project-interface-digest-preserves-original-bytes ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let ((root (%taf-project-dir "contract-demo"))
+          (file (%taf-project-path "contract-demo" "docs" "interface.cwl")))
+      (flet ((checked-digest ()
+               (let ((result (taf.core:project-check root nil)))
+                 (check-equal :ready (getf result :interface-status))
+                 (getf result :interface-sha256))))
+        (%taf-project-write-string file (%taf-project-ready-interface))
+        (let ((original (checked-digest)))
+          (check-equal (taf.core::%project-sha256-file file) original)
+          ;; JSON whitespace changes the original bytes, not the description.
+          (with-open-file (out file :direction :output :if-exists :append
+                                    :element-type '(unsigned-byte 8))
+            (write-sequence #(32 13 10) out))
+          (let ((modified (checked-digest)))
+            (check-equal (taf.core::%project-sha256-file file) modified)
+            (check-true (not (string= original modified)))))
+        (delete-file file)
+        (let ((missing (taf.core:project-check root nil)))
+          (check-equal :missing (getf missing :interface-status))
+          (check-equal nil (getf missing :interface-sha256)))))))
+
+(deftest test-taf-project-interface-rejects-invalid-descriptions ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let ((root (%taf-project-dir "contract-demo"))
+          (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+          (valid (%taf-project-ready-interface)))
+      (dolist (change '(("help-v1-draft5" "help-v1-future")
+                        ("0.1.0-r1" "0.1.0-r2")
+                        ("\"class\": \"CommandLineTool\""
+                         "\"cl\\u0061ss\": \"Workflow\", \"class\": \"CommandLineTool\"")
+                        ("\"default\": 1" "\"default\": 01")
+                        ("\"default\": 1" "\"default\": \"1\"")
+                        ("\"default\": 1" "\"default\": -1")
+                        ("\"suggestions\": []"
+                         "\"suggestions\": [{\"ref\":{\"input\":\"sample_count\"},\"value\":-2,\"doc\":\"Suggested count.\"}]")
+                        ("\"default\": false" "\"default\": 0")
+                        ("\"common\": [{\"input\": \"sample_count\"}]"
+                         "\"common\": [{\"input\": \"unknown_field\"}]")
+                        ("\"completeness\": \"complete\"" "\"completeness\": \"partial\"")
+                        ("\"provided\": false" "\"provided\": true")
+                        ("\"values\": [{\"ref\": {\"input\": \"sample_count\"}, \"value\": 0}]"
+                         "\"values\": [{\"ref\": {\"input\": \"sample_count\"}, \"value\": -1}]")
+                        ("\"default\": 1" "\"default\": 2147483648")
+                        ("\"default\": 1" "\"default\": null")
+                        ("\"default\": 1" "\"default\": []")
+                        ("\"default\": 1" "\"default\": \"\"")))
+        (%taf-project-write-string file (apply #'%taf-project-replace-substring valid change))
+        (unless (%taf-project-signal-error-p (lambda () (taf.core:project-check root nil)))
+          (error "Invalid interface accepted after mutation ~S" change)))
+      ;; Keep the rest of the ready document well-formed. Only the UTF-8
+      ;; sequence within its free-text label is invalid.
+      (let ((bytes (map '(vector (unsigned-byte 8)) #'char-code valid)))
+        (setf (aref bytes (search "Interface validation fixture" valid)) #xff)
+        (%taf-project-write-bytes file bytes)
+        (check-error (error) (taf.core:project-check root nil))))))
+
+(deftest test-taf-project-interface-packed-and-legacy ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (process (han.json:json-object)))
+      (dolist (key '("class" "id" "label" "doc" "baseCommand" "inputs" "outputs"
+                     "taffish:coverage" "taffish:verification" "taffish:form"))
+        (setf (gethash key process) (gethash key document))
+        (remhash key document))
+      (let ((second (han.json:parse-json (han.json:encode-json process))))
+        (setf (gethash "id" second) "#extra"
+              (gethash "baseCommand" second) #("taf-contract-demo" "extra")
+              (gethash "$graph" document) (vector process second))
+        (han.json:write-json-file file document)
+        (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+        (setf (gethash "id" second) "#main")
+        (han.json:write-json-file file document)
+        (check-error (error) (taf.core:project-check root nil))
+        ;; Older profiles permitted ready descriptions without forms.
+        (setf (gethash "$graph" document) (vector process)
+              (gethash "taffish:profile" document) "help-v1-draft2")
+        (remhash "taffish:form" process)
+        (han.json:write-json-file file document)
+        (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))))))
+
+(deftest test-taf-project-interface-stale-translation-and-machine-field ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (input (aref (gethash "inputs" document) 0))
+           (translation (han.json:json-object (cons "sourceRevision" 1)
+                                              (cons "label" "计数"))))
+      (setf (gethash "taffish:textRevision" input) 2
+            (gethash "taffish:i18n" input) (han.json:json-object (cons "zh-Hans" translation)))
+      (han.json:write-json-file file document)
+      (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+      (setf (gethash "default" translation) 10)
+      (han.json:write-json-file file document)
+      (check-error (error) (taf.core:project-check root nil)))))
+
+(deftest test-taf-project-interface-conditional-range ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (count (aref (gethash "inputs" document) 0))
+           (form (gethash "taffish:form" document))
+           (scenario (aref (gethash "scenarios" form) 0))
+           (rule (aref (gethash "rules" form) 0)))
+      (setf (gethash "default" count) -1
+            (gethash "suggestions" scenario)
+            (han.json:parse-json "[{\"ref\":{\"input\":\"sample_count\"},\"value\":-1,\"doc\":\"For ordinary mode.\"}]")
+            (gethash "when" rule)
+            (han.json:parse-json "{\"op\":\"eq\",\"ref\":{\"input\":\"quiet\"},\"value\":true}"))
+      (han.json:write-json-file file document)
+      (check-equal :ready (getf (taf.core:project-check root nil) :interface-status)))))
+
+(deftest test-taf-project-interface-duplicate-file-leaf-matches-parent ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (form (gethash "taffish:form" document))
+           (scenario (aref (gethash "scenarios" form) 0))
+           (example (aref (gethash "examples" scenario) 0))
+           (schema (han.json:parse-json "{\"id\":\"opt\",\"type\":{\"type\":\"record\",\"fields\":[{\"name\":\"read.path\",\"type\":\"File\"}]}}"))
+           (record-ref (han.json:parse-json "{\"input\":\"opt\"}"))
+           (field-ref (han.json:parse-json "{\"input\":\"opt\",\"path\":[\"read.path\"]}"))
+           (field (han.json:parse-json "{\"class\":\"File\",\"location\":\"fixtures/input.fa\"}"))
+           (record (han.json:json-object (cons "read.path" field)))
+           (field-copy (han.json:parse-json (han.json:encode-json field))))
+      (setf (gethash "inputs" document) (concatenate 'vector (gethash "inputs" document) (vector schema))
+            (gethash "inputs" scenario) (concatenate 'vector (gethash "inputs" scenario) (vector record-ref field-ref))
+            (gethash "values" example)
+            (concatenate 'vector (gethash "values" example)
+                         (vector (han.json:json-object (cons "ref" record-ref) (cons "value" record))
+                                 (han.json:json-object (cons "ref" field-ref) (cons "value" field-copy)))))
+      (han.json:write-json-file file document)
+      (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+      (setf (gethash "location" field-copy) "fixtures/INPUT.fa")
+      (han.json:write-json-file file document)
+      (check-error (error) (taf.core:project-check root nil)))))
+
+(deftest test-taf-project-interface-document-size-boundaries ()
+  (let ((limit taf.core::+interface-document-limit+))
+    (check-equal 33554432 limit)
+    (dolist (size (list 1 limit))
+      (check-equal size (taf.core::%check-interface-document-size size)))
+    (dolist (size (list nil 0 (1+ limit)))
+      (check-error (error) (taf.core::%check-interface-document-size size)))
+    (check-equal :missing
+                 (getf (taf.core::%project-interface-summary-from-octets nil nil)
+                       :interface-status))
+    (check-true
+     (search "33554432"
+             (%taf-project-error-string
+              (lambda () (taf.core::%project-interface-summary-from-octets nil #())))))))
+
+(deftest test-taf-project-interface-file-kind-before-open ()
+  (with-taf-project-temp-dir (dir)
+    (let ((path (%taf-project-path "docs" "interface.cwl")))
+      (ensure-directories-exist path)
+      (check-equal nil (taf.core::%read-interface-octets path))
+      (%taf-project-write-bytes path #(65 66))
+      (check-true (equalp #(65 66) (taf.core::%read-interface-octets path)))
+      (delete-file path)
+      (ensure-directories-exist (han.path:directory-pathname path))
+      (check-true
+       (search "regular file" (%taf-project-error-string
+                               (lambda () (taf.core::%read-interface-octets path))))))))
+
+(deftest test-taf-project-interface-complete-bindings-check-record-leaves ()
+  (let* ((field (han.json:parse-json "{\"name\":\"opt.count\",\"type\":\"int\"}"))
+         (record (han.json:json-object (cons "type" "record") (cons "fields" (vector field))))
+         (array (han.json:json-object (cons "type" "array") (cons "items" record)))
+         (cli (han.json:parse-json "{\"origin\":\"local\",\"long\":\"--count\"}"))
+         (binding (han.json:parse-json "{\"prefix\":\"--count\"}")))
+    (dolist (type (list record array (vector "null" record) (vector array "null")))
+      (let ((param (han.json:json-object (cons "type" type))))
+        (flet ((validate () (taf.core::%form-check-complete-bindings param "inputs/sample")))
+          (remhash "taffish:cli" field)
+          (remhash "inputBinding" field)
+          (validate)
+          (setf (gethash "taffish:cli" field) cli)
+          (check-true (search "inputs/sample/opt.count" (%taf-project-error-string #'validate)))
+          (setf (gethash "inputBinding" field) binding)
+          (validate))))))
+
+(deftest test-taf-project-interface-rules-on-one-known-value ()
+  (let ((inputs (han.json:parse-json "{\"n\":{\"type\":\"int?\"},\"flag\":{\"type\":\"boolean\"},\"words\":{\"type\":\"string[]\"}}"))
+        (known (make-hash-table :test #'equal)))
+    (flet ((evaluate (json)
+             (funcall (taf.core::%form-predicate (han.json:parse-json json) inputs "rule") nil known)))
+      (setf (gethash '("n") known) 0)
+      (dolist (case '(("{\"op\":\"eq\",\"ref\":{\"input\":\"n\"},\"value\":0}" t)
+                      ("{\"op\":\"ne\",\"ref\":{\"input\":\"n\"},\"value\":0}" nil)
+                      ("{\"op\":\"defined\",\"ref\":{\"input\":\"flag\"}}" :unknown)
+                      ("{\"op\":\"supplied\",\"ref\":{\"input\":\"n\"}}" :unknown)
+                      ("{\"op\":\"emitted\",\"ref\":{\"input\":\"n\"}}" :unknown)))
+        (check-equal (second case) (evaluate (first case))))
+      (setf (gethash '("n") known) :null)
+      (check-true (evaluate "{\"op\":\"eq\",\"ref\":{\"input\":\"n\"},\"value\":null}"))
+      (check-false (evaluate "{\"op\":\"defined\",\"ref\":{\"input\":\"n\"}}"))
+      (setf (gethash '("flag") known) nil)
+      (check-true (evaluate "{\"op\":\"eq\",\"ref\":{\"input\":\"flag\"},\"value\":false}"))
+      (setf (gethash '("words") known) #("a"))
+      (check-true (evaluate "{\"op\":\"contains\",\"ref\":{\"input\":\"words\"},\"value\":\"a\"}"))
+      (check-false (evaluate "{\"op\":\"contains\",\"ref\":{\"input\":\"words\"},\"value\":\"b\"}")))))
+
+(deftest test-taf-project-interface-nullable-record-states ()
+  (let* ((record (han.json:parse-json "{\"type\":\"record\",\"fields\":[{\"name\":\"note\",\"type\":\"string?\"}]}"))
+         (param (han.json:json-object (cons "type" (vector "null" record))))
+         (inputs (han.json:json-object (cons "options" param)))
+         (path '("options" "note")))
+    (dolist (case '(("{}" :missing :missing)
+                    ("{\"options\":null}" :missing :missing)
+                    ("{\"options\":{}}" :missing :null)
+                    ("{\"options\":{\"note\":null}}" :null :null)
+                    ("{\"options\":{\"note\":\"\"}}" "" "")))
+      (destructuring-bind (json supplied effective) case
+        (let* ((raw (han.json:parse-json json))
+               (values (taf.core::%form-effective-inputs inputs raw "example")))
+          (check-equal supplied (taf.core::%form-lookup raw path))
+          (check-equal effective (taf.core::%form-lookup values path)))))
+    (let* ((raw (han.json:parse-json "{\"options\":[{}, {\"note\":\"given\"}]}"))
+           (array (han.json:json-object (cons "type" "array") (cons "items" record))))
+      (setf (gethash "type" param) array)
+      (let ((items (gethash "options" (taf.core::%form-effective-inputs inputs raw "example"))))
+        (check-false (nth-value 1 (gethash "note" (aref (gethash "options" raw) 0))))
+        (check-equal :null (gethash "note" (aref items 0)))
+        (check-equal "given" (gethash "note" (aref items 1)))))))
+
+(deftest test-taf-project-interface-binding-note-uses-declared-spellings ()
+  (let* ((param (han.json:parse-json "{\"type\":\"boolean?\",\"taffish:cli\":{\"origin\":\"local\",\"long\":\"--quiet\",\"short\":\"-q\"}}")))
+    (dolist (case '(("{}" t) ("{\"position\":3}" t) ("{\"prefix\":\"--other\"}" t)
+                    ("{\"prefix\":\"-q\"}" nil) ("{\"prefix\":\"--quiet\"}" nil)))
+      (let ((taf.core::*interface-binding-notes* nil))
+        (setf (gethash "inputBinding" param) (han.json:parse-json (first case)))
+        (taf.core::%form-check-complete-bindings param "/inputs/quiet")
+        (check-equal (when (second case) '("/inputs/quiet")) taf.core::*interface-binding-notes*)))
+    (remhash "taffish:cli" param)
+    (setf (gethash "inputBinding" param) (han.json:parse-json "{\"position\":2}"))
+    (let ((taf.core::*interface-binding-notes* nil))
+      (taf.core::%form-check-complete-bindings param "/inputs/quiet")
+      (check-equal nil taf.core::*interface-binding-notes*))))
+
+(deftest test-taf-project-interface-reader-order-and-unicode ()
+  (let* ((taf.core::*interface-member-order* (make-hash-table :test #'eq))
+         (data (taf.core::%parse-interface-json
+                "{\"z\":false,\"a\":null,\"\\u0072\":\"\\ud83d\\udc1f\"}")))
+    (check-equal '("z" "a" "r") (taf.core::%interface-members data))
+    (check-true (nth-value 1 (gethash "z" data)))
+    (check-false (gethash "z" data))
+    (check-equal :null (gethash "a" data))
+    (check-false (nth-value 1 (gethash "missing" data)))
+    (check-equal #x1f41f (han.host:char-unicode-scalar (char (gethash "r" data) 0)))
+    (check-error (error) (taf.core::%parse-interface-json "{\"\\u0062\":1,\"b\":2}"))
+    (check-error (error) (taf.core::%parse-interface-json "\"\\ud83d\""))))
+
+(deftest test-taf-project-interface-resource-example-members ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (input (aref (gethash "inputs" document) 1))
+           (form (gethash "taffish:form" document))
+           (scene (aref (gethash "scenarios" form) 0))
+           (example (aref (gethash "examples" scene) 0))
+           (assignment (han.json:parse-json "{\"ref\":{\"input\":\"quiet\"}}")))
+      (remhash "default" input)
+      (setf (gethash "values" example)
+            (concatenate 'vector (gethash "values" example) (vector assignment)))
+      (dolist (case '(("File" t "{\"class\":\"File\",\"location\":\"example.fa\",\"size\":5}")
+                      ("File" nil "{\"class\":\"File\",\"location\":\"example.fa\",\"path\":false}")
+                      ("File" nil "{\"class\":\"File\",\"location\":\"example.fa\",\"size\":\"many\"}")
+                      ("Directory" t "{\"class\":\"Directory\",\"location\":\"data\",\"listing\":[{\"class\":\"File\",\"location\":\"example.fa\",\"size\":5}]}")
+                      ("Directory" nil "{\"class\":\"Directory\",\"location\":\"data\",\"listing\":[{\"class\":\"File\",\"location\":\"example.fa\",\"size\":false}]}")))
+        (destructuring-bind (type valid-p json) case
+          (setf (gethash "type" input) type
+                (gethash "value" assignment) (han.json:parse-json json))
+          (han.json:write-json-file file document)
+          (if valid-p
+              (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+              (check-error (error) (taf.core:project-check root nil))))))))
+
+(deftest test-taf-project-interface-complete-example-input-states ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" nil)
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (quiet (aref (gethash "inputs" document) 1))
+           (form (gethash "taffish:form" document))
+           (scenario (aref (gethash "scenarios" form) 0))
+           (example (aref (gethash "examples" scenario) 0))
+           (count-value (aref (gethash "values" example) 0))
+           (rule (aref (gethash "rules" form) 0))
+           (ref (han.json:json-object (cons "input" "quiet"))))
+      ;; The predicate and its inverse must distinguish each state. An
+      ;; implementation which only type-checks rules cannot pass both.
+      (dolist (case '(("boolean?" nil :absent "defined")
+                      ("string?" :absent :null "supplied")
+                      ("string?" :absent :absent "omitted")
+                      ("int" 0 :absent "defined")
+                      ("string" "" :absent "defined")
+                      ("string[]" #() :absent "defined")))
+        (destructuring-bind (type default value op) case
+          (setf (gethash "type" quiet) type)
+          (if (eq default :absent)
+              (remhash "default" quiet)
+              (setf (gethash "default" quiet) default))
+          (setf (gethash "values" example)
+                (if (eq value :absent)
+                    (vector count-value)
+                    (vector count-value (han.json:json-object (cons "ref" ref)
+                                                               (cons "value" value)))))
+          (let* ((omitted (string= op "omitted"))
+                 (predicate (han.json:json-object (cons "op" (if omitted "supplied" op))
+                                                  (cons "ref" ref)))
+                 (inverse (han.json:json-object (cons "op" "not") (cons "arg" predicate))))
+            (setf (gethash "assert" rule) (if omitted inverse predicate))
+            (han.json:write-json-file file document)
+            (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+            (setf (gethash "assert" rule) (if omitted predicate inverse))
+            (han.json:write-json-file file document)
+            (check-error (error) (taf.core:project-check root nil))))))))
 
 (deftest test-taf-project-check-default-flow-from-nested-dir ()
   (with-taf-project-temp-dir (dir)
@@ -1222,6 +1634,15 @@ echo changed")
        "7ea646958715ed687aa9ac2f5d785feb1a93411f4f25fdd6c7fcc6ab07fdf0e3"
        (taf.core::%project-sha256-file file)))))
 
+(deftest test-taf-project-digest-distinguishes-missing-and-empty-files ()
+  (with-taf-project-temp-dir (dir)
+    (let ((file (%taf-project-path "empty.bin")))
+      (check-error (file-error) (taf.core::%project-sha256-file file))
+      (%taf-project-write-bytes file #())
+      (check-equal
+       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+       (taf.core::%project-sha256-file file)))))
+
 (deftest test-taf-project-build-rename-to-extensionless-launcher ()
   (with-taf-project-temp-dir (dir)
     (let ((staged (han.path:join-path dir "staged.wrapper.tmp"))
@@ -1304,6 +1725,65 @@ echo changed")
                         (han.path:join-path snapshot-dir "docs2")))
           (check-false (han.path:directory-exists-p
                         (han.path:join-path snapshot-dir "src2"))))))))
+
+(deftest test-taf-project-regular-input-batches ()
+  (with-taf-project-temp-dir (dir)
+    (let ((valid (%taf-project-path "one regular file"))
+          (missing (%taf-project-path "missing file")))
+      (%taf-project-write-string valid "content")
+      (check-equal nil (taf.core::%project-nonregular-input (make-list 120 :initial-element valid)))
+      (check-equal (namestring missing)
+                   (taf.core::%project-nonregular-input
+                    (append (make-list 109 :initial-element valid) (list missing valid)))))))
+
+(deftest test-taf-project-build-batches-files-across-directories ()
+  (with-taf-project-temp-dir (dir)
+    (let ((source (%taf-project-dir "docs"))
+          (target (%taf-project-dir "copy"))
+          (original (symbol-function 'han.os:run-program))
+          (probes 0))
+      (dotimes (n 24)
+        (let ((file (han.path:join-path source (format nil "guide-~D/chapter.txt" n))))
+          (ensure-directories-exist file)
+          (%taf-project-write-string file (write-to-string n))))
+      (ensure-directories-exist (han.path:join-path source "empty/"))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'han.os:run-program)
+                   (lambda (command &rest options)
+                     (when (and (listp command) (member "taf-inputs" command :test #'equal))
+                       (incf probes))
+                     (apply original command options)))
+             (let ((entries (taf.core::%build-directory-inventory source "docs")))
+               (check-equal 24 (count :file entries :key #'first))
+               (check-equal 26 (count :directory entries :key #'first))
+               (check-true (<= probes 2)))
+             (setf probes 0)
+             (taf.core::%copy-directory-tree/supersede source target)
+             (check-true (<= probes 2)))
+        (setf (symbol-function 'han.os:run-program) original))
+      (check-true (han.path:directory-exists-p (han.path:join-path target "empty/")))
+      (dotimes (n 24)
+        (check-equal (write-to-string n)
+                     (han.os:load-string
+                      (han.path:join-path target (format nil "guide-~D/chapter.txt" n))))))))
+
+(deftest test-taf-project-build-literal-document-paths ()
+  (with-taf-project-temp-dir (dir)
+    (let* ((source (%taf-project-dir "docs"))
+           (target (%taf-project-dir "snapshot"))
+           ;; Build the pathname with literal components rather than parsing a glob.
+           (relative (make-pathname :directory '(:relative "[draft]")
+                                    :name "notes[1]" :type "md"))
+           (input (han.path:join-path source relative))
+           (copy (han.path:join-path target relative)))
+      (ensure-directories-exist input)
+      (%taf-project-write-string input "literal brackets")
+      (check-equal nil (taf.core::%project-nonregular-input (list input)))
+      (taf.core::%copy-directory-tree/supersede source target)
+      (check-equal "literal brackets" (han.os:load-string copy))
+      (delete-file input)
+      (check-true (taf.core::%project-nonregular-input (list input))))))
 
 (deftest test-taf-project-build-rebuilds-source-and-invalid-manifest ()
   (with-taf-project-temp-dir (dir)
@@ -1755,9 +2235,72 @@ cat")
         (check-equal (getf result :exit-code) 0)
         (check-equal (getf result :stdout) (format nil "pipe-data~%"))))))
 
+(deftest test-taf-project-publish-requires-ready-interface-before-mutations ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" '("--tool"))
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (template (han.os:load-string file))
+           (ready (%taf-project-help-v1))
+           (state (%taf-project-publish-fake-state))
+           (taf.core::*publish-journal-user-home* (%taf-project-dir "journal-home"))
+           (taf.core::*publish-operation-adapter* (%taf-project-publish-fake-adapter state)))
+      (flet ((reject (text expected)
+               (if text
+                   (%taf-project-write-string file text)
+                   (delete-file file))
+               (dolist (dry-run '(t nil))
+                 (let ((message (%taf-project-error-string
+                                 (lambda ()
+                                   (taf.core:project-publish
+                                    :start-dir root :dry-run dry-run :create-repo-p t
+                                    :build-p t :verbose nil)))))
+                   (unless (%taf-project-string-contains-p message expected)
+                     (error "Expected publish failure containing ~S, got ~S (dry-run ~S)"
+                            expected message dry-run))
+                   (check-false (getf state :commit))
+                   (check-false (getf state :repository-p))
+                   (check-false (getf state :remote-tag))
+                   (check-false (probe-file (%taf-project-path
+                                             "contract-demo" "target" "taf-contract-demo-v0.1.0-r1")))))))
+        (taffish.i18n:with-language ("en")
+          (reject nil "missing docs/interface.cwl")
+          (reject template "template")
+          (reject (%taf-project-replace-substring template "\"template\"" "\"ready\"")
+                  "docs/interface.cwl")
+          (reject "{" "docs/interface.cwl")
+          (dolist (change '(("help-v1" "help-v1-future" "/taffish:profile")
+                            ("\"appName\": \"contract-demo\"" "\"appName\": \"wrong\"" "/taffish:app/appName")
+                            ("\"command\": \"taf-contract-demo\"" "\"command\": \"other\"" "/taffish:app/command")
+                            ("0.1.0-r1" "0.1.0-r2" "/taffish:app/version")
+                            ("github.com/taffish/contract-demo" "github.com/other/contract-demo" "/taffish:app/repository")
+                            ("\"completeness\": \"complete\"" "\"completeness\": \"partial\"" "requires a complete example")))
+            (destructuring-bind (from to expected) change
+              (reject (%taf-project-replace-substring ready from to) expected))))))))
+
+(deftest test-taf-project-publish-requires-frozen-profile ()
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "contract-demo" '("--tool"))
+    (let* ((root (%taf-project-dir "contract-demo"))
+           (file (%taf-project-path "contract-demo" "docs" "interface.cwl"))
+           (document (han.json:parse-json (%taf-project-ready-interface)))
+           (taf.core::*publish-operation-adapter*
+             (%taf-project-publish-fake-adapter
+              (%taf-project-publish-fake-state :repository-p t))))
+      (dolist (profile '("help-v1-draft5" "help-v1-draft2"))
+        (setf (gethash "taffish:profile" document) profile)
+        (when (equal profile "help-v1-draft2")
+          (remhash "taffish:form" document))
+        (han.json:write-json-file file document)
+        (check-equal :ready (getf (taf.core:project-check root nil) :interface-status))
+        (check-error (error) (taf.core:project-publish :start-dir root :verbose nil)))
+      (%taf-project-write-string file (%taf-project-help-v1))
+      (check-equal :planned
+                   (getf (taf.core:project-publish :start-dir root :verbose nil) :outcome)))))
+
 (deftest test-taf-project-publish-dry-run-latest ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish"
      '("--version" "1.2.3" "--release" "2"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish"))
@@ -1779,7 +2322,7 @@ cat")
 
 (deftest test-taf-project-publish-rejects-non-github-repository ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-gitlab"
      '("--repo" "https://gitlab.example.org/group/demo-publish-gitlab"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-gitlab"))
@@ -1795,7 +2338,7 @@ cat")
 
 (deftest test-taf-project-publish-existing-tag-error ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-existing"
      '("--version" "1.2.3" "--release" "2"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-existing"))
@@ -1811,7 +2354,7 @@ cat")
 
 (deftest test-taf-project-publish-latest-allows-older-version ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-old"
      '("--version" "1.2.3" "--release" "2"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-old"))
@@ -1825,7 +2368,7 @@ cat")
 
 (deftest test-taf-project-publish-pre-allows-non-latest-version ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-pre"
      '("--version" "1.2.3" "--release" "2"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-pre"))
@@ -1842,7 +2385,7 @@ cat")
 
 (deftest test-taf-project-publish-dry-run-build-has-no-side-effect ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-dry-build"
      '("--version" "1.2.3" "--release" "2"))
     (uiop:delete-directory-tree
@@ -1867,7 +2410,7 @@ cat")
 
 (deftest test-taf-project-publish-rejects-placeholder-license ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-placeholder-license"
      '("--version" "1.2.3" "--release" "2"))
     (%taf-project-write-string
@@ -1915,25 +2458,26 @@ Please replace this file before publishing.")
 
 (deftest test-taf-project-publish-plan-create-repo ()
   (let ((commands
-	          (taf.core::%publish-plan-commands
-	           "https://github.com/taffish/demo-publish-plan"
-	           "v1.2.3-r4"
-	           "Publish demo"
-	           t
-	           :private
-	           nil
-	           t)))
+          (taf.core::%publish-plan-commands
+           "https://github.com/taffish/demo-publish-plan"
+           "v1.2.3-r4"
+           "Publish demo"
+           t
+           :private
+           nil
+           t)))
+    (check-equal (fourth commands) '("git" "commit" "-m" "Publish demo" "[if changed]"))
     (check-equal
-     (car commands)
+     (fifth commands)
      '("gh" "repo" "create" "taffish/demo-publish-plan"
        "--private" "[if missing]"))
     (check-equal
-     (second commands)
+     (sixth commands)
      '("gh" "api" "-X" "PUT"
        "repos/taffish/demo-publish-plan/immutable-releases"
        "[if creating repo]"))
     (check-equal
-     (third commands)
+     (seventh commands)
      '("gh" "api" "-X" "POST"
        "repos/taffish/demo-publish-plan/rulesets"
        "--input" "taffish-release-tag-ruleset.json"
@@ -1950,13 +2494,16 @@ Please replace this file before publishing.")
            nil
            nil)))
     (check-equal 8 (length commands))
+    (check-equal (first commands) '("git" "init" "[if needed]"))
     (check-equal
-     (car commands)
+     (fifth commands)
      '("gh" "repo" "create" "taffish/demo-publish-plan"
        "--public" "[if missing]"))
     (check-equal
-     (second commands)
-     '("git" "init" "[if needed]"))))
+     (subseq commands 5)
+     '(("git" "push" "--no-follow-tags" "origin" "<release-commit>:refs/heads/<branch>")
+       ("git" "tag" "v1.2.3-r4" "<release-commit>")
+       ("git" "push" "--no-follow-tags" "origin" "<tag-object>:refs/tags/v1.2.3-r4")))))
 
 (deftest test-taf-project-publish-release-tag-ruleset-json ()
   (let* ((ruleset (taf.core::%publish-release-tag-ruleset))
@@ -1974,7 +2521,7 @@ Please replace this file before publishing.")
 
 (deftest test-taf-project-publish-release-file-dry-run ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-release"
      '("--version" "1.2.3" "--release" "2"))
     (%taf-project-write-string
@@ -2012,7 +2559,7 @@ This release fixes the container image tag.")
 
 (deftest test-taf-project-publish-release-file-allows-todo-word ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new
+    (%taf-new-publishable-project
      "demo-publish-release-todo-word"
      '("--version" "1.2.3" "--release" "2"))
     (%taf-project-write-string
@@ -2032,7 +2579,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
 
 (deftest test-taf-project-publish-release-file-missing-error ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new "demo-publish-release-missing" nil)
+    (%taf-new-publishable-project "demo-publish-release-missing" nil)
     (delete-file (%taf-project-path "demo-publish-release-missing" "release.md"))
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-release-missing"))
       (check-equal
@@ -2048,7 +2595,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
 
 (deftest test-taf-project-publish-release-template-error ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new "demo-publish-release-template" nil)
+    (%taf-new-publishable-project "demo-publish-release-template" nil)
     (uiop:with-current-directory ((%taf-project-dir "demo-publish-release-template"))
       (check-equal
        (%taf-project-signal-error-p
@@ -2063,7 +2610,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
 
 (deftest test-taf-project-publish-release-empty-error ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new "demo-publish-release-empty" nil)
+    (%taf-new-publishable-project "demo-publish-release-empty" nil)
     (%taf-project-write-string
      (%taf-project-path "demo-publish-release-empty" "release.md")
      "")
@@ -2097,6 +2644,14 @@ This release mentions a todo-like upstream word, but it is not the default templ
     (check-true (stringp env-program))
     (check-equal (han.path:->namestring (uiop:file-exists-p env-program))
                  env-program)))
+
+(deftest test-taf-project-publish-digest-preserves-utf8-and-line-endings ()
+  ;; The BOM, CRLF, embedded NUL and decomposed accent all affect the journal key.
+  (let ((text (map 'string #'han.host:unicode-scalar-char
+                   '(#xfeff #x6c49 #x1f41f 13 10 65 0 101 #x301))))
+    (check-equal
+     "c937472e19df9c2aa9e6589970220ee97cf9eedff939eaa1e418b3a2d915026e"
+     (taf.core::%publish-sha256 text))))
 
 (deftest test-taf-project-publish-sha256-portable-known-vectors ()
   (check-equal
@@ -2151,6 +2706,61 @@ This release mentions a todo-like upstream word, but it is not the default templ
      (taf.core::%publish-remote-tag-commit-from-refs refs "v9.9.9-r9")
      nil)))
 
+(deftest test-taf-project-publish-requires-own-git-worktree ()
+  (with-taf-project-temp-dir (dir)
+    (with-taf-project-publish-fake ("nested-app" state journal-home)
+      (let ((app (%taf-project-dir "nested-app"))
+            (src (%taf-project-dir "nested-app" "src")))
+        (flet ((publish (dry-run)
+                 (taf.core:project-publish :start-dir src :dry-run dry-run
+                                           :create-repo-p t :verbose nil)))
+          (check-equal :planned (getf (publish t) :outcome))
+          (let ((parent-head (%taf-project-publish-init-git-repository
+                              (han.path:->namestring dir))))
+            (setf (getf state :operations) nil)
+            (taffish.i18n:with-language ("en")
+              (dolist (dry-run '(t nil))
+                (let ((message (%taf-project-error-string (lambda () (publish dry-run)))))
+                  (check-true (%taf-project-string-contains-p message "enclosing Git worktree"))
+                  (check-true (%taf-project-string-contains-p message "git init"))
+                  (check-false (getf state :operations))
+                  (check-false (probe-file journal-home)))))
+            (check-equal parent-head (taf.core::%publish-head-commit (han.path:->namestring dir))))
+          (taf.core::%publish-run-git/checked (han.path:->namestring app) '("init"))
+          (check-equal :planned (getf (publish t) :outcome)))))))
+
+(deftest test-taf-project-publish-allows-linked-worktree ()
+  (with-taf-project-temp-dir (dir)
+    (with-taf-project-publish-fake ("linked-app" state journal-home)
+      (let ((app (han.path:->namestring (%taf-project-dir "linked-app")))
+            (linked (han.path:->namestring (%taf-project-dir "linked-checkout"))))
+        (%taf-project-publish-init-git-repository app)
+        (taf.core::%publish-run-git/checked app '("add" "-A"))
+        (taf.core::%publish-run-git/checked app '("commit" "-m" "Add app sources"))
+        (taf.core::%publish-run-git/checked
+         app (list "worktree" "add" "-b" "publish-test" linked "HEAD"))
+        (check-equal :planned
+                     (getf (taf.core:project-publish
+                            :start-dir (%taf-project-dir "linked-checkout" "src")
+                            :dry-run t :create-repo-p t :verbose nil)
+                           :outcome))))))
+
+(deftest test-taf-project-publish-rejects-unreadable-worktree ()
+  (with-taf-project-temp-dir (dir)
+    (with-taf-project-publish-fake ("broken-app" state journal-home)
+      (let ((start (%taf-project-dir "broken-app" "src")))
+        (%taf-project-write-string (%taf-project-path "broken-app" ".git")
+                                   (format nil "gitdir: missing-worktree~%"))
+        (taffish.i18n:with-language ("en")
+          (dolist (dry-run '(t nil))
+            (let ((message (%taf-project-error-string
+                            (lambda ()
+                              (taf.core:project-publish :start-dir start :dry-run dry-run
+                                                        :create-repo-p t :verbose nil)))))
+              (check-true (%taf-project-string-contains-p message "Could not determine the Git worktree"))
+              (check-false (getf state :operations))
+              (check-false (probe-file journal-home)))))))))
+
 (deftest test-taf-project-publish-local-tag-is-missing-before-git-init ()
   (with-taf-project-temp-dir (dir)
     (let ((state
@@ -2181,6 +2791,29 @@ This release mentions a todo-like upstream word, but it is not the default templ
       (let ((state (taf.core::%publish-local-tag-commit root tag)))
         (check-equal (getf state :state) :matching)
         (check-equal (getf state :commit) head)))))
+
+(deftest test-taf-project-publish-annotated-tag-uses-original-object ()
+  (with-taf-project-temp-dir (dir)
+    (let* ((root (han.path:->namestring dir))
+           (original (%taf-project-publish-init-git-repository root))
+           (tag "v0.1.0-r1"))
+      (flet ((git (&rest args) (taf.core::%publish-run-git/checked root args)))
+        (git "tag" "-a" tag "-m" "Original release" original)
+        (git "commit" "--allow-empty" "-m" "Later revision")
+        (git "tag" "-a" "alternate" "-m" "Alternate tag" "HEAD")
+        (git "replace" "refs/tags/v0.1.0-r1" "refs/tags/alternate")
+        (multiple-value-bind (out err status)
+            (han.os:run-program
+             (list (taf.core::%publish-env-program) "-u" "GIT_NO_REPLACE_OBJECTS"
+                   (taf.core::%publish-git-program) "-C" root "-c" "core.useReplaceRefs=true"
+                   "rev-parse" "refs/tags/v0.1.0-r1^{commit}")
+             :output :string :error-output :string)
+          (declare (ignore err))
+          (check-equal status 0)
+          (check-equal (taf.core::%publish-trim-output out) (taf.core::%publish-head-commit root)))
+        (let ((state (taf.core::%publish-local-tag-commit root tag)))
+          (check-equal (getf state :state) :matching)
+          (check-equal (getf state :commit) original))))))
 
 (deftest test-taf-project-publish-local-noncommit-tag-is-conflicting ()
   (with-taf-project-temp-dir (dir)
@@ -2238,12 +2871,18 @@ This release mentions a todo-like upstream word, but it is not the default templ
         (check-equal (getf first :published-p) t)
         (check-equal (getf first :outcome) :created)
         (check-equal (getf first :complete-p) t)
+        (let ((operations (reverse (getf state :operations))))
+          (check-true (< (position :create-commit operations)
+                         (position :verify-commit-interface operations)
+                         (position :create-repository operations)
+                         (position :create-policy operations)
+                         (position :create-branch operations))))
         (check-equal
          (mapcar (lambda (phase) (getf phase :id)) (getf first :phases))
          '(:project-validated
+           :commit-ready
            :repository-ready
            :repository-policy-ready
-           :commit-ready
            :branch-pushed
            :local-tag-ready
            :remote-tag-ready
@@ -2261,6 +2900,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
                         :verbose nil)))
           (check-equal (getf second :outcome) :skipped)
           (check-equal (getf second :complete-p) t)
+          (check-true (member :verify-commit-interface (getf state :operations)))
           (dolist (mutation '(:create-repository
                               :create-policy
                               :create-commit
@@ -2268,6 +2908,28 @@ This release mentions a todo-like upstream word, but it is not the default templ
                               :create-local-tag
                               :create-remote-tag
                               :create-release))
+            (check-false (member mutation (getf state :operations)))))))))
+
+(deftest test-taf-project-publish-rejects-unverified-commit-before-remote-write ()
+  (with-taf-project-temp-dir (dir)
+    (with-taf-project-publish-fake ("publish-unverified" state journal-home)
+      (let* ((adapter taf.core::*publish-operation-adapter*)
+             (taf.core::*publish-operation-adapter*
+               (lambda (operation context)
+                 (if (eq operation :verify-commit-interface)
+                     (progn
+                       (check-equal "commit-a" (getf context :target-commit))
+                       (error "invalid interface in candidate commit"))
+                     (funcall adapter operation context)))))
+        (let ((message (%taf-project-error-string
+                        (lambda ()
+                          (taf.core:project-publish :start-dir (%taf-project-dir "publish-unverified")
+                                                    :dry-run nil :create-repo-p t
+                                                    :release-p t :verbose nil)))))
+          (check-true (%taf-project-string-contains-p message "invalid interface in candidate commit"))
+          (check-equal "commit-a" (getf state :commit))
+          (dolist (mutation '(:create-repository :create-policy :create-branch
+                              :create-local-tag :create-remote-tag :create-release))
             (check-false (member mutation (getf state :operations)))))))))
 
 (deftest test-taf-project-publish-waits-for-new-repository-readiness ()
@@ -2534,17 +3196,17 @@ This release mentions a todo-like upstream word, but it is not the default templ
 
 (deftest test-taf-project-publish-resumes-after-every-side-effect-boundary ()
   (with-taf-project-temp-dir (dir)
-    (loop for mutation in '(:create-repository
+    (loop for mutation in '(:create-commit
+                            :create-repository
                             :create-policy
-                            :create-commit
                             :create-branch
                             :create-local-tag
                             :create-remote-tag
                             :create-release)
           for expected-last-confirmed in '(:project-validated
+                                            :commit-ready
                                             :repository-ready
                                             :repository-policy-ready
-                                            :commit-ready
                                             :branch-pushed
                                             :local-tag-ready
                                             :remote-tag-ready)
@@ -2623,7 +3285,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
 
 (deftest test-taf-project-publish-unavailable-inspection-gives-resume-guidance ()
   (with-taf-project-temp-dir (dir)
-    (taf.core:project-new "publish-unavailable" nil)
+    (%taf-new-publishable-project "publish-unavailable" nil)
     (labels ((message-for (language journal-name)
                (let ((taf.core::*publish-journal-user-home*
                        (%taf-project-dir journal-name))
@@ -2892,7 +3554,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
                   ("2.0.0" "v2.0.0-r10")
                   ("2026.09-custom" "vnext-r1")))
     (with-taf-project-temp-dir (dir)
-      (taf.core:project-new "publish-order" (list "--version" (first case)))
+      (%taf-new-publishable-project "publish-order" (list "--version" (first case)))
       (dolist (channel '(:latest :pre :no-latest))
         (let ((result (taf.core:project-publish
                        :start-dir (%taf-project-dir "publish-order")
@@ -2904,7 +3566,7 @@ This release mentions a todo-like upstream word, but it is not the default templ
 (deftest test-taf-project-publish-channel-create-args-match-plan ()
   (dolist (channel '(:latest :pre :no-latest))
     (with-taf-project-temp-dir (dir)
-      (taf.core:project-new "publish-args" '("--version" "3.0.0"))
+      (%taf-new-publishable-project "publish-args" '("--version" "3.0.0"))
       (%taf-project-write-string (%taf-project-path "publish-args" "release.md")
                                  "# A release")
       (let* ((result (%taf-project-offline-release-plan
@@ -3107,14 +3769,13 @@ This release mentions a todo-like upstream word, but it is not the default templ
       (check-equal bytes (han.os:load-string wrapper)))))
 
 (deftest test-taf-project-image-build-yields-status-before-native-output ()
-  (let ((check (symbol-function 'taf.core:project-check))
-        (build (symbol-function 'taf.core::%build-container-image))
-        (calls 0))
-    (unwind-protect
-         (progn
-           (setf (symbol-function 'taf.core:project-check)
-                 (lambda (&rest args) (declare (ignore args)) (list :name "image-test"))
-                 (symbol-function 'taf.core::%build-container-image)
+  (with-taf-project-temp-dir (dir)
+    (taf.core:project-new "image-test" '("--tool"))
+    (let ((build (symbol-function 'taf.core::%build-container-image))
+          (calls 0))
+      (unwind-protect
+          (progn
+            (setf (symbol-function 'taf.core::%build-container-image)
                  (lambda (project backend &key verbose)
                    (declare (ignore verbose))
                    (incf calls)
@@ -3127,11 +3788,36 @@ This release mentions a todo-like upstream word, but it is not the default templ
                            (%operation-test-display
                             (lambda ()
                               (taf.core::%operation-stage "build")
-                              (let ((result (taf.core:project-build :image-p t :command-p nil
+                              (let ((result (taf.core:project-build :start-dir (%taf-project-dir "image-test")
+                                                                  :image-p t :command-p nil
                                                                   :backend :podman :verbose nil)))
                                 (check-equal "fixture-image" (getf (getf result :image) :image))))
                             :terminal-p t))))
              (check-equal (format nil "native build output~%") stdout))
            (check-equal 1 calls))
-      (setf (symbol-function 'taf.core:project-check) check
-            (symbol-function 'taf.core::%build-container-image) build))))
+        (setf (symbol-function 'taf.core::%build-container-image) build)))))
+
+(deftest test-taf-project-interface-boolean-array-emission ()
+  (let ((position (han.json:json-object (cons "position" 5)))
+        (prefix (han.json:json-object (cons "prefix" "--features")))
+        (joined (han.json:json-object (cons "itemSeparator" ",")))
+        (schema (han.json:json-object (cons "type" "array") (cons "items" "boolean"))))
+    (dolist (type (list "boolean[]" schema (vector "null" schema)))
+      (flet ((emits (binding value)
+               (let ((parameter (han.json:json-object (cons "type" type))))
+                 (when binding (setf (gethash "inputBinding" parameter) binding))
+                 (taf.core::%form-emission value '("features") parameter))))
+        (dolist (value (list #(nil nil) #(t) #(nil t)))
+          (check-equal nil (emits position value))
+          (check-equal t (emits prefix value))
+          (check-equal t (emits joined value))
+          (check-equal :unknown (emits nil value)))
+        (dolist (binding (list position prefix joined))
+          (check-equal nil (emits binding #()))
+          (check-equal :unknown (emits binding :missing)))))
+    (check-equal nil (taf.core::%form-emission
+                      :null '("features") (han.json:json-object
+                                           (cons "type" "boolean[]?") (cons "inputBinding" prefix))))
+    (check-equal t (taf.core::%form-emission
+                    #("") '("words") (han.json:json-object
+                                       (cons "type" "string[]") (cons "inputBinding" position))))))

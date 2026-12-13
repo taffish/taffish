@@ -39,6 +39,56 @@ _taf_project_case_new_check_compile_from_nested() {
   )
 }
 
+_taf_project_case_interface_author_check() {
+  dir=$TAFFISH_TEST_TMP_ROOT/taf-project-interface
+  fixture=$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-v1.cwl
+  mkdir -p "$dir"
+  (
+    cd "$dir" || exit 1
+    export TAFFISH_LANGUAGE=en
+    "$TAF_BIN" new contract-demo --tool >/dev/null || exit 1
+    cd contract-demo/src || exit 1
+    interface=../docs/interface.cwl
+    [ -s "$interface" ] || { harness_fail "new --tool did not create docs/interface.cwl"; exit 1; }
+    [ -s ../docs/help.md ] || { harness_fail "new --tool omitted docs/help.md"; exit 1; }
+
+    capture_command "$TAF_BIN" check
+    assert_capture_success "new template from nested directory" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "template" "new interface status" || exit 1
+    shell=$("$TAF_BIN" compile) || exit 1
+
+    cp "$fixture" "$interface" || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "ready interface" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "ready" "author status" || exit 1
+    cmp "$fixture" "$interface" || exit 1
+
+    sed 's/0\.1\.0-r1/0.1.0-r2/' "$fixture" >"$interface" || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_failure "different packaging revision" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "interface.cwl" "diagnostic path" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "version" "diagnostic field" || exit 1
+    compiled=$("$TAF_BIN" compile) || exit 1
+    assert_eq "$shell" "$compiled" "compile with rejected optional description" || exit 1
+    # Local installation consumes the executable project even when authoring
+    # checks reject its optional description. Use this case's own user home.
+    capture_command env TAFFISH_USER_HOME="$dir/installed" "$TAF_BIN" install --user --from ..
+    assert_capture_success "local installation with invalid optional interface" || exit 1
+    [ -x "$dir/installed/bin/taf-contract-demo" ] || exit 1
+
+    sed 's/help-v1/help-v1-future/' "$fixture" >"$interface" || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_failure "unknown profile" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported" "unknown profile category" || exit 1
+
+    mv "$interface" "$dir/unsupported.cwl" || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "legacy project without interface" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "missing" "legacy interface status" || exit 1
+    [ ! -e "$interface" ] || exit 1
+  )
+}
+
 _taf_project_case_smoke_placeholder_boundary() {
   dir=$TAFFISH_TEST_TMP_ROOT/taf-project-smoke-placeholder
   mkdir -p "$dir"
@@ -76,6 +126,8 @@ _taf_project_case_build_wrapper_run_compile_help() {
   mkdir -p "$dir"
   (
     cd "$dir" || exit 1
+    # This case tests the wrapper. Finish its history write before temporary-home cleanup.
+    export TAF_HISTORY_MODE=sync
     "$TAF_BIN" new wrapper-flow --flow >/dev/null || exit 1
     cd wrapper-flow || exit 1
     cat > docs/help.md <<'HELP'
@@ -199,7 +251,10 @@ _taf_project_case_unicode_build_and_history() {
     cd unicode-flow || exit 1
     mkdir -p src/数据 docs/说明
     printf '%s\n' '冻结的数据文件' > src/数据/输入.txt
+    printf '\000\377\r\n' > src/数据/原始.bin || exit 1
     printf '%s\n' '构建说明' > docs/说明/构建.md
+    [ -s docs/interface.cwl ] || exit 1
+    printf ' \r\n' >> docs/interface.cwl || exit 1
     cat > src/main.taf <<'TAF'
 <taffish>
 printf '%s\n' '你好，构建'
@@ -217,6 +272,8 @@ TAF
       harness_fail "Unicode source file was not frozen"
     [ -f "$snapshot/docs/说明/构建.md" ] || \
       harness_fail "Unicode docs file was not frozen"
+    cmp src/数据/原始.bin "$snapshot/src/数据/原始.bin" || exit 1
+    cmp docs/interface.cwl "$snapshot/docs/interface.cwl" || exit 1
 
     output=$(env LC_ALL="$TAFFISH_TEST_UTF8_LOCALE" \
       LANG="$TAFFISH_TEST_UTF8_LOCALE" TAF_HISTORY_MODE=off "$wrapper") || exit 1
@@ -224,12 +281,33 @@ TAF
 
     history_file=$TAFFISH_USER_HOME/logs/history.jsonl
     [ -f "$history_file" ] || harness_fail "Unicode build history is missing"
-    python3 - "$history_file" "$PWD" <<'PY'
+    python3 - "$history_file" "$PWD" "$snapshot" "$wrapper" <<'PY'
+import hashlib
 import json
 import os
+from pathlib import Path
 import sys
 
-path, project_root = sys.argv[1:]
+path, project_root, snapshot, wrapper = sys.argv[1:]
+# Independently check the persisted v1 hashes, including Unicode name lengths.
+root = Path(snapshot)
+manifest = json.loads((root / ".taf-build.json").read_text(encoding="utf-8"))
+assert manifest["schema"] == "taffish.build/v1", manifest
+entries = []
+for item in root.rglob("*"):
+    name = item.relative_to(root).as_posix()
+    if name == ".taf-build.json":
+        continue
+    if item.is_dir():
+        line = f"D:{len(name)}:{name}\n"
+    else:
+        digest = hashlib.sha256(item.read_bytes()).hexdigest()
+        line = f"F:{len(name)}:{name}:{digest}\n"
+    entries.append((name, line))
+inventory = "".join(line for _, line in sorted(entries)).encode("utf-8")
+assert manifest["source_sha256"] == hashlib.sha256(inventory).hexdigest(), manifest
+assert manifest["wrapper_sha256"] == hashlib.sha256(Path(wrapper).read_bytes()).hexdigest(), manifest
+
 with open(path, "r", encoding="utf-8") as handle:
     records = [json.loads(line) for line in handle if line.strip()]
 matches = [record for record in records if record.get("event") == "build"]
@@ -357,6 +435,73 @@ printf '%s\n' "$RUN_NAME"
 if [ "$RUN_NAME" = second ]; then echo 'second diagnostic' >&2; exit 17; fi
 TAF
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-project/run-concurrency.py" "$TAF_BIN" "$dir"
+  )
+}
+
+_taf_project_case_build_nested_documents() {
+  dir=$TAFFISH_TEST_TMP_ROOT/taf-project-build-nested-documents
+  mkdir -p "$dir" || return 1
+  (
+    cd "$dir" || exit 1
+    "$TAF_BIN" new nested-docs --flow >/dev/null || exit 1
+    cd nested-docs || exit 1
+    # A pre-interface App with empty directories, repeated leaf names and binary data.
+    rm docs/interface.cwl || exit 1
+    mkdir -p 'docs/empty section/child' || exit 1
+    i=0
+    while [ "$i" -lt 60 ]; do
+      chapter="docs/guide $i"
+      mkdir "$chapter" || exit 1
+      printf '%s\000%s\n' "$i" 'chapter' > "$chapter/chapter.txt" || exit 1
+      i=$((i + 1))
+    done
+    printf 'ordinary nested document\n' > 'docs/guide 0/.taf-build.json' || exit 1
+    snapshot=target/.taf-nested-docs-v0.1.0-r1
+    output=$(TAFFISH_LANGUAGE=en "$TAF_BIN" build) || exit 1
+    assert_contains "$output" "built command" "first nested build" || exit 1
+    diff -r docs "$snapshot/docs" || exit 1
+    output=$(TAFFISH_LANGUAGE=en "$TAF_BIN" build) || exit 1
+    assert_contains "$output" "command is up to date" "unchanged nested build" || exit 1
+    printf 'modified\n' >> 'docs/guide 59/chapter.txt' || exit 1
+    output=$(TAFFISH_LANGUAGE=en "$TAF_BIN" build) || exit 1
+    assert_contains "$output" "built command" "nested source change" || exit 1
+    diff -r docs "$snapshot/docs" || exit 1
+  )
+}
+
+_taf_project_case_build_literal_document_paths() {
+  dir=$TAFFISH_TEST_TMP_ROOT/taf-project-build-literal-documents
+  mkdir -p "$dir" || return 1
+  (
+    cd "$dir" || exit 1
+    old=${TAFFISH_TEST_V012_BIN:-}
+    if [ -n "$old" ]; then
+      TAFFISH="$old/taffish" "$old/taf" new legacy-docs --flow >/dev/null || exit 1
+    else
+      "$TAF_BIN" new legacy-docs --flow >/dev/null || exit 1
+    fi
+    cd legacy-docs || exit 1
+    rm -f docs/interface.cwl || exit 1
+    mkdir 'docs/[draft]' || exit 1
+    printf 'literal file\n' > 'docs/notes[1].md' || exit 1
+    printf 'literal directory\n' > 'docs/[draft]/part.md' || exit 1
+    snapshot=target/.taf-legacy-docs-v0.1.0-r1
+    export TAFFISH_LANGUAGE=en
+    "$TAF_BIN" check >/dev/null || exit 1
+    output=$("$TAF_BIN" build) || exit 1
+    assert_contains "$output" "built command" "cold literal path build" || exit 1
+    diff -r docs "$snapshot/docs" || exit 1
+    if [ -n "$old" ]; then
+      mv target ../candidate-target || exit 1
+      TAFFISH="$old/taffish" "$old/taf" build >/dev/null || exit 1
+      diff -r docs "$snapshot/docs" || exit 1
+    fi
+    output=$("$TAF_BIN" build) || exit 1
+    assert_contains "$output" "command is up to date" "reuse literal path snapshot" || exit 1
+    printf 'changed\n' >> 'docs/[draft]/part.md' || exit 1
+    output=$("$TAF_BIN" build) || exit 1
+    assert_contains "$output" "built command" "changed literal document" || exit 1
+    diff -r docs "$snapshot/docs" || exit 1
   )
 }
 
@@ -721,6 +866,17 @@ require_noninteractive() {
 }
 
 case "$command" in
+  ls-remote|push)
+    if [ -n "${TEST_PUBLISH_BARE:-}" ]; then
+      # Keep the declared origin visible to taf; route Git transport to a real local peer.
+      require_noninteractive
+      exec "$REAL_GIT" -C "$root" -c protocol.allow=never -c protocol.file.allow=always \
+        -c "url.file://$TEST_PUBLISH_BARE.insteadOf=$TEST_PUBLISH_URL" "$@"
+    fi
+    ;;
+esac
+
+case "$command" in
   ls-remote)
     require_noninteractive
     if [ -f "$state/outage-git" ]; then
@@ -751,8 +907,23 @@ case "$command" in
     ;;
   push)
     require_noninteractive
-    commit=$($REAL_GIT -C "$root" rev-parse HEAD)
-    if [ "${2:-}" = "-u" ]; then
+    [ "$#" -eq 4 ] && [ "$2" = --no-follow-tags ] && [ "$3" = origin ] || exit 2
+    refspec=${4:?expected an explicit publish refspec}
+    source=${refspec%%:*}
+    target=${refspec#*:}
+    if [ -f "$state/move-branch-before-push" ]; then
+      rm "$state/move-branch-before-push"
+      head=$("$REAL_GIT" -C "$root" rev-parse HEAD)
+      tree=$("$REAL_GIT" -C "$root" rev-parse "$head^{tree}")
+      moved=$("$REAL_GIT" -C "$root" commit-tree "$tree" -p "$head" -m 'concurrent local commit')
+      "$REAL_GIT" -C "$root" update-ref HEAD "$moved" "$head"
+      printf '%s' "$head" > "$state/verified-before-move"
+      printf '%s' "$moved" > "$state/moved-branch"
+    fi
+    commit=$("$REAL_GIT" -C "$root" rev-parse --verify "$source^{commit}") || exit 1
+    case "$target" in
+    refs/heads/*)
+      "$REAL_GIT" -C "$root" update-ref "refs/remotes/origin/${target#refs/heads/}" "$commit" || exit 1
       printf '%s' "$commit" > "$state/remote-branch"
       printf 'branch-push\n' >> "$state/mutations.log"
       if [ -f "$state/fail-after-branch" ]; then
@@ -761,8 +932,9 @@ case "$command" in
         printf 'fatal: connection reset by peer\n' >&2
         exit 128
       fi
-    else
-      tag=${3:-}
+      ;;
+    refs/tags/*)
+      tag=${target#refs/tags/}
       printf '%s' "$commit" > "$state/remote-tag"
       printf '%s' "$tag" > "$state/remote-tag-name"
       printf 'remote-tag-push\n' >> "$state/mutations.log"
@@ -772,7 +944,9 @@ case "$command" in
         printf 'fatal: connection reset by peer\n' >&2
         exit 128
       fi
-    fi
+      ;;
+    *) printf 'unexpected fake push destination: %s\n' "$target" >&2; exit 2 ;;
+    esac
     ;;
   *)
     stdout_file=$state/local-git-$$.stdout
@@ -1187,9 +1361,296 @@ _taf_project_prepare_publish_project() {
   name=$2
   mkdir -p "$parent"
   cd "$parent" || return 1
-  "$TAF_BIN" new "$name" --flow --version "${3:-0.1.0}" >/dev/null || return 1
+  "$TAF_BIN" new "$name" "${4:---flow}" --version "${3:-0.1.0}" >/dev/null || return 1
   cd "$name" || return 1
+  if [ "${5:-ready}" = ready ]; then
+    _taf_project_write_publish_interface "$name" "${3:-0.1.0}" || return 1
+  fi
   printf '# offline publish recovery' > release.md
+}
+
+_taf_project_write_publish_interface() {
+  # Fixture names and versions use the CLI's restricted test identifiers.
+  sed -e "s/contract-demo/$1/g" -e "s/0\.1\.0-r1/$2-r1/g" \
+    "$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-v1.cwl" > docs/interface.cwl
+}
+
+_taf_project_assert_built_source_tree() {
+  build_commit=$1
+  command_path=$2
+  snapshot_path=$3
+  assert_executable "$command_path" || return 1
+  assert_eq target/.gitkeep "$("$REAL_GIT" ls-tree -r --name-only "$build_commit" -- target)" \
+    "generated command and frozen snapshot remain local" || return 1
+  "$REAL_GIT" show "$build_commit:docs/interface.cwl" > "$dir/published.cwl" || return 1
+  cmp docs/interface.cwl "$dir/published.cwl" || return 1
+  cmp "$snapshot_path/docs/interface.cwl" "$dir/published.cwl"
+}
+
+_taf_project_assert_interface_refused() {
+  capture_command env TAFFISH_LANGUAGE=en "$TAF_BIN" publish "$@"
+  _taf_project_require_publish_failure "publish interface gate ($*)" || return 1
+  assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'interface.cwl' "identify the rejected file" || return 1
+  assert_eq '' "$(cat "$FAKE_PUBLISH_STATE/mutations.log")" \
+    "no remote writes after interface rejection" || return 1
+}
+
+_taf_project_case_publish_interface_gate() {
+  for defect in template missing invalid ignored symlink; do
+    (
+      dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-interface-$defect
+      _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+      _taf_project_prepare_publish_project "$dir/work" "gate-$defect" 0.1.0 --tool template || exit 1
+      case "$defect" in
+        missing) rm docs/interface.cwl || exit 1 ;;
+        invalid) printf '{invalid json\n' > docs/interface.cwl ;;
+        ignored)
+          _taf_project_write_publish_interface "gate-$defect" 0.1.0 || exit 1
+          printf '\n/docs/interface.cwl\n' >> .gitignore
+          ;;
+        symlink)
+          _taf_project_write_publish_interface "gate-$defect" 0.1.0 || exit 1
+          mv docs/interface.cwl "$dir/valid.cwl" || exit 1
+          ln -s "$dir/valid.cwl" docs/interface.cwl || exit 1
+          ;;
+      esac
+      cd src || exit 1
+      _taf_project_assert_interface_refused --release --create-repo || exit 1
+      [ ! -e ../.git ] || { harness_fail "dry-run created the source repository ($defect)"; exit 1; }
+      _taf_project_assert_interface_refused --yes --build --create-repo || exit 1
+    ) || return 1
+  done
+}
+
+_taf_project_case_publish_interface_git_tree() {
+  (
+    dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-interface-git-tree
+    _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+    _taf_project_prepare_publish_project "$dir/work" candidate-tree 0.1.0 --tool || exit 1
+    "$REAL_GIT" init -q || exit 1
+    "$REAL_GIT" remote add origin https://github.com/taffish/candidate-tree || exit 1
+    # The candidate tree can differ from a valid worktree even after git add.
+    cat > .git/hooks/pre-commit <<'SH'
+#!/bin/sh
+set -eu
+bad_blob=$(printf 'not a CWL document\n' | "$REAL_GIT" hash-object -w --stdin)
+"$REAL_GIT" update-index --cacheinfo "100644,$bad_blob,docs/interface.cwl"
+SH
+    # Keep Git's clean-worktree check satisfied: only inspection of the
+    # committed blob can distinguish it from the valid file left on disk.
+    cat > .git/hooks/post-commit <<'SH'
+#!/bin/sh
+exec "$REAL_GIT" update-index --assume-unchanged docs/interface.cwl
+SH
+    chmod +x .git/hooks/pre-commit .git/hooks/post-commit || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "valid interface in the worktree" || exit 1
+    _taf_project_assert_interface_refused --yes --release --create-repo || exit 1
+    assert_eq 'not a CWL document' "$("$REAL_GIT" show HEAD:docs/interface.cwl)" \
+      "hook changed the candidate bytes" || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "candidate refusal preserves the working copy" || exit 1
+
+    # A clean tracked project with an ignored descriptor must not borrow the
+    # working copy to justify a pre-existing tag whose tree lacks that file.
+    _taf_project_prepare_publish_project "$dir/work" legacy-tree 0.1.0 --tool || exit 1
+    "$REAL_GIT" init -q || exit 1
+    "$REAL_GIT" remote add origin https://github.com/taffish/legacy-tree || exit 1
+    printf '\n/docs/interface.cwl\n' >> .gitignore
+    "$REAL_GIT" add -A || exit 1
+    "$REAL_GIT" commit -qm 'historical tag without a descriptor' || exit 1
+    "$REAL_GIT" tag v0.1.0-r1 || exit 1
+    tag_before=$("$REAL_GIT" rev-parse v0.1.0-r1) || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "working copy alone still checks" || exit 1
+    _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
+    _taf_project_assert_interface_refused --yes --create-repo || exit 1
+    assert_eq "$tag_before" "$("$REAL_GIT" rev-parse v0.1.0-r1)" "retain locked tag" || exit 1
+  )
+}
+
+_taf_project_case_publish_preview_index() {
+  (
+    export LC_ALL="$TAFFISH_TEST_UTF8_LOCALE" LANG="$TAFFISH_TEST_UTF8_LOCALE"
+    dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-preview-index
+    _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+    _taf_project_prepare_publish_project "$dir/预演 path" index-preview 0.1.0 --tool || exit 1
+    "$REAL_GIT" init -q || exit 1
+    # Hold the stat fields Git uses constant. Give both files and their real
+    # index one timestamp in the past, so a fresh byte copy loses Git's
+    # same-tick protection deterministically, without sleeping.
+    "$REAL_GIT" config core.trustctime false || exit 1
+    "$REAL_GIT" config core.checkStat minimal || exit 1
+    python3 - "$REAL_GIT" <<'PY' || exit 1
+import os, pathlib, subprocess, sys
+edits = (("taffish.toml", b"release = 1", b"release = 2"),
+         ("docs/interface.cwl", b"0.1.0-r1", b"0.1.0-r2"))
+stamp = 1600000000
+for path, _, _ in edits:
+    os.utime(path, (stamp, stamp))
+subprocess.run([sys.argv[1], "add", "-A"], check=True)
+os.utime(".git/index", (stamp, stamp))
+for path, old, new in edits:
+    file = pathlib.Path(path)
+    original = file.read_bytes()
+    assert old in original and len(old) == len(new)
+    file.write_bytes(original.replace(old, new))
+    os.utime(path, (stamp, stamp))
+PY
+    cp .git/index "$dir/before-index" || exit 1
+    capture_command env TAFFISH_LANGUAGE=en "$TAF_BIN" publish --dry-run --create-repo
+    _taf_project_require_publish_success "same-tick preview in a non-ASCII path" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'publish-complete: planned' "dry-run only" || exit 1
+    cmp .git/index "$dir/before-index" || exit 1
+    for path in taffish.toml docs/interface.cwl; do
+      oid=$("$REAL_GIT" hash-object "$path") || exit 1
+      if "$REAL_GIT" cat-file -e "$oid"; then
+        harness_fail "preview wrote $path to the author's object store"
+        exit 1
+      fi
+    done
+    # A clean filter can turn a valid working copy into a bad release object.
+    printf 'docs/interface.cwl filter=bad-preview\n' > .gitattributes
+    "$REAL_GIT" config filter.bad-preview.clean 'sed s/0.1.0-r2/0.1.0-r3/g' || exit 1
+    _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
+    cmp .git/index "$dir/before-index" || exit 1
+
+    : > .gitattributes
+    "$REAL_GIT" add -A || exit 1
+    "$REAL_GIT" update-index --split-index || exit 1
+    cp .git/index "$dir/split-index" || exit 1
+    cksum .git/sharedindex.* > "$dir/shared-before" || exit 1
+    capture_command "$TAF_BIN" publish --dry-run --create-repo
+    _taf_project_require_publish_success "private preview with split index" || exit 1
+    cmp .git/index "$dir/split-index" || exit 1
+    cksum .git/sharedindex.* > "$dir/shared-after" || exit 1
+    cmp "$dir/shared-before" "$dir/shared-after" || exit 1
+  )
+}
+
+_taf_project_case_publish_pins_source() {
+  (
+    dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-pinned-source
+    _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+    _taf_project_prepare_publish_project "$dir/work" pinned-source 0.1.0 --tool || exit 1
+    : > "$FAKE_PUBLISH_STATE/move-branch-before-push"
+    capture_command "$TAF_BIN" publish --yes --build --create-repo
+    pinned=$(cat "$FAKE_PUBLISH_STATE/verified-before-move") || exit 1
+    moved=$(cat "$FAKE_PUBLISH_STATE/moved-branch") || exit 1
+    [ "$pinned" != "$moved" ] || { harness_fail "branch did not move"; exit 1; }
+    assert_eq "$moved" "$("$REAL_GIT" rev-parse HEAD)" "concurrent local change retained" || exit 1
+    assert_eq "$pinned" "$(cat "$FAKE_PUBLISH_STATE/remote-branch")" \
+      "only the verified commit was pushed" || exit 1
+    _taf_project_assert_built_source_tree "$pinned" \
+      target/taf-pinned-source-v0.1.0-r1 target/.taf-pinned-source-v0.1.0-r1 || exit 1
+    if [ -f "$FAKE_PUBLISH_STATE/remote-tag" ]; then
+      assert_eq "$pinned" "$(cat "$FAKE_PUBLISH_STATE/remote-tag")" \
+        "remote tag names the verified commit" || exit 1
+    else
+      assert_capture_failure "ref change stopped the transaction before tagging" || exit 1
+    fi
+  )
+}
+
+_taf_project_case_publish_enclosing_worktree() {
+  # Include both an unborn parent and a parent with existing history.
+  for parent_state in unborn committed; do
+    (
+      dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-enclosing-$parent_state
+      outer=$dir/outer
+      _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+      mkdir -p "$outer"
+      "$REAL_GIT" -C "$outer" init -q || exit 1
+      if [ "$parent_state" = committed ]; then
+        "$REAL_GIT" -C "$outer" commit --allow-empty -qm parent || exit 1
+      fi
+      printf 'staged parent change\n' > "$outer/staged.txt"
+      "$REAL_GIT" -C "$outer" add staged.txt || exit 1
+      printf 'untracked parent notes\n' > "$outer/notes.txt"
+      _taf_project_prepare_publish_project "$outer" nested-app 0.1.0 --tool || exit 1
+      cp "$outer/.git/index" "$dir/before-index" || exit 1
+      cp "$outer/.git/config" "$dir/before-config" || exit 1
+      cp "$outer/.git/HEAD" "$dir/before-head" || exit 1
+      "$REAL_GIT" -C "$outer" for-each-ref > "$dir/before-refs" || exit 1
+      cd src || exit 1
+      for mode in --dry-run --yes; do
+        if [ "$parent_state" = committed ]; then
+          # Without an explicit worktree, inherited GIT_DIR can make Git report an empty prefix.
+          capture_command env TAFFISH_USER_HOME="$dir/home" GIT_DIR="$outer/.git" GIT_INDEX_FILE="$outer/.git/index" \
+            "$TAF_BIN" publish "$mode" --create-repo --build
+        else
+          capture_command env TAFFISH_USER_HOME="$dir/home" "$TAF_BIN" publish "$mode" --create-repo --build
+        fi
+        assert_capture_failure "enclosing repository ($parent_state $mode)" || exit 1
+        assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'enclosing Git worktree' "explain project boundary" || exit 1
+        assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'git init' "explain standalone repository setup" || exit 1
+        cmp "$outer/.git/index" "$dir/before-index" || exit 1
+        cmp "$outer/.git/config" "$dir/before-config" || exit 1
+        cmp "$outer/.git/HEAD" "$dir/before-head" || exit 1
+        "$REAL_GIT" -C "$outer" for-each-ref > "$dir/after-refs" || exit 1
+        cmp "$dir/before-refs" "$dir/after-refs" || exit 1
+        assert_eq 'untracked parent notes' "$(cat "$outer/notes.txt")" "retain parent worktree" || exit 1
+        [ ! -e ../.git ] && [ ! -e ../target/taf-nested-app-v0.1.0-r1 ] || exit 1
+        [ ! -e "$dir/home/history/publish" ] || exit 1
+        assert_eq '' "$(cat "$FAKE_PUBLISH_STATE/mutations.log")" "no remote writes" || exit 1
+      done
+    ) || return 1
+  done
+}
+
+_taf_project_case_publish_explicit_ref() {
+  (
+    phase=$1
+    dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-explicit-$phase
+    export TEST_PUBLISH_BARE="$dir/remote.git"
+    export TEST_PUBLISH_URL="https://github.com/taffish/explicit-$phase"
+    _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+    "$REAL_GIT" init --bare -q "$TEST_PUBLISH_BARE" || exit 1
+    # This app has its own repository inside a workspace tracked by its parent.
+    "$REAL_GIT" init -q "$dir/work" || exit 1
+    printf 'parent index sentinel\n' > "$dir/work/staged.txt"
+    "$REAL_GIT" -C "$dir/work" add staged.txt || exit 1
+    cp "$dir/work/.git/index" "$dir/parent-index" || exit 1
+    cp "$dir/work/.git/config" "$dir/parent-config" || exit 1
+    "$REAL_GIT" -C "$dir/work" count-objects > "$dir/parent-objects" || exit 1
+    _taf_project_prepare_publish_project "$dir/work" "explicit-$phase" 0.1.0 --tool || exit 1
+    "$REAL_GIT" init -q || exit 1
+    "$REAL_GIT" config push.followTags true || exit 1
+    "$REAL_GIT" remote add origin "$TEST_PUBLISH_URL" || exit 1
+    "$REAL_GIT" add -A || exit 1
+    "$REAL_GIT" commit -qm 'ready source' || exit 1
+    "$REAL_GIT" branch -M main || exit 1
+    "$REAL_GIT" tag -a local-review-only -m 'local checkpoint' || exit 1
+    if [ "$phase" = tag ]; then
+      # The branch already matches. Publish must send just the requested annotated tag.
+      "$REAL_GIT" push --no-follow-tags "$TEST_PUBLISH_BARE" HEAD:refs/heads/main || exit 1
+      "$REAL_GIT" tag -a v0.1.0-r1 -m 'release' || exit 1
+    else
+      # A new commit requires a real index write in the app's own repository.
+      printf 'release edit\n' >> README.md
+    fi
+    cd src || exit 1
+    capture_command env TAFFISH_USER_HOME="$dir/home" GIT_DIR="$dir/work/.git" GIT_WORK_TREE="$dir/work" \
+      GIT_COMMON_DIR="$dir/work/.git" GIT_INDEX_FILE="$dir/work/.git/index" \
+      GIT_OBJECT_DIRECTORY="$dir/work/.git/objects" "$TAF_BIN" publish --yes
+    _taf_project_require_publish_success "publish $phase from nested app/src" || exit 1
+    "$REAL_GIT" show HEAD:README.md > "$dir/published-readme" || exit 1
+    cmp ../README.md "$dir/published-readme" || exit 1
+    assert_eq 'v0.1.0-r1' "$("$REAL_GIT" --git-dir="$TEST_PUBLISH_BARE" tag --list)" \
+      "$phase push excludes the local review tag" || exit 1
+    for ref in refs/heads/main refs/tags/v0.1.0-r1; do
+      assert_eq "$("$REAL_GIT" rev-parse --verify "$ref")" \
+        "$("$REAL_GIT" --git-dir="$TEST_PUBLISH_BARE" rev-parse --verify "$ref")" \
+        "exact remote object for $ref" || exit 1
+    done
+    "$REAL_GIT" show-ref --verify --quiet refs/tags/local-review-only || exit 1
+    assert_eq true "$("$REAL_GIT" config --get push.followTags)" "retain user configuration" || exit 1
+    cmp "$dir/parent-index" "$dir/work/.git/index" || exit 1
+    cmp "$dir/parent-config" "$dir/work/.git/config" || exit 1
+    "$REAL_GIT" -C "$dir/work" count-objects > "$dir/parent-objects-after" || exit 1
+    cmp "$dir/parent-objects" "$dir/parent-objects-after" || exit 1
+    assert_eq '' "$("$REAL_GIT" -C "$dir/work" for-each-ref)" "no changes to enclosing refs" || exit 1
+  )
 }
 
 _taf_project_case_publish_resumes_remote_tag() {
@@ -1271,6 +1732,10 @@ _taf_project_case_publish_build_resumes_without_rebuild() {
       printf 'publish --build did not create build manifest\n' >&2
       exit 1
     }
+    published_sha=$(cat "$FAKE_PUBLISH_STATE/remote-tag") || exit 1
+    assert_eq "$published_sha" "$(cat "$FAKE_PUBLISH_STATE/remote-branch")" \
+      "branch and tag point to the same verified commit" || exit 1
+    _taf_project_assert_built_source_tree "$published_sha" "$wrapper" "$snapshot" || exit 1
     fingerprint_before=$(_taf_project_artifact_fingerprint "$wrapper" "$snapshot") || exit 1
     wrapper_mtime_before=$(_taf_project_mtime "$wrapper") || exit 1
     manifest_mtime_before=$(_taf_project_mtime "$manifest") || exit 1
@@ -1354,7 +1819,7 @@ _taf_project_case_publish_resumes_early_remote_boundaries() {
           ;;
         branch)
           operation=CREATE-BRANCH
-          stage=COMMIT-READY
+          stage=REPOSITORY-POLICY-READY
           mutation=branch-push
           ;;
       esac
@@ -1692,7 +2157,7 @@ _taf_project_case_publish_stage_output() {
     _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
     _taf_project_prepare_publish_project "$dir/work" publish-stage-output || exit 1
     "$TAF_BIN" publish --dry-run --release --create-repo >"$dir/preview.out" 2>"$dir/preview.err" || exit 1
-    assert_contains "$(cat "$dir/preview.err")" "Checking repository" "early publish status" || exit 1
+    assert_contains "$(cat "$dir/preview.err")" "Checking release commit" "early publish status" || exit 1
     assert_not_contains "$(cat "$dir/preview.err")" "Applying publish step" "dry-run does not claim writes" || exit 1
     [ ! -s "$FAKE_PUBLISH_STATE/mutations.log" ] || exit 1
 
@@ -1702,7 +2167,7 @@ _taf_project_case_publish_stage_output() {
       exit 1
     }
     assert_contains "$(cat "$dir/publish.out")" "outcome : created" "publish outcome" || exit 1
-    assert_not_contains "$(cat "$dir/publish.out")" "[TAF] Checking repository" "status is not stdout" || exit 1
+    assert_not_contains "$(cat "$dir/publish.out")" "[TAF] Checking release commit" "status is not stdout" || exit 1
     _taf_project_assert_mutation_count repository-create 1 "one repository" || exit 1
     _taf_project_assert_mutation_count release-create 1 "one release" || exit 1
     before=$(cat "$FAKE_PUBLISH_STATE/mutations.log")
@@ -1716,7 +2181,18 @@ run_taf_project_conformance() {
   run_case "taf-project/inline-source-boundaries" \
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taffish/argument-contract.py" project-boundaries
   run_case "taf-project/publish-stage-output" _taf_project_case_publish_stage_output
+  run_case "taf-project/publish-interface-gate" _taf_project_case_publish_interface_gate
+  run_case "taf-project/publish-interface-git-tree" _taf_project_case_publish_interface_git_tree
+  run_case "taf-project/publish-preview-index" _taf_project_case_publish_preview_index
+  run_case "taf-project/publish-pins-source" _taf_project_case_publish_pins_source
+  run_case "taf-project/publish-enclosing-worktree" _taf_project_case_publish_enclosing_worktree
+  run_case "taf-project/publish-explicit-branch" _taf_project_case_publish_explicit_ref branch
+  run_case "taf-project/publish-explicit-tag" _taf_project_case_publish_explicit_ref tag
   run_case "taf-project/new-check-compile-from-nested" _taf_project_case_new_check_compile_from_nested
+  run_case "taf-project/interface-author-check" _taf_project_case_interface_author_check
+  run_case "taf-project/interface-regression" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-regression.py" \
+    "$TAF_BIN" "$TAFFISH_TEST_TMP_ROOT"
   run_case "taf-project/smoke-placeholder-boundary" \
     _taf_project_case_smoke_placeholder_boundary
   run_case "taf-project/build-wrapper-run-compile-help" _taf_project_case_build_wrapper_run_compile_help
@@ -1730,6 +2206,8 @@ run_taf_project_conformance() {
   run_case "taf-project/run-stdin-process-boundary" \
     _taf_project_case_run_stdin_process_boundary
   run_case "taf-project/run-concurrent-temp-directories" _taf_project_case_run_concurrent_temp_directories
+  run_case "taf-project/build-nested-documents" _taf_project_case_build_nested_documents
+  run_case "taf-project/build-literal-document-paths" _taf_project_case_build_literal_document_paths
   run_case "taf-project/build-is-idempotent-and-exact" _taf_project_case_build_is_idempotent_and_exact
   run_case "taf-project/new-docker-native-actions" _taf_project_case_new_docker_workflow_contract
   run_case "taf-project/publish-resumes-early-remote-boundaries" _taf_project_case_publish_resumes_early_remote_boundaries

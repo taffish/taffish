@@ -15,10 +15,12 @@
 7. 写 launcher。
 8. 写 install metadata。
 9. 刷新 command alias。
+10. App 安装成功后，调用 `%hub-post-install` 检查参数资料。
 
-`hub-install-from-project` 用于安装本地/私有 TAFFISH 项目，不读取 index。它会先运行
-`project-check`，根据本地 `taffish.toml` 构造内存中的安装记录，然后复用同一套安装
-pipeline，记录来源为 `[local-project] <PROJECT-DIR>`。第一版不自动安装依赖。
+`hub-install-from-project` 安装本地或私有 TAFFISH 项目时不读取 index。它用
+`%read-checked-project` 检查项目，根据 `taffish.toml` 构造内存中的安装记录，再由
+同一套安装流程记录来源 `[local-project] <PROJECT-DIR>`。该入口不自动安装依赖，
+只采用随包提供的参数资料。
 
 ## 安装目录
 
@@ -33,6 +35,11 @@ apps/<package-name>/<version-id>/
 ```text
 source/
 install.json
+interfaces/                 # 可选，仅属于该安装版本
+  current.json
+  generations/<id>/
+    interface.cwl
+    provenance.json
 ```
 
 命令入口放在：
@@ -43,6 +50,23 @@ bin/<command-name>
 ```
 
 其中 artifact launcher 指向精确版本，command alias 指向该 command 的最新已安装版本。
+
+## 安装后的参数资料检查
+
+`hub/install-interface.lisp` 核对安装身份，优先采用随包的 `docs/interface.cwl`。
+源码原文须与冻结快照一致，并通过共享静态检查，状态为 `ready`。遇到模板、无效文件
+或暂不支持的 profile 时报告原因，不从参数库替换。已安装的旧描述保留原 profile，
+不能按 [`help-v1`](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述) 重新解释。
+
+对于固定了 Git 提交的源码，提交中的普通文件须与安装原文逐字节相同，检出过滤器也不能改变原文。提交中没有的忽略文件不能作为随包描述。确认原件缺失后才可查询同一作用域的[本地参数库](hub-index-query.md)。旧版没有本地 Git 对象时，仅在源码和冻结快照均缺文件且收据能证明提交的情况下查询。
+规范仓库、包名、含 `-rN` 的完整包装版本、命令及已核实的源码提交须全部匹配。
+检查过程离线核验命中的 CWL 和审核记录。资料缺失或校验失败不会回滚已成功的 App 安装。
+可用 `taf update` 刷新库，再用 [`taf install APP VERSION --repair`](hub-maintenance.md)
+为已装版本补齐资料。普通安装仍保留同版本重复安装保护。
+
+`hub/install-interface-store.lisp` 将原文字节与来源记录保存到同一代目录，最后原子切换
+`interfaces/current.json`。即使移走共享库，安装副本仍可读取。卸载时随对应版本的安装根
+删除副本，共享库保持不变。
 
 ## install metadata
 

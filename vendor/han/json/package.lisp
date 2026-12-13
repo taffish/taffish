@@ -15,6 +15,7 @@
    :get-json
    :set-json
    :parse-json
+   :parse-json-unique-keys
    :parse-json-file
    :read-json-file
    :encode-json
@@ -24,7 +25,7 @@
 (in-package :han.json)
 
 (defun %get-help-string ()
-  "han.json v0.3.0
+  "han.json v0.5.0
 
 Purpose:
   Minimal portable Common Lisp JSON parser/writer.
@@ -38,6 +39,7 @@ Data model:
 
 Common usage:
   (han.json:parse-json string)
+  (han.json:parse-json-unique-keys string)
   (han.json:read-json-file path)
   (han.json:get-json object \"key\")
   (han.json:encode-json object)
@@ -48,6 +50,8 @@ Construction:
   (han.json:json-array 1 2 \"x\")
 
 Important note:
+  parse-json keeps the last value for each key. Use parse-json-unique-keys
+  to reject repeated keys in any object.
   get-json returns a second value indicating key presence, so JSON false/NIL
   can be distinguished from a missing key.
 
@@ -64,7 +68,7 @@ Example:
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.3.0"))
+  (let ((version "0.5.0"))
     (when stream
       (format stream "han.json v~A~%" version))
     version))

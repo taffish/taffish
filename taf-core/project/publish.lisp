@@ -306,6 +306,14 @@
     (string program)
     (pathname (namestring program))))
 
+(defun %publish-git-env-prefix ()
+  ;; A caller (including a Git hook) can carry another repository's paths.
+  ;; Discover the App's own worktree and inspect the objects the remote gets.
+  (list (%publish-env-program)
+        "-u" "GIT_DIR" "-u" "GIT_WORK_TREE" "-u" "GIT_COMMON_DIR"
+        "-u" "GIT_INDEX_FILE" "-u" "GIT_OBJECT_DIRECTORY"
+        "GIT_NO_REPLACE_OBJECTS=1"))
+
 (defun %publish-noninteractive-env-args ()
   ;; Never let git ask for GitHub credentials through TAFFISH.
   '("LC_ALL=C"
@@ -328,11 +336,9 @@
     (program args &key (noninteractive nil) (prompt nil) (interactive-output nil))
   (when (or prompt interactive-output) (%operation-progress-yield))
   (han.os:run-program
-   (if noninteractive
-       (cons (%publish-env-program)
-             (append (%publish-noninteractive-env-args)
-                     (cons (%publish-program-argument program) args)))
-       (cons program args))
+   (append (%publish-git-env-prefix)
+           (when noninteractive (%publish-noninteractive-env-args))
+           (list (%publish-program-argument program)) args)
    :input (and prompt t)
    :output (if interactive-output t :string)
    :error-output (if prompt t :string)
@@ -515,13 +521,19 @@
 (defun %publish-git-worktree-state (root)
   (let ((git-marker (han.path:join-path root ".git")))
     (multiple-value-bind (out err code)
-        (%publish-run-git root '("rev-parse" "--is-inside-work-tree"))
+        (%publish-run-git root '("rev-parse" "--is-inside-work-tree" "--show-prefix")
+                          :noninteractive t)
       (cond
-        ((and (integerp code)
-              (= code 0)
+        ;; At a worktree root the prefix is empty. A nested prefix always
+        ;; ends with '/', including when the directory name contains spaces.
+        ((and (eql code 0)
               (string= "true" (%publish-trim-output out)))
          (%publish-state :matching "project is a Git worktree"))
-        ((and (not (han.path:file-exists-p git-marker))
+        ((and (eql code 0) (equal "true" (first (%publish-string-lines out))))
+         (%project-error "publish-parent-worktree" :root root))
+        ((and (eql code 128)
+              (%publish-output-contains-p "not a git repository (or any" nil err)
+              (not (han.path:file-exists-p git-marker))
               (not (han.path:directory-exists-p git-marker)))
          (%publish-state :missing
                          "project is not initialized as a Git worktree"))
@@ -531,7 +543,13 @@
                          :details (format nil "~A~A" out err)))))))
 
 (defun %publish-git-worktree-p (root)
-  (eql (getf (%publish-git-worktree-state root) :state) :matching))
+  (let ((result (%publish-git-worktree-state root)))
+    (case (getf result :state)
+      (:matching t)
+      (:missing nil)
+      (otherwise
+       (%project-error "publish-worktree-unavailable" :root root
+                       :details (getf result :details))))))
 
 (defun %publish-ensure-git-worktree (root verbose)
   (if (%publish-git-worktree-p root)
@@ -568,17 +586,11 @@
 
 (defun %publish-git-status-lines (root)
   (multiple-value-bind (out err code)
-      (%publish-run-git root '("status" "--porcelain"))
+      (%publish-run-git root '("--no-optional-locks" "status" "--porcelain"))
     (unless (and (integerp code) (= code 0))
       (%project-error "publish-git-status"
                       :output (format nil "~A~A" out err)))
     (%publish-string-lines out)))
-
-(defun %publish-head-exists-p (root)
-  (multiple-value-bind (out err code)
-      (%publish-run-git root '("rev-parse" "--verify" "HEAD"))
-    (declare (ignore out err))
-    (and (integerp code) (= code 0))))
 
 (defun %publish-current-branch (root)
   (multiple-value-bind (out err code)
@@ -617,7 +629,7 @@
             (multiple-value-bind (out err code)
                 (%publish-run-git root
                                   (list "rev-parse" "--verify" "--quiet"
-                                        (format nil "~A^{commit}" tag)))
+                                        (format nil "refs/tags/~A^{commit}" tag)))
               (let ((commit (%publish-trim-output out)))
                 (if (and (integerp code)
                          (= code 0)
@@ -735,6 +747,144 @@
         (%project-error "publish-license-placeholder"))))
   t)
 
+(defun %publish-source-git (root environment args &key (output :string))
+  ;; A blob must arrive as octets, not as decoded stdout with normalized EOLs.
+  (multiple-value-bind (out err code)
+      (han.os:run-program
+       (append (%publish-git-env-prefix) '("GIT_OPTIONAL_LOCKS=0")
+               environment
+               (list (%publish-program-argument (%publish-git-program)) "-C" root)
+               args)
+       :output output :error-output :string)
+    (unless (eql code 0)
+      (%project-error "publish-git-command" :code code :root root
+                      :args (format nil "~{~A~^ ~}" args) :output err :hint ""))
+    out))
+
+(defun %publish-object-id-p (oid)
+  (and (stringp oid) (member (length oid) '(40 64))
+       (every (lambda (c) (digit-char-p c 16)) oid)))
+
+(defun %publish-check-worktree-file (root path &key allow-missing directory)
+  (let ((file (namestring (han.path:join-path root path))))
+    (flet ((test-path (flag)
+             (eql 0 (nth-value 2 (han.os:run-program
+                                  (list (%run-utility "test") flag file)
+                                  :output :string :error-output :string)))))
+      (unless (and (not (test-path "-L"))
+                   (or (test-path (if directory "-d" "-f"))
+                       (and allow-missing (not (test-path "-e")))))
+        (%project-error "publish-interface-source" :path path :source "working tree")))))
+
+(defun %publish-read-project (root)
+  (%publish-check-worktree-file root "taffish.toml")
+  (let ((project (%read-checked-project root)))
+    (%publish-check-worktree-file root "docs" :allow-missing t :directory t)
+    (%publish-check-worktree-file root "docs/interface.cwl" :allow-missing t)
+    (append project (%require-publish-interface-ready project (%project-interface-summary project)))))
+
+(defun %publish-extract-source-file (root environment commit path destination)
+  (let* ((record
+           (%publish-source-git
+            root environment
+            (if commit
+                (list "ls-tree" "--full-tree" commit "--" path)
+                (list "ls-files" "--stage" "--" path))))
+         (tab (position #\Tab record))
+         (fields (and tab (%publish-split-string (subseq record 0 tab) #\Space)))
+         (oid (if commit (third fields) (second fields))))
+    (unless (and (member (first fields) '("100644" "100755") :test #'equal)
+                 (%publish-object-id-p oid)
+                 (equal (if commit (second fields) (third fields))
+                        (if commit "blob" "0"))
+                 (equal (%publish-trim-output (subseq record (1+ tab))) path))
+      (%project-error "publish-interface-source" :path path
+                      :source (or commit "Git index")))
+    (%publish-source-git root environment (list "cat-file" "blob" oid)
+                         :output destination)))
+
+(defun %publish-check-source-identity (project toml-file source)
+  (let ((toml (%parse-taffish-toml toml-file)))
+    (dolist (field '((:name "package" "name") (:version "package" "version")
+                     (:release "package" "release") (:command-name "command" "name")
+                     (:repository-url "repository" "url")))
+      (unless (equal (getf project (first field))
+                     (%toml-ref toml (second field) (third field) :required t))
+        (%project-error "publish-interface-project-identity" :source source)))))
+
+(defun %publish-git-path (root temp name)
+  ;; Linked worktrees can return an absolute path. Read Git's bytes as UTF-8
+  ;; even if the host's default process output encoding is different.
+  (let ((file (han.path:join-path temp (concatenate 'string "git-path-" name))))
+    (%publish-source-git root nil (list "rev-parse" "--git-path" name) :output file)
+    (han.host:with-open-utf8-file (in file)
+      (let ((line (read-line in nil nil)))
+        (when (or (%blank-string-p line) (read-char in nil nil)
+                  (find #\Newline root) (find #\Return root) (find #\Return line))
+          (%project-error "publish-worktree-unavailable" :root root :details name))
+        (merge-pathnames line (han.path:directory-pathname root))))))
+
+(defun %publish-prepare-index-copy (root temp private-index private-objects)
+  (let ((index (%publish-git-path root temp "index"))
+        (alternates (han.path:join-path private-objects "info" "alternates")))
+    ;; Git uses the index mtime to recognize same-tick, same-size edits.
+    ;; An ordinary byte copy makes its cached entries look older and clean.
+    (when (probe-file index)
+      (han.os:run-program (list (%run-utility "cp") "-p" (namestring index)
+                                (namestring private-index))
+                          :ignore-error-status nil))
+    ;; The alternate is one pathname per line. A colon is an ordinary path
+    ;; character here, unlike in the environment variable syntax.
+    (ensure-directories-exist alternates)
+    (han.host:with-open-utf8-file (out alternates :direction :output :if-exists :error)
+      (write-line (namestring (%publish-git-path root temp "objects")) out))))
+
+(defun %publish-preview-index (root temp repository-p)
+  ;; Stage just the two release inputs in a private index/object store. Git
+  ;; applies its own ignore, attribute, filter and tracked-file semantics.
+  (let* ((paths '("taffish.toml" "docs/interface.cwl"))
+         (private-index (han.path:join-path temp "index"))
+         (private-objects (han.path:join-path temp "objects"))
+         (environment (list (format nil "GIT_INDEX_FILE=~A" private-index)
+                            (format nil "GIT_OBJECT_DIRECTORY=~A" private-objects))))
+    (%ensure-directory private-objects)
+    (if repository-p
+        (%publish-prepare-index-copy root temp private-index private-objects)
+        (let ((repo (han.path:join-path temp "repository")))
+          (%publish-source-git root nil (list "init" "--bare" "--quiet" (namestring repo)))
+          (push (format nil "GIT_DIR=~A" repo) environment)
+          (push (format nil "GIT_WORK_TREE=~A" root) environment)))
+    (dolist (path paths)
+      (when (%blank-string-p
+             (%publish-source-git root environment
+                                  (list "ls-files" "--cached" "--others"
+                                        "--exclude-standard" "--" path)))
+        (%project-error "publish-interface-source" :path path :source "Git index")))
+    ;; One add consults the same index timestamp for both release inputs.
+    (%publish-source-git root environment
+                         (append '("-c" "core.splitIndex=false" "-c" "core.fsmonitor=false"
+                                   "-c" "core.hooksPath=/dev/null" "add" "-A" "--")
+                                 paths))
+    environment))
+
+(defun %publish-verify-source (context commit &optional repository-p)
+  (when (and commit (not (%publish-object-id-p commit)))
+    (%project-error "publish-interface-source" :path "docs/interface.cwl" :source commit))
+  (let* ((project (getf context :source-project))
+         (root (getf project :root-dir))
+         (temp (%make-run-temp-dir)))
+    (unwind-protect
+         (let ((environment (unless commit (%publish-preview-index root temp repository-p)))
+               (toml (han.path:join-path temp "taffish.toml"))
+               (interface (han.path:join-path temp "interface.cwl")))
+           (%publish-extract-source-file root environment commit "taffish.toml" toml)
+           (%publish-check-source-identity project toml (or commit "Git index"))
+           (%publish-extract-source-file root environment commit "docs/interface.cwl" interface)
+           (%require-publish-interface-ready
+            project (%project-interface-summary-from-octets
+                     project (%read-interface-octets interface))))
+      (%build-delete-path temp))))
+
 (defun %publish-lock-repo-plan-commands (slug)
   (list
    (list "gh" "api" "-X" "PUT"
@@ -784,19 +934,18 @@
             (append create-commands
                     (%publish-lock-repo-plan-commands slug))))
     (let ((commands
-            (append create-commands
-                  (remove
-                   nil
-                   (list (list "git" "init" "[if needed]")
-                         (list "git" "remote" "add" "origin" repository-url "[if needed]")
-                         (list "git" "add" "-A")
-                         (and release-info
-                              (list "git" "rm" "--cached" "--ignore-unmatch"
-                                    "release.md"))
-                         (list "git" "commit" "-m" commit-message "[if changed]")
-                         (list "git" "tag" tag)
-                         (list "git" "push" "-u" "origin" "HEAD")
-                         (list "git" "push" "origin" tag))))))
+            (append
+             (remove nil
+                     (list (list "git" "init" "[if needed]")
+                           (list "git" "remote" "add" "origin" repository-url "[if needed]")
+                           (list "git" "add" "-A")
+                           (and release-info
+                                (list "git" "rm" "--cached" "--ignore-unmatch" "release.md"))
+                           (list "git" "commit" "-m" commit-message "[if changed]")))
+             create-commands
+             (list (list "git" "push" "--no-follow-tags" "origin" "<release-commit>:refs/heads/<branch>")
+                   (list "git" "tag" tag "<release-commit>")
+                   (list "git" "push" "--no-follow-tags" "origin" (format nil "<tag-object>:refs/tags/~A" tag))))))
       (when release-info
         (setf commands
               (append commands
@@ -886,6 +1035,8 @@
             (%publish-human-status (getf phase :status))
             (getf phase :evidence)))
   (when dry-run
+    (unless (getf context :verified-interface-commit)
+      (%project-print-message "publish.phase.interface-preview"))
     (%project-print-field
      "publish" "action"
      (%project-message
@@ -1057,6 +1208,7 @@
     (project tag channel dry-run prompt-p create-repo-p repo-visibility
      lock-repo-p release-info commit-message remote-tags build-p verbose)
   (list :project project
+        :source-project project
         :root (getf project :root-dir)
         :repository-url (getf project :repository-url)
         :tag tag
@@ -1085,6 +1237,8 @@
         :remote-error nil
         :remote-latest nil
         :target-commit nil
+        :local-candidate-commit nil
+        :verified-interface-commit nil
         :branch nil
         :initialized-p nil
         :repository-create-started-p nil
@@ -1280,6 +1434,15 @@
     (%publish-write-journal context status)
     phase))
 
+(defun %publish-verify-candidate-commit (context commit)
+  (unless (equal commit (getf context :verified-interface-commit))
+    ;; Only a successful check may establish a retry constraint.
+    (let ((candidate (copy-list context)))
+      (setf (getf candidate :target-commit) commit)
+      (handler-case (%publish-operation :verify-commit-interface candidate)
+        (error (cause) (%publish-fail :failed :commit-ready "~A" cause)))
+      (setf (getf context :verified-interface-commit) commit))))
+
 (defun %publish-accept-state-fields (context result stage)
   (let ((commit (getf result :commit)))
     (when commit
@@ -1288,6 +1451,8 @@
           (%publish-fail-message
            :conflict stage "commit-identity"
            :expected expected :actual commit))
+        (when (and (eq stage :commit-ready) (member (getf result :state) '(:matching :missing)))
+          (%publish-verify-candidate-commit context commit))
         (setf (getf context :target-commit) commit))))
   (let ((branch (getf result :branch)))
     (when branch
@@ -1548,21 +1713,15 @@
        (return-from %publish-default-inspect-commit
          (%publish-state :unavailable
                          "unexpected Git worktree inspection state"))))
-    (let ((origin (%publish-git-origin-url root)))
-      (cond
-        ((or (null origin) (%blank-string-p origin))
-         (return-from %publish-default-inspect-commit
-           (%publish-state :missing
-                           "git origin is not configured for this project")))
-        ((not (%publish-same-repository-p
-               origin (getf context :repository-url)))
-         (return-from %publish-default-inspect-commit
-           (%publish-state
-            :conflicting
-            (format nil "git origin ~A differs from ~A"
-                    origin (getf context :repository-url)))))))
-    (let* ((local-tag (%publish-local-tag-commit root (getf context :tag)))
+    (let* ((origin (%publish-git-origin-url root))
+           (local-tag (%publish-local-tag-commit root (getf context :tag)))
            (remote-tag (%publish-default-inspect-remote-tag context)))
+      (when (and (not (%blank-string-p origin))
+                 (not (%publish-same-repository-p origin (getf context :repository-url))))
+        (return-from %publish-default-inspect-commit
+          (%publish-state :conflicting
+                          (format nil "git origin ~A differs from ~A"
+                                  origin (getf context :repository-url)))))
       (when (member :unavailable
                     (list (getf local-tag :state) (getf remote-tag :state)))
         (return-from %publish-default-inspect-commit
@@ -1596,6 +1755,10 @@
              (%publish-state
               :conflicting
               "project changed after the release commit was established"))
+            ((%blank-string-p origin)
+             (%publish-state :missing "git origin is not configured for this project"
+                             :commit (and (or expected (getf context :dry-run))
+                                          (null status) head)))
             (expected
              (%publish-state :matching
                              (format nil "release commit is ~A" expected)
@@ -1625,12 +1788,11 @@
         (%project-print-message "publish.committing"))
       (%publish-run-git/checked
        root (list "commit" "-m" (getf context :commit-message))))
-    (unless (%publish-head-exists-p root)
-      (%project-error "publish-no-commit"))
+    (setf (getf context :local-candidate-commit)
+          (or (%publish-head-commit root) (%project-error "publish-no-commit")))
     (when initialized-p
       (%publish-run-git/checked root '("branch" "-M" "main")))
-    (setf (getf context :branch) (%publish-current-branch root)
-          (getf context :target-commit) (%publish-head-commit root))))
+    (setf (getf context :branch) (%publish-current-branch root))))
 
 (defun %publish-default-inspect-branch (context)
   (let ((target (getf context :target-commit)))
@@ -1663,12 +1825,23 @@
           (otherwise remote))))))
 
 (defun %publish-default-create-branch (context)
-  (%publish-run-git/checked
-   (getf context :root)
-   (list "push" "-u" "origin" (getf context :branch))
-   :noninteractive (not (getf context :prompt-p))
-   :prompt (getf context :prompt-p)
-   :interactive-output (getf context :prompt-p)))
+  (let* ((root (getf context :root))
+         (branch (getf context :branch))
+         (ref (format nil "refs/heads/~A" branch))
+         (commit (getf context :target-commit)))
+    (unless (equal commit (%publish-trim-output
+                           (%publish-run-git/checked root (list "rev-parse" "--verify" ref))))
+      (%publish-fail-message :conflict :branch-pushed "commit-identity"
+                             :expected commit :actual ref))
+    ;; Pushing a raw OID prevents a concurrent branch movement substituting a
+    ;; different commit. As Git cannot infer the tracking branch from an OID,
+    ;; install the upstream configuration explicitly after a successful push.
+    (%publish-run-git/checked
+     root (list "push" "--no-follow-tags" "origin" (format nil "~A:~A" commit ref))
+     :noninteractive (not (getf context :prompt-p)) :prompt (getf context :prompt-p)
+     :interactive-output (getf context :prompt-p))
+    (%publish-run-git/checked root (list "config" "--local" (format nil "branch.~A.remote" branch) "origin"))
+    (%publish-run-git/checked root (list "config" "--local" (format nil "branch.~A.merge" branch) ref))))
 
 (defun %publish-default-inspect-local-tag (context)
   (let ((result (%publish-local-tag-commit
@@ -1705,12 +1878,19 @@
         result)))
 
 (defun %publish-default-create-remote-tag (context)
-  (%publish-run-git/checked
-   (getf context :root)
-   (list "push" "origin" (getf context :tag))
-   :noninteractive (not (getf context :prompt-p))
-   :prompt (getf context :prompt-p)
-   :interactive-output (getf context :prompt-p)))
+  (let* ((root (getf context :root))
+         (ref (format nil "refs/tags/~A" (getf context :tag)))
+         (object (%publish-trim-output (%publish-run-git/checked root (list "rev-parse" "--verify" ref))))
+         (commit (%publish-trim-output (%publish-run-git/checked
+                                       root (list "rev-parse" "--verify" (format nil "~A^{commit}" object))))))
+    (unless (equal commit (getf context :target-commit))
+      (%publish-fail-message :conflict :remote-tag-ready "commit-identity"
+                             :expected (getf context :target-commit) :actual commit))
+    ;; Preserve an existing annotated tag object as well as its peeled identity.
+    (%publish-run-git/checked
+     root (list "push" "--no-follow-tags" "origin" (format nil "~A:~A" object ref))
+     :noninteractive (not (getf context :prompt-p)) :prompt (getf context :prompt-p)
+     :interactive-output (getf context :prompt-p))))
 
 (defun %publish-release-response-p (object)
   (and (han.json:json-object-p object)
@@ -1786,6 +1966,7 @@
     (:inspect-policy (%publish-default-inspect-policy context))
     (:create-policy (%publish-default-create-policy context))
     (:inspect-commit (%publish-default-inspect-commit context))
+    (:verify-commit-interface (%publish-verify-source context (getf context :target-commit)))
     (:create-commit (%publish-default-create-commit context))
     (:inspect-branch (%publish-default-inspect-branch context))
     (:create-branch (%publish-default-create-branch context))
@@ -1840,11 +2021,14 @@
             (%publish-accept-state-fields context commit-state :build-ready)
             (if (and candidates
                      (eql (getf commit-state :state) :missing))
-                (%publish-state
-                 :conflicting
-                 (format nil
-                         "release tag commit ~A exists, but the local project cannot prove a matching clean HEAD"
-                         (first candidates)))
+                (if (equal (first candidates) (getf commit-state :commit))
+                    (%publish-state :matching "clean HEAD matches the established release commit"
+                                    :commit (first candidates))
+                    (%publish-state
+                     :conflicting
+                     (format nil
+                             "release tag commit ~A exists, but the local project cannot prove a matching clean HEAD"
+                             (first candidates))))
                 commit-state))
           (%publish-state :missing
                           (%project-message
@@ -1953,6 +2137,10 @@
         (%publish-operation create-operation context)
       (error (condition)
         (setf mutation-error condition)))
+    ;; A hook can change just the committed blob and leave the worktree dirty.
+    ;; Diagnose that exact candidate before the general clean-HEAD reconciliation.
+    (when (and (eq phase-id :commit-ready) (getf context :local-candidate-commit))
+      (%publish-verify-candidate-commit context (getf context :local-candidate-commit)))
     (let ((after (%publish-reconcile-inspection
                   context inspect-operation create-operation)))
       (%publish-accept-state-fields context after phase-id)
@@ -2070,9 +2258,9 @@
         (getf context :policy-required-p) (getf context :lock-repo-p))
   (%publish-write-journal context :repository-create-started))
 
-(defun %publish-ensure-repository-phase (context)
+(defun %publish-ensure-repository-phase (context &optional inspection)
   (%operation-stage "repository" :target (getf context :tag))
-  (let ((before (%publish-operation :inspect-repository context)))
+  (let ((before (or inspection (%publish-operation :inspect-repository context))))
     (case (getf before :state)
       (:matching
        (when (getf context :repository-create-started-p)
@@ -2138,14 +2326,22 @@
   (%publish-record-phase context :project-validated :ready
                          (%project-message
                           "publish.phase.project-valid"))
-  (%publish-ensure-repository-phase context)
+  (let ((repository (%publish-operation :inspect-repository context)))
+    ;; Fail without staging or committing when repository access is already
+    ;; known to prevent this publish. No create/policy operation runs here.
+    (unless (or (getf context :dry-run)
+                (eq (getf repository :state) :matching)
+                (and (eq (getf repository :state) :missing)
+                     (getf context :create-repo-p)))
+      (%publish-ensure-repository-phase context repository))
+    (when (getf context :build-p)
+      (%publish-ensure-build-phase context))
+    (%publish-ensure-phase context :commit-ready :inspect-commit :create-commit)
+    (unless (or (getf context :dry-run) (getf context :verified-interface-commit))
+      (%publish-fail :failed :commit-ready "No verified release commit is available."))
+    (%publish-ensure-repository-phase context repository))
   (%publish-collect-version-diagnostic context)
-  (%publish-ensure-phase context :repository-policy-ready
-                         :inspect-policy :create-policy)
-  (when (getf context :build-p)
-    (%publish-ensure-build-phase context))
-  (%publish-ensure-phase context :commit-ready
-                         :inspect-commit :create-commit)
+  (%publish-ensure-phase context :repository-policy-ready :inspect-policy :create-policy)
   (%publish-ensure-phase context :branch-pushed
                          :inspect-branch :create-branch)
   (%publish-ensure-phase context :local-tag-ready
@@ -2155,8 +2351,11 @@
   (%publish-ensure-phase context :github-release-ready
                          :inspect-release :create-release)
   (setf (getf context :journal-channel-confirmed-p) t)
-  (%publish-record-phase context :publish-complete :ready
-                         (%project-message "publish.phase.complete"))
+  (if (getf context :dry-run)
+      (%publish-record-phase context :publish-complete :planned
+                             (%project-message "publish.phase.planned"))
+      (%publish-record-phase context :publish-complete :ready
+                             (%project-message "publish.phase.complete")))
   (cond
     ((getf context :dry-run) :planned)
     ((= (getf context :mutation-count) 0)
@@ -2228,7 +2427,9 @@
   (let* ((normalized-channel (%normalize-publish-channel channel))
          (normalized-visibility
            (%normalize-publish-repo-visibility repo-visibility))
-         (project (project-check start-dir nil))
+         (root (han.path:->namestring (%find-project-root start-dir)))
+         (repository-p (%publish-git-worktree-p root))
+         (project (%publish-read-project root))
          (repository-url (getf project :repository-url))
          (tag (%publish-tag-name project))
          (release-info (and release-p
@@ -2249,8 +2450,9 @@
           (%publish-make-context
            project tag normalized-channel dry-run prompt-p create-repo-p
            normalized-visibility lock-repo-p release-info message remote-tags
-           build-p verbose)
-          outcome (%publish-execute context)
+           build-p verbose))
+    (%publish-verify-source context nil repository-p)
+    (setf outcome (%publish-execute context)
           phases (nreverse (copy-list (getf context :phases)))
           execute-result
           (list :outcome outcome

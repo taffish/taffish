@@ -18,16 +18,32 @@ Publish handles:
 
 The default is dry-run, so it does not publish or write a publish journal.
 
+Publish the App source and keep generated wrappers and snapshots local.
+`taf check` reports whether `target/` exists. A missing directory does not block
+`taf publish`. The [new project template](project-new.md) keeps just
+`target/.gitkeep` under version control. Before publishing an older project,
+check `git ls-files -- target/` and `git status --short --untracked-files=all -- target/`.
+The commit step uses `git add -A`, and ignore rules do not remove tracked files.
+`taf install` builds the command from the published source.
+
+The candidate commit must include `docs/interface.cwl` with profile `help-v1` and status `ready`. A template or a legacy draft cannot pass this gate. Its package, command, repository, and full version (including `-rN`) must match the project. Partial coverage is allowed. Dry-run checks local eligibility. On execution or retry, the selected commit is verified before any GitHub write. A file present only in the working tree cannot qualify another commit.
+
+An App can live inside another project. To publish it from inside another Git repository, first give the App its own Git working tree rooted at the directory containing its `taffish.toml`. You can run `taf publish` from a subdirectory of that App, including from a hook that inherited another repository’s Git directory or index. New projects outside any Git repository can still initialize one during publication.
+
+Both pushes use `--no-follow-tags`. The remote receives the selected branch and release tag even when the user has enabled `push.followTags`; other local annotated tags stay local.
+
+The preview stages both release inputs in one operation using a private copy of the Git index with its original modification time. This preserves Git’s checks for edits made in the same clock tick. The author’s index and object store stay untouched. A successful dry run reports `publish-complete: planned`. Only an actual completed publication reports `ready` for that phase.
+
 ## State Machine
 
 The ordered phases are:
 
 ```text
 project-validated
-repository-ready
-repository-policy-ready
 build-ready                 # only when --build is requested
 commit-ready
+repository-ready
+repository-policy-ready
 branch-pushed
 local-tag-ready
 remote-tag-ready
@@ -48,10 +64,12 @@ overwrites a tag or GitHub Release to simulate rollback.
 
 ## Automatic Resume
 
-No separate `--resume` option is required. Run the same command again:
+After an interruption, repeat the original command with the same options.
+No `--resume` flag is needed. For example, if you started the release with
+the command below, run it again.
 
 ```sh
-taf publish --release --yes --build
+taf publish --release --yes
 ```
 
 TAFFISH re-inspects Git and GitHub. Matching completed phases are skipped and

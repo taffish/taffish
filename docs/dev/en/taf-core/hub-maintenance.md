@@ -214,7 +214,15 @@ dependencies, or prunes. Both selectors default to preview; add `--yes` to apply
 `--json`, scope and kind filters work with either selector. The selectors cannot
 be combined with each other or explicit targets. `--all-installed` requires
 `--repair`. For explicit version targets, use `--dry-run` to preview and remove
-it to apply. Verified targets are skipped.
+it to apply.
+
+A verified app keeps `skip / already-verified` for the app itself. The shared
+[post-install check](hub-install-uninstall.md) can still restore missing
+interface data or adopt a newer catalog revision for the same exact identity.
+It rejects catalog downgrades and conflicting bytes at the same revision.
+An unchanged copy needs no write. A data-only repair works offline, writes only
+under the version's `interfaces/` and leaves source, build snapshots,
+`install.json`, dependencies, launchers and aliases untouched.
 
 Unreadable/malformed installation records and versions absent from the index
 remain visible as blocked targets, not silently skipped. An unknown app kind
@@ -229,8 +237,12 @@ from a fresh validated rebuild, never by inventing historical checksums.
 Unknown schemas, private/unknown/conflicting sources, custom launchers and
 unsafe or unreadable paths are rejected, not overwritten.
 
-Each repair uses backups, staging, validation before switching, and final
-validation; a failed repair rolls back its changes and retains recovery material.
+Before writing, repair checks the plan again under the home/bin locks. A
+data-only plan cannot expand into a rebuild during that check. Each app
+rebuild prepares the matching interface in the staging root, retaining a
+verified copy when applicable. Repair validates the app before and after the
+switch. Backup and rollback cover the entire installation root, including
+its interface. Failed rebuilds retain recovery material.
 An interrupted run retains a journal and blocks blind retries. Preserve that
 journal and backups for recovery review rather than deleting them to bypass the
 guard. Recovery layout and operational procedures are not a public API here.
@@ -249,6 +261,11 @@ the maintenance planners remain dry-run.
 The repair JSON `selection` is `index-latest`, `installed-all-versions`, or
 `explicit`. Core `hub-install-all` accepts optional `:all-installed-p nil`,
 only with `:repair-p t`; no existing argument or result field is removed.
+
+When available, `items[].interface` reports the separate data result.
+For example, `would-adopt` in a preview can become `adopted` when applied
+and `current` on a repeat check. A data-only write leaves the app's
+`action`, `reason` and summary counts unchanged and adds no `applied` entry.
 
 ## Modification Guide
 

@@ -162,9 +162,22 @@
       (emit len))
     (nreverse result)))
 
+(defun %physical-directory-prefix (dir)
+  ;; DIR is absolute. Keep a missing suffix, e.g. home/bin on first install.
+  (or (han.path:directory-exists-p dir)
+      (let ((parts (pathname-directory dir)))
+        (when (rest parts)
+          (merge-pathnames
+           (make-pathname :directory (list :relative (car (last parts))))
+           (%physical-directory-prefix (make-pathname :directory (butlast parts)
+                                                       :defaults dir)))))))
+
 (defun %path-dir-compare-string (path)
   (when (and path (not (string= path "")))
-    (%directory-namestring (han.path:directory-pathname path))))
+    (let ((dir (han.path:directory-pathname (han.path:absolute-pathname path))))
+      (%directory-namestring (or (and (not (wild-pathname-p dir))
+                                      (ignore-errors (%physical-directory-prefix dir)))
+                                 dir)))))
 
 (defun %path-env-contains-dir-p (dir &optional (path-env (han.host:getenv "PATH")))
   (let ((target (%path-dir-compare-string (%directory-namestring dir))))

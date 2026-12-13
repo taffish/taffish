@@ -47,7 +47,7 @@ Stability: stable.
 (taf.core:project-check &optional start-dir verbose dependency-check-p)
 ```
 
-Role: find the project root, read `taffish.toml`, check the main TAF file, and return a project plist.
+Reads the project and main TAF, then statically checks `docs/interface.cwl` when present. A missing description or valid template passes. An invalid or unsupported description signals an error.
 
 Return fields include:
 
@@ -57,6 +57,8 @@ Return fields include:
 :target-dir :runtime-pipe :runtime-command-mode :container-image
 :dependencies :smoke :dockerfile :container-build-platforms
 ```
+
+The result always includes `:interface-status` (`:missing`, `:template` or `:ready`). For a present file, the additional fields report its profile, revision, coverage, diagnostics and SHA-256. [Project check result](../taf-core/project-check.md#output-project-plist)
 
 Side effects: prints a summary when verbose by default; does not modify files.
 
@@ -159,7 +161,7 @@ Stability: semi-stable.
 
 Role: publish a project to GitHub.
 
-Default `dry-run t` means no publication is performed.
+The default `:dry-run t` checks eligibility without publishing. Both planning and publication require the [ready `help-v1` description](../taf-core/project-publish.md).
 
 Publication is version-order-independent: it does not require the current
 version to exceed an earlier one. With `:release-p t`, `:channel :latest`
@@ -191,17 +193,29 @@ not edited and does not reclaim Latest from a later publication. The legacy
 `:remote-latest` result is only a remote-tag sorting diagnostic, not the GitHub
 Latest designation, and is not used to allow or reject publication.
 
+## Interface API
+
+```lisp
+(taf.core:installed-interface-view target &key version (scope :user) user-home system-home)
+(taf.core:evaluate-interface-invocation document entry scenario values &optional context)
+(taf.core:plan-interface-invocation document entry scenario values &optional context)
+```
+
+1. Read the installed version first. Only `:status :ready` carries a verified local `:document`. Keep its profile, revision, source, SHA-256 and review status with the selected installation. The reader neither updates the catalog nor repairs the installation.
+2. Select an entry ID and scenario key in the verified `help-v1` document. Pass `values` as a JSON object keyed by input ID. The evaluator returns a JSON object with effective inputs, rule outcomes, logical words when known, risks, gaps and diagnostics. Missing interaction or stream information can limit the plan.
+3. Use the planner for wrapper arguments. Inspect the returned plist's `:status`, `:diagnostics`, `:assessment` and any `:collection-restriction`. A ready argument plan grants no permission and runs no command.
+
+When a numerical spelling matters, wrap document and input reads and evaluation in `taf.core:with-interface-number-tokens`. Use `taf.core:parse-unique-json` for the input object. `taf.core:interface-number-lexemes` and `taf.core:interface-default-lexemes` recover recorded spellings from that read. Do not reconstruct them from a rounded number.
+
 ## Hub API
 
 ### `taf.core:hub-update`
 
 Stability: stable.
 
-Role: download or read an index and write `index/current.json` plus a snapshot.
+Reads a remote or local index, writes `index/current.json` and a snapshot, and returns `:scope`, `:home`, `:source`, `:current-file`, `:snapshot-file`, `:timestamp` and `:bytes`.
 
-Side effects: writes index files, may access the network or read a local file.
-
-Return: a plist containing `:scope`, `:home`, `:source`, `:current-file`, `:snapshot-file`, `:timestamp`, and `:bytes`.
+The keyword `:sync-interface-catalog` defaults to `nil`. The CLI command `taf update` passes `t` to synchronize the optional catalog advertised by the index. This can download files and update the local catalog cache. With this option, the result also contains an `:interface-catalog` plist. Its `:status` reports catalog success or failure separately from the index update. [Interface catalog](../taf-core/hub-index-query.md#interface-catalog)
 
 ### `taf.core:hub-info` / `hub-info-many`
 
@@ -484,7 +498,7 @@ native events. See the [history contract](../../../standards/en/history-spec.md)
 | `project-run` | Executes generated shell. |
 | `project-build` | Writes target and may build an image. |
 | `project-publish` | Performs git/gh publication operations. |
-| `hub-update` | Writes index and may access the network. |
+| `hub-update` | Writes the index and may access the network. Enabling `:sync-interface-catalog` also allows catalog cache updates. |
 | `hub-install` | Clones/copies/builds/writes launchers. |
 | `hub-install-all` | May clone/copy/build/write many launchers when `yes-p` is true. |
 | `hub-upgrade` | May install newer app versions when `yes-p` is true. |

@@ -237,7 +237,7 @@
   (let* ((origin-kind (getf result :origin-kind))
          (origin (getf result :origin))
          (origin-display (%hub-install-origin-display origin-kind origin)))
-    (han.json:json-object
+    (apply #'han.json:json-object
      (cons "schema_version" "taffish.install/v1")
      (cons "installed_at" (%hub-timestamp))
      (cons "scope" (string-downcase (string (getf result :scope))))
@@ -267,7 +267,9 @@
      (cons "origin_kind"
            (or (%hub-install-origin-kind-string origin-kind) :null))
      (cons "origin" (or origin :null))
-     (cons "origin_display" (or origin-display :null)))))
+     (cons "origin_display" (or origin-display :null))
+     (when (getf result :linked-blob)
+       (list (cons "linked_worktree_interface_blob" (getf result :linked-blob)))))))
 
 (defun %hub-install-write-json-file (path object)
   (ensure-directories-exist path)
@@ -288,10 +290,9 @@ exec ~A \"$@\"
 (defun %hub-install-write-launcher
     (launcher-file command-file &key launcher-name artifact-name)
   (ensure-directories-exist launcher-file)
-  (with-open-file (out launcher-file
-                       :direction :output
-                       :if-exists :supersede
-                       :if-does-not-exist :create)
+  (han.host:with-open-utf8-file (out launcher-file :direction :output
+                                                   :if-exists :supersede
+                                                   :if-does-not-exist :create)
     (write-string (%hub-install-launcher-string
                    command-file
                    :launcher-name launcher-name
@@ -350,17 +351,23 @@ exec ~A \"$@\"
     (error ()
       nil)))
 
-(defun %hub-install-normalize-dir-string (dir)
-  (han.path:->namestring (han.path:directory-pathname dir)))
+(defun %hub-install-entry-bin-matches-p (home entry bin-dir)
+  (let ((recorded (han.path:directory-pathname (getf entry :bin-dir))))
+    (or (equal (%directory-namestring bin-dir) (%directory-namestring recorded))
+        ;; 0.12.0 stored the selected home alias in the receipt. Only accept
+        ;; another spelling after checking its paths against the installed App.
+        (and (ignore-errors (equal (%hub-installed-path-key bin-dir t)
+                                   (%hub-installed-path-key recorded t)))
+             (let ((installed (%hub-uninstall-read-entry home (getf entry :metadata-file)
+                                                         (getf entry :metadata))))
+               (and installed (null (%hub-installed-path-problem installed))))))))
 
 (defun %hub-install-command-entries (home command-name command-bin-dir)
-  (let ((bin-dir (%hub-install-normalize-dir-string command-bin-dir)))
+  (let ((bin-dir (han.path:directory-pathname command-bin-dir)))
     (remove-if-not
      (lambda (entry)
        (and (string= command-name (getf entry :command-name))
-            (string= bin-dir
-                     (%hub-install-normalize-dir-string
-                      (getf entry :bin-dir)))
+            (%hub-install-entry-bin-matches-p home entry bin-dir)
             (han.path:file-exists-p (getf entry :command-file))))
      (loop for metadata-file in (%hub-install-metadata-files home)
            for entry = (%hub-install-read-entry metadata-file)
@@ -459,6 +466,8 @@ exec ~A \"$@\"
      (%taffish-bin-path-export-command (getf result :bin-dir))))
   (when (getf result :dry-run-p)
     (%print-hub-info-field "action" (%hub-message "install.apply-hint")))
+  (when (getf result :interface)
+    (%hub-print-interface (getf result :interface)))
   nil)
 
 (defun %hub-install-paths
@@ -532,7 +541,7 @@ exec ~A \"$@\"
 
 (defun %hub-install-installed-p
     (home package-name version-id artifact-name command-bin-dir
-     &key command-name)
+     &key command-name user-bin-p)
   (let* ((paths (%hub-install-paths home
                                     package-name
                                     version-id
@@ -547,6 +556,8 @@ exec ~A \"$@\"
       (when (and command-name
                  command-launcher-file
                  (not (string= command-name artifact-name)))
+        (when (and user-bin-p (%hub-diagnostic-test "-L" command-bin-dir))
+          (%hub-check-linked-launchers home command-name artifact-name (%hub-checked-user-bin home)))
         (%hub-install-refresh-command-alias home
                                            command-name
                                            command-bin-dir))
@@ -578,8 +589,8 @@ exec ~A \"$@\"
                                 resolved-version-id
                                 artifact-name
                                 command-bin-dir
-                                :command-name
-                                (%hub-install-command-name record))
+                                :user-bin-p (eq scope :user)
+                                :command-name (%hub-install-command-name record))
        (list :query query
              :version-id resolved-version-id
              :package-name package-name
@@ -636,9 +647,10 @@ exec ~A \"$@\"
          (user-home-path (%taffish-user-home user-home))
          (system-home-path (%taffish-system-home system-home))
          (system-bin-path (%taffish-system-bin-dir system-bin-dir))
-         (home (%taffish-home :scope normalized-scope
-                              :user-home user-home-path
-                              :system-home system-home-path))
+         (home (%hub-selected-root
+                (%taffish-home :scope normalized-scope
+                               :user-home user-home-path
+                               :system-home system-home-path)))
          (index (unless record
                   (%hub-load-index home "install")))
          (resolved (and index
@@ -679,7 +691,8 @@ exec ~A \"$@\"
             (%hub-install-command-name record)
             "command name"))
          (command-bin-dir
-           (%taffish-command-bin-dir normalized-scope home system-bin-path))
+           (if (eq normalized-scope :user) (%hub-checked-user-bin home)
+               (%taffish-command-bin-dir normalized-scope home system-bin-path)))
          (paths (%hub-install-paths home
                                     package-name
                                     resolved-version-id
@@ -732,6 +745,13 @@ exec ~A \"$@\"
                   :package install-key))
     (flet ((perform-install ()
       (let ((*hub-install-stack* (cons install-key *hub-install-stack*)))
+      (when (eq normalized-scope :user)
+        (multiple-value-bind (selected linked-p) (%hub-checked-user-bin home)
+          (unless (equal (%hub-installed-path-key selected t)
+                         (%hub-installed-path-key command-bin-dir t))
+            (%hub-error "unsafe-user-bin" :path (%directory-namestring selected)))
+          (when linked-p
+            (%hub-check-linked-launchers home command-name artifact-name selected))))
       (%hub-install-ensure-free-paths install-root
                                       launcher-file
                                       force-p
@@ -788,7 +808,8 @@ exec ~A \"$@\"
                            (append
                             (list :actual-source-commit actual-source-commit
                                   :source-commit-verified-p t)
-                            result))))
+                            (%hub-install-linked-blob result
+                              (%hub-install-local-source-dir resolved-source-url) actual-source-commit)))))
                  (%operation-stage "build" :target artifact-name)
                  (let* ((build (project-build :start-dir source-dir
                                               :command-p t
@@ -829,7 +850,9 @@ exec ~A \"$@\"
                             command-bin-dir)
                            wrote-command-launcher-p t)
                      (setf result (append alias-result result)))
+                   ;; Optional resources must never trigger App rollback.
                    (setf success-p t)
+                   (setf (getf result :interface) (%hub-post-install result))
                    (when verbose
                      (%hub-install-print-result result))
                    result))
@@ -842,7 +865,8 @@ exec ~A \"$@\"
              (error c)))))))))
       (if dry-run-p
           (perform-install)
-          (%hub-call-with-write-locks home command-bin-dir #'perform-install))))))
+          (%with-interface-catalog-cache ()
+            (%hub-call-with-write-locks home command-bin-dir #'perform-install)))))))
 
 (defun %hub-install-project-version-id (project)
   (format nil "~A-r~A"
@@ -933,7 +957,7 @@ exec ~A \"$@\"
                                    dry-run-p
                                    prompt-p
                                    (verbose t))
-  (let* ((project (project-check start-dir nil))
+  (let* ((project (%read-checked-project start-dir))
          (version-id (%hub-install-project-version-id project))
          (record (%hub-install-project-record project)))
     (hub-install :query (getf project :name)
@@ -989,20 +1013,21 @@ exec ~A \"$@\"
                            :prompt-p prompt-p :verbose verbose)))
   (let* ((items (%hub-normalize-targets targets "install"))
          (results nil) (*operation-item* 0) (*operation-total* (length items)))
-    (dolist (item items)
-      (incf *operation-item*)
-      (push (hub-install :query (getf item :query)
-                         :version-id (getf item :version-id)
-                         :scope scope
-                         :user-home user-home
-                         :system-home system-home
-                         :system-bin-dir system-bin-dir
-                         :force-p force-p
-                         :dry-run-p dry-run-p
-                         :prompt-p prompt-p
-                         :install-dependencies-p install-dependencies-p
-                         :verbose verbose)
-            results))
+    (%with-interface-catalog-cache ()
+      (dolist (item items)
+        (incf *operation-item*)
+        (push (hub-install :query (getf item :query)
+                           :version-id (getf item :version-id)
+                           :scope scope
+                           :user-home user-home
+                           :system-home system-home
+                           :system-bin-dir system-bin-dir
+                           :force-p force-p
+                           :dry-run-p dry-run-p
+                           :prompt-p prompt-p
+                           :install-dependencies-p install-dependencies-p
+                           :verbose verbose)
+              results)))
     (let* ((ordered-results (nreverse results))
            (summary (list :scope scope
                           :target-count (length ordered-results)

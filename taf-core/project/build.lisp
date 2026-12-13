@@ -39,17 +39,6 @@
                       :path (han.path:->namestring path)))
     leaf))
 
-(defun %copy-directory-tree/supersede (source-dir target-dir)
-  (%make-dir target-dir)
-  (dolist (file (han.path:directory-files (han.path:directory-pathname source-dir)))
-    (%copy-file/supersede
-     file
-     (han.path:join-path target-dir (file-namestring file))))
-  (dolist (dir (han.path:subdirectories (han.path:directory-pathname source-dir)))
-    (%copy-directory-tree/supersede
-     dir
-     (han.path:join-path target-dir (%directory-leaf-name dir)))))
-
 (defun %build-string-prefix-p (prefix string)
   (and (stringp prefix)
        (stringp string)
@@ -57,25 +46,54 @@
        (string= prefix string :end2 (length prefix))))
 
 (defun %build-relative-child-path (prefix leaf)
-  (if (%blank-string-p prefix)
+  (if (zerop (length prefix))
       leaf
       (%project-format-character-string "~A/~A" prefix leaf)))
 
-(defun %build-directory-inventory (directory prefix)
-  (let ((entries (list (list :directory prefix))))
-    (dolist (file (sort (copy-list (han.path:directory-files directory))
-                        #'string< :key #'file-namestring))
-      (let ((relative (%build-relative-child-path
-                       prefix (file-namestring file))))
-        (push (list :file relative (%project-sha256-file file)) entries)))
-    (dolist (subdir (sort (copy-list (han.path:subdirectories directory))
-                          #'string< :key #'%directory-leaf-name))
-      (setf entries
-            (nconc (%build-directory-inventory
-                    subdir
-                    (%build-relative-child-path
-                     prefix (%directory-leaf-name subdir)))
-                   entries)))
+(defun %map-build-tree (root prefix visit-directory visit-file)
+  ;; Use Han's selection of direct children for both copying and hashing.
+  ;; Validate the selected files together before opening them or creating
+  ;; output. %require-project-inputs bounds both argv size and file count.
+  (let ((directories nil)
+        (files nil))
+    (labels ((walk (directory relative)
+               (push (cons directory relative) directories)
+               (dolist (file (han.path:directory-files directory))
+                 (push (cons file (%build-relative-child-path relative (file-namestring file)))
+                       files))
+               (dolist (child (han.path:subdirectories directory))
+                 (walk child (%build-relative-child-path relative (%directory-leaf-name child))))))
+      (walk root prefix))
+    (setf files (nreverse files))
+    (%require-project-inputs (mapcar #'car files))
+    (dolist (directory (nreverse directories))
+      (funcall visit-directory (car directory) (cdr directory)))
+    (dolist (file files)
+      (funcall visit-file (car file) (cdr file)))))
+
+(defun %copy-directory-tree/supersede (source-dir target-dir)
+  ;; Copy pathname components. Inventory labels are historical digest data;
+  ;; reparsing a label such as "[draft]/notes.md" can create a wildcard.
+  (let ((source (truename (han.path:directory-pathname source-dir))))
+    (flet ((destination (path)
+             (han.path:join-path target-dir (han.path:relative-path path source))))
+      (%map-build-tree
+       source ""
+       (lambda (dir label) (declare (ignore label)) (%make-dir (destination dir)))
+       (lambda (file label) (declare (ignore label))
+         (%copy-file/supersede file (destination file)))))))
+
+(defun %build-directory-inventory (directory prefix &key snapshot-root)
+  (let ((entries nil))
+    (%map-build-tree
+     directory prefix
+     (lambda (dir relative)
+       (declare (ignore dir))
+       (unless (and snapshot-root (zerop (length relative)))
+         (push (list :directory relative) entries)))
+     (lambda (file relative)
+       (unless (and snapshot-root (string= relative ".taf-build.json"))
+         (push (list :file relative (%project-sha256-file file)) entries))))
     entries))
 
 (defun %build-inventory-entry< (left right)
@@ -125,26 +143,11 @@
             entries))
     entries))
 
-(defun %build-snapshot-inventory (snapshot-dir)
-  (let ((entries nil))
-    (dolist (file (sort (copy-list (han.path:directory-files snapshot-dir))
-                        #'string< :key #'file-namestring))
-      (let ((name (file-namestring file)))
-        (unless (string= name ".taf-build.json")
-          (push (list :file name (%project-sha256-file file)) entries))))
-    (dolist (subdir (sort (copy-list (han.path:subdirectories snapshot-dir))
-                          #'string< :key #'%directory-leaf-name))
-      (setf entries
-            (nconc (%build-directory-inventory
-                    subdir (%directory-leaf-name subdir))
-                   entries)))
-    entries))
-
 (defun %build-source-digest (project)
   (%build-inventory-digest (%build-source-inventory project)))
 
 (defun %build-snapshot-digest (snapshot-dir)
-  (%build-inventory-digest (%build-snapshot-inventory snapshot-dir)))
+  (%build-inventory-digest (%build-directory-inventory snapshot-dir "" :snapshot-root t)))
 
 (defun %build-manifest-file (snapshot-dir)
   (han.path:join-path snapshot-dir ".taf-build.json"))
@@ -165,7 +168,7 @@
 
 (defun %build-read-manifest (snapshot-dir)
   (let ((path (%build-manifest-file snapshot-dir)))
-    (when (han.path:file-exists-p path)
+    (unless (%project-nonregular-input (list path))
       (handler-case
           (han.json:read-json-file path)
         (error () nil)))))
@@ -175,12 +178,10 @@
     (and (stringp value) value)))
 
 (defun %build-executable-p (path)
-  (let ((test (han.os:find-executable "test")))
-    (and test
-         (multiple-value-bind (out err code)
-             (han.os:run-program (list test "-x" (han.path:->namestring path)))
-           (declare (ignore out err))
-           (and (integerp code) (= code 0))))))
+  (eql 0 (nth-value 2 (han.os:run-program
+                       (list "/bin/sh" "-c" "test -f \"$1\" && test -x \"$1\"" "taf-wrapper"
+                             (han.path:->namestring path))
+                       :output nil :error-output nil :ignore-error-status t))))
 
 (defun %build-artifacts-current-p
     (artifact-name command-file snapshot-dir source-digest wrapper-digest)
@@ -200,8 +201,9 @@
                             manifest "wrapper_sha256") "")
                        wrapper-digest)
               (string= (%project-sha256-file command-file) wrapper-digest)
-              (string= (%build-snapshot-digest snapshot-dir)
-                       source-digest)))))
+              (handler-case (string= (%build-snapshot-digest snapshot-dir) source-digest)
+                (file-error () nil)
+                (simple-error () nil))))))
 
 (defun %build-unique-token ()
   (%project-format-character-string "~36R-~36R-~A"
@@ -782,7 +784,7 @@ exit \"$taf_exit\"
   (%with-operation-progress (verbose)
   (unless (or command-p image-p)
     (%project-error "build-nothing"))
-  (let* ((project (project-check start-dir nil nil))
+  (let* ((project (%read-checked-project start-dir nil))
          (image-result nil)
          (command-result nil))
     (when image-p
@@ -796,7 +798,7 @@ exit \"$taf_exit\"
                                                   :verbose verbose)))
     (when command-result
       (%operation-stage "verify" :target (getf project :name) :defer-p t)
-      (setf project (project-check start-dir nil)))
+      (setf project (%read-checked-project start-dir)))
     (when verbose
       (%operation-progress-yield)
       (when command-result

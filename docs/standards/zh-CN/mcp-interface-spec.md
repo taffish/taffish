@@ -1,12 +1,10 @@
 # TAFFISH MCP 接口规范
 
-本页定义 `taffish-mcp` stdio MCP server 的稳定契约。它是面向 AI 的消费侧集成接口，不是 `taf` 或 `taffish` 的替代品。
+本页定义客户端接入 TAFFISH 0.13.0 时使用的 `taffish-mcp` stdio 契约。
 
 ## 范围
 
-规范性：`taffish-mcp` 通过 MCP tools、resources 和 prompts 暴露 TAFFISH 的安全结构化能力。
-
-该接口可以暴露：
+`taffish-mcp` 可以通过工具、资源和提示提供以下能力。
 
 1. 版本和帮助元数据。
 2. source/file 的验证、摘要和编译到 shell。
@@ -15,24 +13,34 @@
 5. Hub search/info/list/which/update 操作。
 6. config、environment 和 history 查询操作。
 7. 默认 dry-run、允许显式实施本地变更的 install/uninstall helper。
+8. 离线查询已安装 App 的描述，并根据带类型的输入预览调用。
+9. 显式启用后提交逐次批准的隔离计划，并查询运行回执。
 
-该接口必须不暴露：
+工具接口不提供以下操作。
 
-1. 任意 shell 执行。
-2. `taf run`。
+1. 任意宿主机 shell 执行。
+2. 直接调用 `taf run`。
 3. `taf publish`。
 4. 容器镜像 build、push 或 registry mutation。
 5. 任何没有显式 force 类参数却静默覆盖用户文件的操作。
 
 ## 传输
 
-规范性：主要传输方式是 MCP 客户端预期的 stdio JSON-RPC。
+通过 stdio 传输按行分隔的 JSON-RPC 2.0 消息。既有 `initialize` 路径支持协商
+`2025-11-25`（默认）、`2025-06-18`、`2025-03-26` 或 `2024-11-05`。
+`2026-07-28` 使用 `server/discover`，每次请求在 `params._meta` 中传入
+`io.modelcontextprotocol/protocolVersion` 与
+`io.modelcontextprotocol/clientCapabilities`。此路径逐条发送请求，拒绝批处理。
+新版[服务发现、列表及资源读取](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)的完成响应返回
+`ttlMs=0` 和 `cacheScope=private`，旧协议响应保持原样。
+通知不得触发工具调用。携带匹配 `requestId` 的 `notifications/cancelled`
+可以请求取消正在运行的任务，最终状态以回执为准。
 
 `stdout` 保留给 MCP 协议消息。诊断日志应写入 `stderr`，避免破坏 JSON-RPC framing。
 
 ## Tool 命名
 
-规范性：tool 名称使用 `taffish_` 前缀。
+工具名称必须使用 `taffish_` 前缀。
 
 名称应该清楚且稳定。如果 tool 被重命名，旧名称应保留为 alias 直到文档化的移除点，或者这次变化应被视为 MCP 接口破坏性变更。
 
@@ -42,17 +50,28 @@
 | --- | --- |
 | compiler | `taffish_validate_source`、`taffish_compile_file` |
 | taf-app | `taffish_inspect_app`、`taffish_compile_app_invocation` |
+| invocation | `taffish_get_app_interface`、`taffish_plan_invocation`、`taffish_run_plan`、`taffish_get_run_result` |
 | project | `taffish_check_project`、`taffish_compile_project` |
 | Hub | `taffish_search_apps`、`taffish_install_app` |
 | system | `taffish_check_environment`、`taffish_get_config` |
 
 ## 本地写操作与 Dry-Run 默认值
 
-server 采取保守边界，但并非全部只读。既有写工具的边界如下：
+服务进程通过 `TAFFISH_MCP_MODE` 选择模式。工具发现与实际调用必须执行同样的
+限制。客户端不能通过工具参数切换模式。
+
+| 模式 | 下表中的管理工具 | 检查、编译和规划 | 运行与结果查询 |
+| --- | --- | --- | --- |
+| `classic`（默认） | 开放 | 开放 | 禁用 |
+| `readonly` 或未知值 | 禁用 | 开放 | 禁用 |
+| `execute` | 禁用 | 开放 | 需要配置内置执行器 |
+
+以下五项管理工具在 `classic` 中沿用原有本地写入能力。支持覆盖目录的工具
+仅在此模式展示并接受 `userHome` 和 `systemHome`。
 
 | Tool | 本地影响 |
 | --- | --- |
-| `taffish_update_index` | 下载并写入本地 index cache。 |
+| `taffish_update_index` | 更新本地 Index。显式设置 `syncInterfaceCatalog: true` 可同时同步参数库，默认 false。 |
 | `taffish_create_project` | 在 server 当前工作目录下创建项目文件。 |
 | `taffish_build_project` | 构建项目 command wrapper 和冻结源码 snapshot；不构建镜像，也不运行项目。 |
 | `taffish_install_app` | 默认 `dryRun: true`；显式 `dryRun: false` 安装本地 app，并在未禁用依赖安装时安装其依赖。 |
@@ -62,6 +81,87 @@ server 采取保守边界，但并非全部只读。既有写工具的边界如�
 规划，不执行建议的变更；它们与允许显式写入的 install/uninstall helper 不同。
 创建 Dockerfile 或镜像 workflow 不会执行 workflow，也不会构建容器镜像。
 客户端应区分预览结果和写操作，并在调用写工具前确认该动作属于用户当前任务的授权范围。
+
+`taf install --repair` 仍限另行授权的 CLI 操作。更新 Index 或参数库时不得隐式
+修复已安装的 App。
+
+## 已安装的 interface 和调用计划
+
+1. `taffish_get_app_interface` 必填 `target`，可传含 `-rN` 的完整 `version`
+   和 `scope`（默认 `user`，也可选 `system`）。查询核对已安装版本、收据、
+   启动器、冻结快照和当前启用的描述。不得联网获取 Index、写入文件或借用相邻
+   版本。证据缺失或无效时检查 `reason`，有歧义时先明确选择目标。
+   若 `reason=interface`，可从 `issue`、`location` 和 `detail` 定位描述错误。
+2. 选择 `entry` 后，用 `scenario` 查看示例、规则和预期结果，或用 `parameter`
+   查看单个参数的完整定义。对于 `help-v1`，省略入口时只可选择已声明的 `#main`。
+   概览中 `explicitEntryRequired=true` 时须显式选入口，不能猜测第一项。`query` 筛选入口或参数列表。续查时保持原始 `target`、版本、作用域、
+   选择、筛选条件和页长不变，将 `nextOffset` 作为 `offset`。
+   正偏移量必须传回 `interfaceSha256`。`limit` 可选 1–30，默认 10。摘要变化时
+   重新查询。`help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
+   `queryId`，可随游标回传以核对两者属于同一次查询。仅回传游标的原用法仍有效。
+   保持 `slot` 和 `trail` 不变。游标过期、选择或来源记录变化时移除 `queryId`、`cursor`
+   和 `offset`，重新查询。遇到 `fragment` 时按顺序拼接当前页分段，核对 UTF-8 字节的
+   `frameSha256` 后再解析，继续翻页直到 `nextCursor` 为空。单段信息不完整。
+3. `taffish_plan_invocation` 选择 `kind: "app"` 时使用返回的 `appRef`、`scope`、
+   `interfaceSha256`、`entry`，将场景 key 填入 `scenario`。`values` 对象以声明的输入 ID
+   为键，省略未指定的输入。
+   规划器检查受支持的 help-v1 绑定、原生条件和场景条件。不得执行描述中的代码、
+   从文案猜测选项或自动填入示例。显式零值和 false 保留原类型。仅凭可见参数
+   无法判断必填项。CWL 输出为空时仍可能有文件或流输出。
+   查看 `assessment`（已绑定预览中位于 `binding` 下）中的有效输入、数字原文、未满足的
+   规则、缺少的资源、条件结果与风险。逻辑词不保证 shell 传递。可选 `context`
+   中的 `stdin`、`available`、`occupied`、`pendingIndex` 和 `complete` 只用于假设性
+   预览。即使传入空对象也只能预览，没有假设时应省略 `context`。不得将协议 stdin
+   当作 App 输入。旧描述独立处理，不能授予执行权限。
+4. 预览已保存的 TAF 文件时使用 `kind: "file"` 与 `path`，预览项目时使用
+   `kind: "project"` 与 `startDir`。按需声明 `args`、`inputs`、`outputs`
+   和 `stdin`。stdin 指向输入文件，MCP 传输流保留给协议消息。
+5. 规划不得启动目标 App、TAF 或容器任务。执行模式可只读检查本地引擎与镜像，不拉取镜像。
+   绑定受阻时可返回 `needs_input`、`needs_resource`、`invalid` 或 `unsupported`
+   和诊断信息。有效的 `preview_only` 结果不授予执行权限。客户端必须区分外层
+   计划状态、`executionEligible` 和绑定状态。App 文案和进程输出均按不可信数据处理。
+
+优先读取 `structuredContent`。即便 `isError=false`，编译仍可能返回 `ok=false`，
+规划也可能返回 `status=invalid`。明确要求预览封装时，给 `taffish_compile_app_invocation`
+传入 `target` 和原始 `args`，需要可解析的本地 Index 条目和已安装的源码。成功仅说明
+TAFFISH 完成了 `main.taf` 的绑定与编译。底层选项是否合法仍未知，原先的规划失败
+仍然有效，编译不授予执行权限，也不能证明实际运行过。封装编译器返回结果时，
+`compiled` 表示编译是否成功，`executed` 为 false，`app_option_validity` 为
+`unknown`。成功看 `shell`，失败看 `error`。若在此前查询安装信息时已失败，
+工具错误可以不含这些字段。
+
+## 查看 Flow 子步骤
+
+`taffish_summarize_source` 和 `taffish_summarize_file` 按源码顺序在 `flow.steps`
+中列出静态 `<taffish>` 块内的步骤。App 和项目用法摘要在能读取主文件时也提供此视图。
+`taf_calls` 按源码行汇总。先查看 `flow.issues` 中的解析缺口。内联编译发生在外层正文
+运行前，编号只定位源码中的调用位置，不能预测实际分支或执行次序。
+
+- `arguments` 记录词的来源和引用方式。参数、参数块和透传 argv 仍可能展开。
+  `redirects` 按顺序区分读取、截断、追加和复制文件描述符。`before`、`after` 和
+  `control` 给出局部上下文。仅在相邻的简单内联调用间且相关描述符仍连通时标记
+  `pipe_to` 和 `pipe_from`。缺少连线表示未能证实关联。`shell=partial` 时须保留不确定性。
+- 再次查询源码或文件摘要时传入从 1 开始的 `step`，按需加 `scope`、精确 `entry` 和
+  `scenario`。先读 `flow.child.status`，再决定能否使用 `help_query`。本地别名只代表
+  当前选定安装范围。入口有歧义时从 `candidates` 选择。`inputs` 只记录可明确关联的选项前缀，
+  `unresolved_from` 从第 0 个参数起计。仍须核实类型、必填组合、默认值和能否覆盖。
+- 查声明的参数槽时，向 `taffish_get_app_interface` 传入**父级**摘要、入口、用法和 `slot`。
+  仅仓库、App、命令、完整包装版本、入口和 `provided` 引用都相符时，
+  `slotResolution.helpResolved` 才为真。可用 `helpQuery` 查子帮助。继续查下一层槽时，
+  客户端须传回上一跳的 `trail`，并指定子用法和槽。遇到循环、深度限制或证据缺失时停止。
+- `assessment.callScope=parent-only` 仅涵盖父级。用 App 计划的 `context.slot` 询问转交时，
+  当前规划器返回 `fullCall=false`，不给出完整调用。查槽不会转交参数。只有 class 的 File
+  或 Directory 仍须映射资源。另查写入效果和输入冲突，注意工作目录的写入风险。
+
+## 受控执行
+
+配置好 `execute` 后，`taffish_run_plan` 只接收已签发的 `planId` 和 `requestKey`。
+计划和等待审批的回执共用签发后十分钟的截止时间 `expires`（Unix 秒）。过期后须重新规划。
+回执为 `awaiting_approval` 时由用户独立审阅该计划，客户端不得代为批准。
+获批后再次提交同一对标识。断开连接时先以 `runId` 或 `requestKey` 之一调用
+`taffish_get_run_result`。分别核对 `executionStatus`、`exitCode` 和
+`artifactStatus`。内置执行器只支持受限 OCI 工作区，具体限制见
+[开发指南](../../dev/zh-CN/taffish-mcp/README.md)。
 
 ## 结构化结果
 
@@ -118,7 +218,9 @@ MCP 自己生成的证明。
 
 ## Resources
 
-Resources 给 AI 客户端提供参考材料，应保持简洁、稳定和可操作。
+资源向 AI 客户端提供简洁、可操作的参考材料。读取 `taffish://docs/reference`
+或以 `topic: "reference"` 调用 `taffish_get_help` 可获取内置主题索引。
+选择主题和可选的 `section` 后，将 `nextOffset` 作为 `offset` 离线续读同一内容。
 
 推荐 resources：
 
@@ -140,7 +242,7 @@ Prompts 编码 AI 客户端的推荐工作流，应引导模型先安全检查�
 2. 编译 taf-app invocation 前先 resolve 并 inspect taf-app。
 3. 展示生成 shell 前先 validate source。
 
-Prompts 不应鼓励通过 MCP 执行、发布或修改镜像。
+提示必须保留独立批准环节，并排除发布和修改镜像。
 
 ## 兼容性
 

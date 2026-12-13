@@ -25,7 +25,7 @@
   publish     发布到 GitHub，或继续中断的发布
 
 Hub 命令：
-  update      刷新本地索引，不升级应用
+  update      刷新本地索引及可选参数库，不升级应用
   search      搜索本地索引中的应用
   info        查看索引中的应用和版本信息
   install     从索引或本地项目安装应用
@@ -62,6 +62,7 @@ Hub 命令：
 创建新的 TAFFISH app 项目。
 
 生成的文件包含一个被忽略的 release.md 草稿，供 `taf publish --release` 使用。
+在 docs/interface.cwl 中填写封装命令的输入和输出。
 
 选项：
   -t, --tool                创建 tool 项目
@@ -93,6 +94,7 @@ Hub 命令：
   - 校验必需文件以及 package/repository/command 元数据
   - 为容器化项目校验 container、build 和 smoke 元数据
   - 解析主 .taf 文件并校验依赖与镜像一致性
+  - 项目带有 docs/interface.cwl 时，按支持的 CWL profile 校验参数描述
   - 输出项目摘要
 
 选项：
@@ -183,7 +185,7 @@ Hub 命令：
 将当前 TAFFISH app 项目发布到 GitHub 仓库。
 
 细节：
-  - 首先运行 taf check
+  - 发布的提交必须包含与本项目及完整包装版本匹配的有效 ready 描述 docs/interface.cwl
   - 从 taffish.toml 读取 [repository].url
   - 检查名为 v<version>-r<release> 的远端 tag
   - 除非给出 --prompt，否则远端 git 检查为非交互模式
@@ -230,12 +232,14 @@ Hub 命令：
   taf update [-h | --help]
   taf update [-u | --user | -s | --system] [--url <INDEX-URL>] [-y | --yes]
 
-更新本地 TAFFISH index 缓存。
+刷新本地 TAFFISH 索引及其可选参数库。
 
 细节：
   - 下载静态 TAFFISH index JSON 文件
   - 为选定 scope 写入 index/current.json
   - 在 index/snapshots/ 下保存带时间戳的副本
+  - 校验并缓存索引指定的参数库，不更新已安装的应用
+  - 本地索引仅使用离线资料，参数库同步失败时保留旧库
   - 未给出 --url 时读取 TAFFISH_INDEX_URL
   - 默认使用官方 taffish index
 
@@ -326,6 +330,8 @@ Hub 命令：
   - --all 默认为 dry-run；使用 --yes 才执行安装
   - 在线目标使用 index.latest；批量操作不会自动降级较新的本地版本
   - --prune-old 仅在同源 index.latest 已安装且验证有效时清理旧版本
+  - 新安装优先采用随包 interface.cwl，缺失时查询本地参数库
+  - 已安装版本用 --repair 补齐参数资料，健康的应用无需重建
   - --repair 只从可验证的索引来源重建已有安装，并保留备份；
     不安装缺失的应用/依赖，不与 --force、--from、--prune-old 同用
   - 建议先加 --dry-run 查看计划；--all --repair 默认只预览已安装
@@ -341,7 +347,7 @@ Hub 命令：
   -n, --dry-run             输出安装计划，不修改文件
   -y, --yes                 执行批量安装或修复计划
   -f, --force               替换此版本的已有安装
-      --repair              安全重建来源可验证的已有安装
+      --repair              修复已有安装或补齐参数资料
   -a, --all                 安装 --kind 选中的所有 index app
       --all-installed       选择全部已安装版本；必须配合 --repair
   -k, --kind <KIND>         按 tool、flow 或 all 过滤批量目标 [all]

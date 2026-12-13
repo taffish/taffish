@@ -27,6 +27,12 @@ Common Lisp pathname is powerful, but it can be error-prone across implementatio
 | `delete-directory-tree` | Recursively delete a directory. |
 | `temporary-directory` | Temporary directory. |
 
+## Literal paths
+
+`->namestring` produces a Common Lisp namestring, which can contain escapes. For one Unix argument use `han.host:native-namestring` on the physical pathname. Its string input is taken literally. For example, a directory containing brackets or backslashes can have a different CL spelling. Do not pass that spelling as a literal OS path. Template authors still need to quote shell placeholders appropriately.
+
+JSON, digest and ZIP file readers use CL pathnames. Use a verified physical pathname or read literal filenames with host byte I/O before decoding. For a tree under a controlled parent, `delete-directory-tree-checked` rejects a final symlink. Guard against concurrent replacement of path components. [Han upgrade notes](../../../../vendor/han/docs/upgrade-0.5.md)
+
 ## directory-pathname
 
 `directory-pathname` treats:

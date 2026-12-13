@@ -49,6 +49,12 @@ system/config.lisp
 
 Then enter the relevant subsystem, such as `project/check.lisp` or `hub/info.lisp`.
 
+## Updating Han
+
+Keep `vendor/han` at a single [verified revision](han/README.md). Check the minimum version in both ASDF systems and rebuild in a fresh image. Run [Han’s own tests](build-from-source.md) separately from TAFFISH. For 0.5, include paths containing brackets and backslashes. Check the actual file selected in CLI, project and MCP compilation, plus history append, lock contention and callback errors. A successful exit alone can hide a different file being selected.
+
+When testing an upgrade or rollback, stop older writers first and use a separate home. Verify the existing history and lock names before resuming writes. [Upgrade checklist](../../../install/README.md#upgrade-and-removal)
+
 ## Self-Check After Changes
 
 After each change, ask at least:
@@ -67,7 +73,7 @@ The Common Lisp unit suite is the first implementation check:
 
 ```sh
 sbcl --load load-taffish.dev.lisp \
-  --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (declare (ignore passed)) (when (> failed 0) (sb-ext:exit :code 1)))' \
+  --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (han.host:quit (if (and (plusp passed) (zerop failed)) 0 1)))' \
   --quit
 ```
 
@@ -80,7 +86,7 @@ For changes to CLI behavior, generated shell, project or Hub workflows, processe
   --taffish-mcp ./target/taffish-mcp
 ```
 
-Verify host, process, path and stream changes on macOS/SBCL and Linux/LispWorks. Public CI for 0.12.0 also builds and tests the three CCL commands on Apple Silicon macOS. Maintainers validate the proprietary LispWorks build on Linux separately.
+Verify host, process, path and stream changes on macOS/SBCL and Linux/LispWorks. Public CI also builds and tests the three CCL commands on Apple Silicon macOS. Maintainers validate the proprietary LispWorks build on Linux separately.
 
 The runner infers the version from `taffish.asd` and isolates host state. For changes to entry points or error reporting, append `--filter cli-boundary/` to the same command to run the focused regressions. [External test guide](../../../test/README.md)
 
@@ -92,7 +98,7 @@ or a broken pipe, not assume that closing stdout/stderr guarantees failure.
 
 ## Release Evidence
 
-For 0.12.0, follow the [build guide](build-from-source.md) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the same-prefix upgrade from 0.11.0 on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
+For 0.13.0, follow the [build guide](build-from-source.md) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the same-prefix upgrade from 0.12.0 on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
 
 Distribute executable and archive checksums with their respective signed manifests. Keep the public Release body focused on user-visible changes and upgrade notes. Verify CI on the candidate commit before tagging. After publication, test installation from the actual GitHub and Gitee tags.
 

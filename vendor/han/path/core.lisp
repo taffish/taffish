@@ -35,7 +35,16 @@
   (let ((p (->pathname x)))
     (if (and (null (pathname-name p)) (null (pathname-type p)))
         p
-        (let ((file (unless (directory-pathname-p p) (file-namestring p))))
+        ;; A physical component already has the representation MAKE-PATHNAME
+        ;; needs. FILE-NAMESTRING can add escapes that name a different sibling.
+        (let* ((name (pathname-name p))
+               (type (pathname-type p))
+               (file (cond ((directory-pathname-p p) nil)
+                           ((or (typep p 'logical-pathname) (not (stringp name)))
+                            (file-namestring p))
+                           ((member type '(nil :unspecific)) name)
+                           ((stringp type) (concatenate 'string name "." type))
+                           (t (file-namestring p)))))
           (make-pathname
            :directory (if (plusp (length file))
                           (append (han.host:pathname-directory-list p) (list file))
@@ -136,6 +145,11 @@
    (directory-pathname directory)
    :validate validate
    :if-does-not-exist if-does-not-exist))
+
+(defun delete-directory-tree-checked (directory &key (if-does-not-exist :ignore))
+  "Remove a caller-controlled tree, rejecting a final symbolic link."
+  ;; Preserve literal strings and the final path component for lstat.
+  (han.host:delete-directory-tree-checked directory :if-does-not-exist if-does-not-exist))
 
 (defun temporary-directory ()
   "Return the implementation's temporary directory pathname."

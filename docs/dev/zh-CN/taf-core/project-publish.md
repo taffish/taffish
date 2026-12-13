@@ -17,16 +17,31 @@ publish 负责：
 
 默认是 dry-run，不会发布，也不会写 publish journal。
 
+建议发布 App 源码，生成的命令脚本和快照留在本地。`taf check` 会报告
+`target/` 是否存在，缺少该目录不影响 `taf publish`。[新项目模板](project-new.md)
+在该目录下只保留 `target/.gitkeep` 供 Git 跟踪。旧项目发布前用
+`git ls-files -- target/` 和 `git status --short --untracked-files=all -- target/`
+核对已跟踪文件和待提交的变更。创建提交时会执行 `git add -A`，新增忽略规则不会移除已跟踪文件。
+`taf install` 会从发布源码构建命令。
+
+待发布的提交必须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`，状态为 `ready`。模板和旧草案均不能通过。包名、命令、仓库及完整包装版本（含 `-rN`）须与项目一致，允许声明部分覆盖。dry-run 检查本地发布条件。执行和续发均在写入 GitHub 前核实选定提交。仅存在于工作区的描述不能用于证明另一提交可发布。
+
+App 可以建在另一个项目里。如果外层已经是 Git 仓库，发布这个 App 前须给它建立独立的 Git 工作树，根目录就是包含其 `taffish.toml` 的目录。可以从这个 App 的子目录运行 `taf publish`。从 Git 钩子调用时，发布也使用 App 自己的仓库和暂存区。在所有 Git 仓库之外新建的项目，仍可在发布时初始化仓库。
+
+分支和标签推送都使用 `--no-follow-tags`。即使作者启用了 `push.followTags`，本次发布也只推送选定的分支和发版标签，其他本地附注标签留在原处。
+
+预演保留 Git 索引原修改时间，在私有副本中一次暂存两个发布输入，让 Git 正确识别同一时间刻度内的修改。原索引与对象库保持不变。预演成功时显示 `publish-complete: planned`，实际发布完成后该阶段才显示 `ready`。
+
 ## 状态机
 
 发布阶段依次为：
 
 ```text
 project-validated
-repository-ready
-repository-policy-ready
 build-ready                 # 仅在请求 --build 时存在
 commit-ready
+repository-ready
+repository-policy-ready
 branch-pushed
 local-tag-ready
 remote-tag-ready
@@ -47,10 +62,10 @@ publish-complete
 
 ## 自动断点续跑
 
-不需要新增 `--resume` 参数。网络或命令中断后，重新运行完全相同的命令即可：
+中断后原样重跑最初的命令，无需 `--resume`。例如，首次发布用的是下面这条命令，续跑时就再次执行它。
 
 ```sh
-taf publish --release --yes --build
+taf publish --release --yes
 ```
 
 TAFFISH 会重新检查 Git 与 GitHub，跳过已经匹配的阶段，只补齐缺失阶段。已经完整

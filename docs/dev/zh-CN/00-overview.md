@@ -8,13 +8,13 @@ TAFFISH 是一个面向生物信息学命令行工具与轻量流程的 shell-na
 
 当前仓库中有两个主要命令入口，以及一个面向 AI 的协议入口：
 
-| 入口 | 所属系统 | 面向对象 | 核心职责 |
+| 入口 | Lisp 包 | 面向对象 | 核心职责 |
 | --- | --- | --- | --- |
-| `taffish` | `taffish-cli` | TAF 编译器用户和底层调试者 | 读取 `.taf`，执行词法、语法、绑定、发射，输出 shell。 |
-| `taf` | `taf-cli` | 普通用户、taf-app 作者、hub 使用者 | 创建项目、检查项目、构建、运行、发布、安装、搜索和诊断。 |
-| `taffish-mcp` | `taffish.mcp` | MCP 兼容 AI 客户端 | 暴露保守的结构化 tools/resources/prompts，用于 inspection、validation、安全编译和项目/app 理解。 |
+| `taffish` | `taffish.cli` | TAF 编译器用户和底层调试者 | 读取 `.taf`，执行词法、语法、绑定、发射，输出 shell。 |
+| `taf` | `taf.cli` | 普通用户、taf-app 作者、hub 使用者 | 创建项目、检查项目、构建、运行、发布、安装、搜索和诊断。 |
+| `taffish-mcp` | `taffish.mcp` | MCP 兼容 AI 客户端 | 查询已安装 App 的参数说明，检查 Flow 子步骤，验证和编译 TAF，预览调用并查看运行结果。 |
 
-可以把 `taffish` 理解为语言编译器，把 `taf` 理解为围绕这个语言和生态建立的应用管理工具，把 `taffish-mcp` 理解为覆盖二者安全子集的 AI 结构化接口。
+MCP 默认关闭执行。[配置执行器](taffish-mcp/usage.md)后，每个符合条件的计划仍须人工单独批准，才能在隔离容器中运行。
 
 ## 核心链路
 
@@ -49,27 +49,32 @@ TAF 源码从文本到 shell 的链路如下：
 
 ```text
 taf new
-  -> 生成 taf-app 项目骨架
+  -> 创建项目，生成英文 help-v1 模板 docs/interface.cwl
 
-taf check
-  -> 读取 taffish.toml
-  -> 检查项目元数据、入口、依赖和 release
+taf check / publish
+  -> 在本地检查项目元数据、入口、依赖和已有参数描述
+  -> 发布要求发行提交中包含状态为 ready 的 help-v1 描述
 
 taf compile / build / run
-  -> 调用 taffish-core
-  -> 生成目标脚本或可分发产物
+  -> 编译 TAF、构建包装命令或运行项目
 
-taf hub/info/search/install/outdated/upgrade/prune/list/which
-  -> 读取本地 hub index
-  -> 定位、安装、维护和清理包、命令、artifact、版本和下载源
+taf update
+  -> 更新本地 Hub 索引，同步索引提供的可选参数库
 
-taf system/config/history/doctor
-  -> 管理系统目录、配置、历史、诊断信息
+taf install / taf install --repair
+  -> 优先使用随包参数描述
+  -> 缺少描述时，从本地参数库精确匹配
+
+taf info / search / outdated / upgrade / prune / list / which / uninstall
+  -> 查询 Hub 索引或管理已安装的 App 和版本
+
+taf config / history / doctor
+  -> 管理配置、查看历史和诊断安装环境
 
 taffish-mcp
-  -> 暴露安全的 MCP tools/resources/prompts
-  -> 检查已安装 app 和当前项目
-  -> 在不运行工作流的前提下验证或编译源码、项目、app invocation
+  -> 查询已安装 App 的选项，静态分析 Flow 子步骤
+  -> 验证、编译或预览调用，不执行程序
+  -> 在 execute 模式下将符合条件的计划送审并查询回执
 ```
 
 ## 目录总览

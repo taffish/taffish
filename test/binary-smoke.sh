@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# The help assertions below check the English CLI text.
+export TAFFISH_LANGUAGE=en
+
 usage() {
   cat <<'EOF'
 Usage:

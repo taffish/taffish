@@ -15,6 +15,8 @@ The Hub system lifts taf-apps from "local projects" into "discoverable, installa
 | `info.lisp` | Load index and resolve package, command, artifact, version. |
 | `search.lisp` | Search index. |
 | `install.lisp` | Install Hub packages. |
+| `install-interface.lisp` | Select and validate a bundled or catalog interface after installation or during repair. |
+| `install-interface-store.lisp` | Read and publish the installed version's interface and provenance together. |
 | `uninstall.lisp` | Uninstall packages. |
 | `list.lisp` | List local installations. |
 | `which.lisp` | Locate commands or install paths. |

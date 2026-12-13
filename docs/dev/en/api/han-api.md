@@ -1,6 +1,12 @@
 # han API
 
-`han` is TAFFISH's base library. It provides argument handling, JSON, paths, OS helpers, host adaptation, character sources, and testing tools. It should not depend on TAFFISH business concepts.
+The `han` system supplies the low-level APIs used by TAFFISH. See the [package map](../han/system-map.md) for the load order.
+
+## Digests and archive reading
+
+- [`han.digest`](../../../../vendor/han/docs/user/digest.md) Use `sha256-file` for raw files, `sha256-string` for strict UTF-8, and `sha256-octets` for bytes already in memory. The default result is 64 lowercase hexadecimal characters.
+- [`han.deflate`](../../../../vendor/han/docs/user/deflate.md) Use `inflate-octets` for a single raw DEFLATE stream with a bounded output size.
+- [`han.zip`](../../../../vendor/han/docs/user/zip.md) Read a named entry with `read-entry`. When using `map-entry-chunks`, treat data as provisional until the call returns successfully after the length and CRC-32 checks.
 
 ## han.args
 

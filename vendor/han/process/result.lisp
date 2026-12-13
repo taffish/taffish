@@ -1,0 +1,55 @@
+(in-package :han.process)
+
+(defstruct (result (:constructor %result) (:copier nil))
+  (state :unknown :read-only t)
+  (code nil :read-only t)
+  (signal nil :read-only t)
+  (reason nil :read-only t)
+  (limit nil :read-only t)
+  (stdout nil :read-only t)
+  (stderr nil :read-only t)
+  (stdout-status nil :read-only t)
+  (stderr-status nil :read-only t)
+  (reaped-p nil :read-only t)
+  (cleanup-error nil :read-only t)
+  (close-error nil :read-only t))
+
+(define-condition supervision-error (error)
+  ((result :initarg :result :reader supervision-error-result)
+   (cause :initarg :cause :reader supervision-error-cause))
+  (:report (lambda (condition stream)
+             (format stream "Process supervision failed (~A)."
+                     (type-of (supervision-error-cause condition))))))
+
+;; Store only the retained prefix. In particular, do not preallocate the
+;; caller's potentially very large budget. Join the chunks once at the end.
+(defstruct (%sink (:constructor %sink (limit status)))
+  limit status (size 0) chunks)
+
+(defun %capture (channel limit total)
+  (check-type channel (member :pipe :null :inherit))
+  (check-type limit (or null (integer 0)))
+  (when (and (eq channel :pipe) (null limit) (null total))
+    (error "A captured channel needs a byte limit or a combined limit."))
+  (%sink limit (if (eq channel :pipe) :incomplete :uncaptured)))
+
+(defun %accept (sink event budget which)
+  (cond ((eq event :eof) (setf (%sink-status sink) :complete) nil)
+        (event
+         (let* ((n (length event))
+                (room (when (%sink-limit sink) (- (%sink-limit sink) (%sink-size sink))))
+                (keep (min n (or room n) (or budget n))))
+           (when (plusp keep)
+             (push (if (= keep n) event (subseq event 0 keep)) (%sink-chunks sink))
+             (incf (%sink-size sink) keep))
+           (when (< keep n)
+             (setf (%sink-status sink) :truncated)
+             (if (and room (= room keep)) which :combined))))))
+
+(defun %contents (sink)
+  (unless (eq (%sink-status sink) :uncaptured)
+    (let ((bytes (make-array (%sink-size sink) :element-type '(unsigned-byte 8)))
+          (offset (%sink-size sink)))
+      (dolist (chunk (%sink-chunks sink) bytes)
+        (decf offset (length chunk))
+        (replace bytes chunk :start1 offset)))))

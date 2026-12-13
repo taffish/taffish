@@ -16,7 +16,8 @@
   [参数替换、转发与展示](standards/zh-CN/argument-passing.md)。
 - 维护安装器：阅读贴近源码的[安装器手册](../install/README-CN.md)，其中说明 provider
   生成、载荷校验、事务、权限和 conformance test 契约。
-- 核验下载的 0.12.0 平台包时，参阅安装指南的[发布验签说明](../install/README-CN.md#发布验签)。
+- App 作者发布新版本前，可参考 [英文 `help-v1` CWL 描述规范与示例](standards/zh-CN/taffish-project-spec.md#app-参数描述)。
+- 核验下载的平台包时，参阅安装指南的[发布验签说明](../install/README-CN.md#发布验签)。
 
 ## 文档范围
 
@@ -35,6 +36,7 @@
 - [开发者手册](dev/README.zh-CN.md)
 - [TAFFISH 规范草案](standards/README.zh-CN.md)
 - [TAFFISH 系统架构](architecture/README.zh-CN.md)
+- [TAFFISH 0.13.0 发布说明（英文）](releases/v0.13.0.md)
 - [TAFFISH 0.12.0 发布说明（英文）](releases/v0.12.0.md)
 
 英文入口：

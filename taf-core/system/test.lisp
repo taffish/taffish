@@ -60,6 +60,22 @@
        (taf.core::%path-env-contains-dir-p bin-dir "/usr/bin:/bin")
        nil))))
 
+(deftest test-taf-system-path-recognizes-selected-home-alias-before-bin-exists ()
+  (with-taf-system-temp-dir (root)
+    (let* ((real (han.path:join-path root "physical/"))
+           (alias (han.path:join-path root "alias"))
+           (bin (han.path:join-path real "bin/"))
+           (path (namestring (han.path:join-path alias "bin/"))))
+      (ensure-directories-exist real)
+      (han.os:run-program (list (han.os:find-executable "ln") "-s" (namestring real) (namestring alias)))
+      (unwind-protect
+           (progn
+             (check-true (taf.core::%path-env-contains-dir-p bin path))
+             (ensure-directories-exist bin)
+             (check-true (taf.core::%path-env-contains-dir-p bin path))
+             (check-false (taf.core::%path-env-contains-dir-p bin (namestring real))))
+        (han.os:run-program (list (han.os:find-executable "unlink") (namestring alias)))))))
+
 (deftest test-taf-system-doctor-missing-user-home-needs-init ()
   (with-taf-system-temp-dir (user-home)
     (let* ((system-home (%taf-system-temp-dir-named "taf-system-unused"))

@@ -20,6 +20,18 @@
          ("check.field.repo" "repo" "仓库")
          ("check.field.command" "command" "命令")
          ("check.field.main" "main" "主文件")
+         ("check.field.interface" "interface" "参数描述")
+         ("check.interface.missing" "missing (required for publication)" "未提供（发布前须补齐）")
+         ("check.interface.template" "template (author input required before publication)"
+          "template（发布前仍需填写）")
+         ("check.interface.ready" "ready ({profile}, static check, entry coverage: {coverage})"
+          "ready（{profile}，静态检查，入口覆盖：{coverage}）")
+         ("check.interface.translations"
+          "[TAF] Outdated translations: {count}. Use the base-language text."
+          "[TAF] 有 {count} 处译文已过期，请参考原文。")
+         ("check.interface.binding-note"
+          "[TAF] Author note at {location}: check the boolean flag prefix against its declared long or short spelling."
+          "[TAF] 作者提示（{location}）：请核对布尔开关的绑定前缀与声明的长、短选项名。")
          ("check.field.deps" "deps" "依赖")
          ("check.field.target" "target" "构建目录")
          ("check.field.image" "image" "镜像")
@@ -215,6 +227,9 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
 {detail}"
           "[build] 镜像构建失败，退出码为 {code}。
 {detail}")
+         ("error.input-file-type"
+          "Project input must be a readable regular file or a directory of regular inputs: {path}"
+          "项目输入必须为可读取的普通文件，或仅含普通文件和目录的目录：{path}")
          ("error.build-nothing"
           "[build] nothing to build."
           "[build] 没有需要构建的内容。")
@@ -419,6 +434,27 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
   main 行号：{line}
   toml：{toml}
   main：{main}")
+         ("error.interface-invalid"
+          "[check] docs/interface.cwl: invalid at {location}: {reason}"
+          "[check] docs/interface.cwl：内容无效（{location}）：{reason}")
+         ("error.interface-unsupported"
+          "[check] docs/interface.cwl: unsupported at {location}: {reason}"
+          "[check] docs/interface.cwl：暂不支持（{location}）：{reason}")
+         ("error.publish-interface-missing"
+          "[publish] {name}: missing docs/interface.cwl. Include a ready description in the release commit and run taf check."
+          "[publish] {name} 缺少 docs/interface.cwl。请在待发布提交中加入已填写的描述并运行 taf check。")
+         ("error.publish-interface-template"
+          "[publish] {name}: docs/interface.cwl is still a template. Describe the actual usage, mark it ready, and run taf check."
+          "[publish] {name} 的 docs/interface.cwl 仍是模板。请填写实际用法，设为 ready，并运行 taf check。")
+         ("error.publish-interface-source"
+          "[publish] {path} must be included as a regular file in {source}."
+          "[publish] {source} 中必须以普通文件收录 {path}。")
+         ("error.publish-interface-project-identity"
+          "[publish] The project identity in {source} differs from the selected package. Check taffish.toml and run taf check again."
+          "[publish] {source} 中的项目身份与选定的软件包不一致。请核对 taffish.toml 后重新运行 taf check。")
+         ("publish.phase.interface-preview"
+          "interface checked against the expected Git contents; the release commit will be verified during execution"
+          "已检查预计提交的 Git 内容；执行发布时将复核实际提交")
          ("error.check-name"
           "[check] [package].name is not a valid TAFFISH project name: {value}"
           "[check] [package].name 不是有效的 TAFFISH 项目名称：{value}")
@@ -462,6 +498,12 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
          ("error.publish-git-missing"
           "[publish] can't find git executable."
           "[publish] 找不到 git 可执行程序。")
+         ("error.publish-parent-worktree"
+          "[publish] App directory {root} belongs to an enclosing Git worktree. Run git init in the App directory to publish it as an independent repository."
+          "[publish] App 目录 {root} 属于上层 Git 工作树。要独立发布此 App，请在 App 目录中运行 git init。")
+         ("error.publish-worktree-unavailable"
+          "[publish] Could not determine the Git worktree for {root}. Check the local repository and its permissions. {details}"
+          "[publish] 无法确定 {root} 的 Git 工作树。请检查本地仓库及其访问权限。{details}")
          ("error.publish-gh-missing"
           "[publish] can't find gh executable. Install GitHub CLI or create the repository manually."
           "[publish] 找不到 gh 可执行程序。请安装 GitHub CLI，或手动创建仓库。")
@@ -602,6 +644,9 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
          ("publish.phase.release-matching"
           "GitHub Release tag/title/notes/type match; existing Latest selection is unchanged"
           "GitHub Release 的 tag、标题、说明及类型一致；保留已有 Latest 选择")
+         ("publish.phase.planned"
+          "dry-run only, no publication was performed"
+          "仅预演，未执行发布")
          ("publish.phase.complete"
           "Git tag and requested GitHub Release are complete"
           "Git 标签及请求的 GitHub Release 均已完成")

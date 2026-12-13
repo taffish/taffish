@@ -34,8 +34,10 @@ TAFFISH 现在仍以一个参考实现为中心。语言、项目格式、hub in
 | 版本 | 含义 |
 | --- | --- |
 | `Draft v0.1` | 历史草案，与 TAFFISH 0.3.x 参考实现对齐。 |
-| `Draft v0.2` | 当前草案，与 TAFFISH 0.11.x 参考实现以及已经运行的公开 Hub/index 生态对齐。 |
+| `Draft v0.2` | 起草时对应 TAFFISH 0.11.x。现行草案也涵盖 0.13.0 的 App 参数描述、发布要求及 Hub 索引声明的可选参数库。 |
 | `v1.0` | 当语言、项目格式、hub index 和安装格式经过实际生态验证后再考虑。 |
+
+[App 参数描述规范](taffish-project-spec.md#app-参数描述) 于 2026 年 12 月 13 日冻结为 `help-v1`。其字段和判定规则独立于整体规范草案管理版本。新编写和迁移的描述统一采用这个标识。
 
 schema 字段使用独立版本，例如 `taffish.index/v1`、`taffish.install/v1`、`taffish.config/v1`。schema 版本不必与 TAFFISH 程序版本完全一致。
 

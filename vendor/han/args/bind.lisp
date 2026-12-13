@@ -147,7 +147,7 @@ Only values in NIL-slot segments that are not consumed by options are added to
 the positional pool."
   (let ((candidate-map (make-hash-table :test #'equalp))
         (positional-pool nil)
-        (diagnostics (copy-list (args-input-diagnostics args-input))))
+        (diagnostics nil))
     (dolist (segment (args-input-segments args-input))
       (if (null (arg-segment-slot segment))
           ;; NIL-slot: handle long/short options and collect free values.
@@ -321,281 +321,143 @@ the positional pool."
             (nreverse positional-pool)
             diagnostics)))
 
-(defun %resolve-flag-binding (spec candidates diagnostics)
-  (cond
-    (candidates
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value t
-       :status :input)
-      diagnostics))
-    ((not (null (arg-spec-default spec)))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value (arg-spec-default spec)
-       :status :default)
-      diagnostics))
-    (t
-     (when (arg-spec-required spec)
-       (setf diagnostics
-             (%push-bind-diagnostic
-              (%make-bind-diagnostic
-               :error
-               :missing-required
-               (format nil "Required flag argument ~A is missing."
-                       (arg-spec-name spec)))
-              diagnostics)))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value nil
-       :status :missing)
-      diagnostics))))
+(defun %unprovided-binding (spec)
+  (let ((default (arg-spec-default spec)))
+    (make-arg-binding :name (arg-spec-name spec) :spec spec
+                      :value default :status (if default :default :missing))))
 
-(defun %resolve-single-binding (spec candidates diagnostics)
-  (cond
-    ((null candidates)
-     (if (not (null (arg-spec-default spec)))
-         (values
-          (make-arg-binding
-           :name (arg-spec-name spec)
-           :spec spec
-           :value (arg-spec-default spec)
-           :status :default)
-          diagnostics)
-         (progn
-           (when (arg-spec-required spec)
-             (setf diagnostics
-                   (%push-bind-diagnostic
-                    (%make-bind-diagnostic
-                     :error
-                     :missing-required
-                     (format nil "Required argument ~A is missing."
-                             (arg-spec-name spec)))
-                    diagnostics)))
-           (values
-            (make-arg-binding
-             :name (arg-spec-name spec)
-             :spec spec
-             :value nil
-             :status :missing)
-            diagnostics))))
-    ((null (cdr candidates))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value (binding-candidate-value (car candidates))
-       :status :input)
-      diagnostics))
-    (t
-     (setf diagnostics
-           (%push-bind-diagnostic
-            (%make-bind-diagnostic
-             :error
-             :conflict
-             (format nil "Single argument ~A was provided multiple times."
-                     (arg-spec-name spec))
-             (binding-candidate-position (car candidates)))
-            diagnostics))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value nil
-       :status :conflict)
-      diagnostics))))
-
-(defun %resolve-block-binding (spec candidates diagnostics)
-  (cond
-    ((null candidates)
-     (if (not (null (arg-spec-default spec)))
-         (values
-          (make-arg-binding
-           :name (arg-spec-name spec)
-           :spec spec
-           :value (arg-spec-default spec)
-           :status :default)
-          diagnostics)
-         (progn
-           (when (arg-spec-required spec)
-             (setf diagnostics
-                   (%push-bind-diagnostic
-                    (%make-bind-diagnostic
-                     :error
-                     :missing-required
-                     (format nil "Required block argument ~A is missing."
-                             (arg-spec-name spec)))
-                    diagnostics)))
-           (values
-            (make-arg-binding
-             :name (arg-spec-name spec)
-             :spec spec
-             :value nil
-             :status :missing)
-            diagnostics))))
-    ((null (cdr candidates))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value (binding-candidate-value (car candidates))
-       :status :input)
-      diagnostics))
-    (t
-     (setf diagnostics
-           (%push-bind-diagnostic
-            (%make-bind-diagnostic
-             :error
-             :conflict
-             (format nil "Block argument ~A was provided multiple times."
-                     (arg-spec-name spec))
-             (binding-candidate-position (car candidates)))
-            diagnostics))
-     (values
-      (make-arg-binding
-       :name (arg-spec-name spec)
-       :spec spec
-       :value nil
-       :status :conflict)
-      diagnostics))))
-
-(defun %resolve-position-binding (spec positional-pool position-base diagnostics)
-  (let* ((spec-index (arg-spec-name spec))
-         (offset (- spec-index position-base)))
+(defun %resolve-option-binding (spec candidates diagnostics)
+  (let ((name (arg-spec-name spec))
+        (arity (arg-spec-arity spec)))
     (cond
-      ((minusp offset)
-       (error "Internal bind error: positional index ~S is below base ~S."
-              spec-index position-base))
-      ((< offset (length positional-pool))
-       (values
-        (make-arg-binding
-         :name spec-index
-         :spec spec
-         :value (arg-token-value (nth offset positional-pool))
-         :status :input)
-        diagnostics))
-      ((not (null (arg-spec-default spec)))
-       (values
-        (make-arg-binding
-         :name spec-index
-         :spec spec
-         :value (arg-spec-default spec)
-         :status :default)
-        diagnostics))
+      ((null candidates)
+       (values (%unprovided-binding spec) diagnostics))
+      ((or (eq arity :flag) (null (cdr candidates)))
+       (values (make-arg-binding :name name :spec spec
+                                 :value (binding-candidate-value (car candidates))
+                                 :status :input)
+               diagnostics))
       (t
-       (when (arg-spec-required spec)
-         (setf diagnostics
+       (values (make-arg-binding :name name :spec spec :value nil :status :conflict)
                (%push-bind-diagnostic
                 (%make-bind-diagnostic
-                 :error
-                 :missing-required
-                 (format nil "Required positional argument $~A is missing."
-                         spec-index))
-                diagnostics)))
-       (values
-        (make-arg-binding
-         :name spec-index
-         :spec spec
-         :value nil
-         :status :missing)
-        diagnostics)))))
+                 :error :conflict
+                 (format nil "~A argument ~A was provided multiple times."
+                         (if (eq arity :block) "Block" "Single") name)
+                 (binding-candidate-position (car candidates)))
+                diagnostics))))))
 
-(defun %sure-string (obj)
-  (format nil "~A" obj))
+(defun %resolve-position-binding (spec positional-pool position-base)
+  (let* ((index (arg-spec-name spec))
+         (offset (- index position-base)))
+    (if (< offset (length positional-pool))
+        (make-arg-binding :name index :spec spec
+                          :value (arg-token-value (aref positional-pool offset))
+                          :status :input)
+        (%unprovided-binding spec))))
 
-(defun %first-value (args)
-  (dolist (arg args)
-    (unless (ignore-errors (member (char (string-trim " " arg) 0) (list #\-)))
-      (return-from %first-value arg))))
+(defun %query-name (name-or-spec)
+  "Resolve a query key without formatting an integer through the Lisp printer."
+  (typecase name-or-spec
+    (arg-spec (arg-spec-name name-or-spec))
+    (string (arg-spec-name (parse-arg-spec name-or-spec)))
+    (integer name-or-spec)
+    (t (error "NAME-OR-SPEC must be STRING/ARG-SPEC/INTEGER but: ~A"
+              (type-of name-or-spec)))))
 
-(defun %build-builtin-bindings (builtin-bindings args-input)
-  (labels ((bbb (name value)
-             (setf (gethash name builtin-bindings)
-                   (make-arg-binding :name name
-                                     :value value
-                                     :status :input))))
-    (let ((raw-argv (args-input-raw-argv args-input)))
-      (bbb 0 (args-input-raw-cmd args-input))
-      (bbb "*ARGV*" (format nil "~{~A~^ ~}" raw-argv))
-      (bbb "*USER*" (han.os:current-user))
-      (bbb "*WORKDIR*" (%sure-string (han.host:working-directory-pathname)))
-	      (bbb "*LOADDIR*" (%sure-string (ignore-errors
-	                                      (let ((file
-	                                              (han.host:file-exists-p
-	                                               (han.path:absolute-pathname
-	                                                (%first-value raw-argv)))))
-                                        (and file
-                                             (han.path:parent-directory-pathname
-                                              file)))))))))
+(defun %lookup-arg (name result evaluate)
+  "Share built-in precedence between required checks and value queries."
+  (flet ((lookup (table)
+           (let* ((binding (gethash name table))
+                  (value (and binding (arg-binding-value binding))))
+             (cond ((null binding) (values nil nil))
+                   ((and (consp value) (member (car value) '(:query :concat)))
+                    (funcall evaluate value))
+                   (t (values value (arg-binding-status binding)))))))
+    (multiple-value-bind (value status) (lookup (args-result-builtin-bindings result))
+      (if status
+          (values value status)
+          (lookup (args-result-bindings result))))))
+
+(defun %required-missing-p (name result)
+  "Follow direct references only. Leave concatenation and cycle errors for GET-ARG."
+  (labels ((status-of (key history)
+             (if (member key history :test #'equalp)
+                 (values nil :deferred)
+                 (%lookup-arg key result
+                              (lambda (expression)
+                                (case (car expression)
+                                  (:query (status-of (%query-name (second expression))
+                                                     (cons key history)))
+                                  (:concat (values nil :default))))))))
+    (eq :missing (nth-value 1 (status-of name nil)))))
+
+(defun %missing-diagnostic (spec)
+  (%make-bind-diagnostic
+   :error :missing-required
+   (format nil (ecase (arg-spec-arity spec)
+                 (:flag "Required flag argument ~A is missing.")
+                 (:single "Required argument ~A is missing.")
+                 (:block "Required block argument ~A is missing.")
+                 (:position "Required positional argument $~D is missing."))
+           (arg-spec-name spec))))
+
+(defun %diagnostic-before-p (left right)
+  ;; Empty blocks may lack a position. Keep those in generation order last.
+  (let ((a (arg-diagnostic-position left))
+        (b (arg-diagnostic-position right)))
+    (and a (or (not b) (< a b)))))
 
 (defun bind-args (args-spec args-input &optional (builtin-table nil builtin-table-p))
   "Bind ARGS-INPUT against ARGS-SPEC and return an ARGS-RESULT."
-  (multiple-value-bind (candidate-map positional-pool diagnostics)
+  ;; The caller owns this table and its key test. A merged declaration
+  ;; must not pick a built-in merely because its spelling occurred first.
+  (when builtin-table-p
+    (loop for (merged a b) in (args-spec-merged-spellings args-spec)
+          when (and (eq merged (gethash (arg-spec-name merged) (args-spec-args-table args-spec)))
+                    (not (eq (gethash a builtin-table) (gethash b builtin-table))))
+            do (error "Merged keys ~S and ~S have different built-in bindings. Use one spelling or an EQUALP table."
+                      a b)))
+  (multiple-value-bind (candidate-map positional-list diagnostics)
       (%collect-input-candidates args-spec args-input)
-    (let* ((builtin-bindings
-             (if builtin-table-p
-                 builtin-table
-                 (make-hash-table :test #'equalp)))
-           (bindings (make-hash-table :test #'equalp))
+    (let* ((bindings (make-hash-table :test #'equalp))
+           (table (args-spec-args-table args-spec))
+           (names (%ordered-arg-names args-spec))
+           (positional-pool (coerce positional-list 'vector))
            (position-base (%spec-position-base args-spec))
-           (max-pos-seen nil))
-      ;; Resolve every spec into one final binding.
-      (maphash
-       (lambda (name spec)
-         (let ((candidates (nreverse (copy-list (gethash name candidate-map))))
-               (binding nil))
-           (multiple-value-setq (binding diagnostics)
-             (case (arg-spec-arity spec)
-               (:flag
-                (%resolve-flag-binding spec candidates diagnostics))
-               (:single
-                (%resolve-single-binding spec candidates diagnostics))
-               (:block
-                   (%resolve-block-binding spec candidates diagnostics))
-               (:position
-                (progn
-                  (unless position-base
-                    (error "Internal bind error: positional spec exists but no position base found."))
-                  (setf max-pos-seen
-                        (if max-pos-seen
-                            (max max-pos-seen name)
-                            name))
-                  (%resolve-position-binding
-                   spec positional-pool position-base diagnostics)))
-               (otherwise
-                (error "Internal bind error: unsupported arity ~S."
-                       (arg-spec-arity spec)))))
-           (setf (gethash name bindings) binding)))
-       (args-spec-args-table args-spec))
-      ;; Warn about extra positional inputs that are not covered by positional specs.
-      (when positional-pool
-        (let* ((used-count
-                 (if (and position-base max-pos-seen)
-                     (1+ (- max-pos-seen position-base))
-                     0))
-               (pool-len (length positional-pool)))
-          (when (> pool-len used-count)
-            (loop for i from used-count below pool-len
-                  for token = (nth i positional-pool)
-                  do (setf diagnostics
-                           (%push-bind-diagnostic
-                            (%make-bind-diagnostic
-                             :warning
-                             :unused-option
-                             (format nil "Unused positional input ~A will be ignored."
-                                     (arg-token-text token))
-                             (arg-token-position token))
-                            diagnostics))))))
-      ;; 不自动构建但是保留接口，建议用户根据 context 上下文手动设置
-      (make-args-result
-       :spec args-spec
-       :input args-input
-       :builtin-bindings builtin-bindings
-       :bindings bindings
-       :diagnostics (nreverse diagnostics)))))
+           (used-count 0)
+           (result (make-args-result
+                    :spec args-spec :input args-input :bindings bindings
+                    :builtin-bindings (if builtin-table-p builtin-table
+                                          (make-hash-table :test #'equalp)))))
+      (dolist (name names)
+        (let ((spec (gethash name table)))
+          (ecase (arg-spec-arity spec)
+            ((:flag :single :block)
+             (multiple-value-bind (binding updated)
+                 (%resolve-option-binding spec (nreverse (gethash name candidate-map))
+                                          diagnostics)
+               (setf (gethash name bindings) binding
+                     diagnostics updated)))
+            (:position
+             (setf used-count (max used-count (1+ (- name position-base)))
+                   (gethash name bindings)
+                   (%resolve-position-binding spec positional-pool position-base))))))
+      (loop for i from used-count below (length positional-pool)
+            for token = (aref positional-pool i)
+            do (push (%make-bind-diagnostic
+                      :warning :unused-option
+                      (format nil "Unused positional input ~A will be ignored."
+                              (arg-token-text token))
+                      (arg-token-position token))
+                     diagnostics))
+      ;; All targets now exist, including those declared after their users.
+      (setf (args-result-diagnostics result)
+            (append (args-input-diagnostics args-input)
+                    (stable-sort (nreverse diagnostics) #'%diagnostic-before-p)
+                    (loop for name in names
+                          for spec = (gethash name table)
+                          when (and (arg-spec-required spec)
+                                    (%required-missing-p name result))
+                            collect (%missing-diagnostic spec))))
+      result)))

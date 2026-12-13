@@ -12,9 +12,12 @@ The project system puts a single `.taf` file into a maintainable application pro
 | --- | --- |
 | `i18n.lisp` | Register project human messages and render localized status/errors without changing project data. |
 | `common.lisp` | Shared project constants, paths, and helpers. |
-| `digest.lisp` | Private, portable SHA-256 helpers shared by build and publish identity checks. |
+| `digest.lisp` | Wrap [`han.digest`](../../../../vendor/han/docs/user/digest.md) for file and UTF-8 string hashes used by project and Hub identity checks. |
 | `new.lisp` | Create taf-app project skeletons. |
-| `check.lisp` | Read and validate `taffish.toml` and entry files. |
+| `check.lisp` | Check `taffish.toml` and entry files. Hash the original bytes of `docs/interface.cwl` with `han.digest:sha256-octets` when the descriptor is present. |
+| `interface-reader.lisp`, `interface-metadata.lisp`, `interface-io.lisp` | Decode strict JSON, preserve numeric spelling when requested and check CWL declarations. |
+| `interface-profile.lisp`, `interface-v1.lisp`, `interface-v1-form.lisp` | Select the profile, check identity and validate the frozen `help-v1` fields, scenarios and complete examples. Older forms use their original rules. |
+| `interface-bind-values.lisp`, `interface-bind-conditions.lisp`, `interface-bind-plan.lisp`, `interface-bind.lisp` | Assess one invocation and plan supported wrapper arguments without execution. See the [Core API](../api/taf-core-api.md#interface-api). |
 | `compile.lisp` | Compile project TAF. |
 | `build.lisp` | Build distributable artifacts. |
 | `run.lisp` | Run in project context. |

@@ -1,0 +1,156 @@
+(in-package :taf.core)
+
+;;;; A release descriptor supplies immutable repository locations, never a
+;;;; download host. Only the approved URL in the App Index selects a manifest.
+
+(defparameter +catalog-url-prefix+
+  "https://raw.githubusercontent.com/taffish/interface-catalog/")
+(defconstant +catalog-zip-limit+ (* 128 1024 1024))
+(defconstant +catalog-version-limit+ 10000)
+
+(defun %catalog-hex-p (value digits)
+  (and (stringp value) (= (length value) digits)
+       (every (lambda (c) (or (%cwl-ascii-digit-p c) (char<= #\a c #\f))) value)))
+
+(defun %catalog-positive-digits-p (value)
+  (and (plusp (length value)) (char/= #\0 (char value 0))
+       (every #'%cwl-ascii-digit-p value)))
+
+(defun %catalog-generation-p (value)
+  (and (stringp value) (> (length value) 11) (char= #\. (char value 10))
+       (%cwl-date-p (subseq value 0 10))
+       (%catalog-positive-digits-p (subseq value 11))))
+
+(defun %catalog-shape (object label required &optional optional)
+  (%catalog-ensure
+   (and (hash-table-p object)
+        (every (lambda (k) (nth-value 1 (gethash k object))) required)
+        (loop for k being the hash-keys of object
+              always (or (member k required :test #'equal) (member k optional :test #'equal))))
+   "fields" "Missing or unexpected fields in ~A." label)
+  object)
+
+(defun %catalog-count (object key limit)
+  (let ((n (gethash key object)))
+    (%catalog-ensure (and (integerp n) (<= 1 n limit))
+                     "size" "Invalid ~A, expected an integer from 1 to ~D." key limit)
+    n))
+
+(defun %catalog-sha (object &optional (key "sha256"))
+  (let ((hash (gethash key object)))
+    (%catalog-ensure (%catalog-hex-p hash 64) "digest" "Invalid ~A." key)
+    hash))
+
+(defun %catalog-release-path (path filename)
+  (let* ((prefix "releases/")
+         (start (length prefix))
+         (end (and (%hub-string-prefix-p prefix path) (position #\/ path :start start)))
+         (generation (and end (subseq path start end))))
+    (%catalog-ensure (and (%catalog-generation-p generation)
+                          (string= path filename :start1 (1+ end)))
+                     "location" "Invalid release path for ~A." filename)
+    generation))
+
+(defun %catalog-pointer (url)
+  (let ((start (length +catalog-url-prefix+)))
+    (%catalog-ensure (and (%hub-string-prefix-p +catalog-url-prefix+ url)
+                          (> (length url) (+ start 41))
+                          (char= #\/ (char url (+ start 40)))
+                          (%catalog-hex-p (subseq url start (+ start 40)) 40))
+                     "pointer" "Expected a pinned official interface catalog URL.")
+    (let ((path (subseq url (+ start 41))))
+      (values (subseq url start (+ start 40)) path
+              (%catalog-release-path path "snapshot.json")))))
+
+(defun %catalog-asset-location (asset filename)
+  (let* ((source (%catalog-shape (gethash "source" asset) filename '("commit" "path")))
+         (commit (gethash "commit" source))
+         (path (gethash "path" source)))
+    (%catalog-ensure (%catalog-hex-p commit 40) "location" "Invalid commit for ~A." filename)
+    (%catalog-release-path path filename)
+    (list commit path)))
+
+(defun %catalog-parts (parts zip-source zip-bytes)
+  (%catalog-shape parts "archive.parts" '("source" "count" "bytes" "sha256" "part_bytes"))
+  (let ((location (%catalog-asset-location parts "interface-catalog.zip.parts"))
+        (count (%catalog-count parts "count" 64))
+        (bytes (%catalog-count parts "bytes" 16384))
+        (size (%catalog-count parts "part_bytes" (* 8 1024 1024))))
+    (%catalog-ensure (and (equal (second location) (concatenate 'string (second zip-source) ".parts"))
+                          (= count (ceiling zip-bytes size)))
+                     "parts" "Invalid part count or directory.")
+    ;; Each ASCII row has a digest, two spaces, a fixed-width name and LF.
+    ;; Reject impossible declarations even when a whole ZIP skips this table.
+    (%catalog-ensure (= bytes (* count (+ 64 2 (length "interface-catalog.zip.part-aa") 1)))
+                     "parts" "Invalid table size for ~D parts." count)
+    (list :source location :count count :part-bytes size
+          :bytes bytes :sha (%catalog-sha parts))))
+
+(defun %catalog-asset-sources (archive anchors explicit commit generation)
+  (let* ((zip-name "interface-catalog.zip")
+         (anchor-name "app-source-anchors.json")
+         (source-key (when explicit '("source"))))
+    (%catalog-shape archive "archive" (append '("filename" "bytes" "sha256" "members") source-key)
+                    (when explicit '("parts")))
+    (%catalog-shape anchors "app_source_anchors" (append '("filename" "sha256") source-key))
+    (%catalog-ensure (and (equal (gethash "filename" archive) zip-name)
+                          (equal (gethash "filename" anchors) anchor-name))
+                     "location" "Unexpected ZIP or source anchor filename.")
+    (flet ((location (asset name)
+             (if explicit (%catalog-asset-location asset name)
+                 (list commit (format nil "releases/~A/~A" generation name)))))
+      (let ((zip (location archive zip-name))
+            (anchor (location anchors anchor-name)))
+        (%catalog-ensure (and (equal (first zip) (first anchor))
+                              (equal (%catalog-release-path (second zip) zip-name)
+                                     (%catalog-release-path (second anchor) anchor-name)))
+                         "location" "ZIP and anchors must share a pinned release directory.")
+        (values zip anchor)))))
+
+(defun %catalog-manifest (document commit generation)
+  (%catalog-shape document "snapshot.json"
+                  '("generation" "apps" "app_versions" "catalog_sha256" "archive" "app_source_anchors")
+                  '("locations_version"))
+  (let ((archive (gethash "archive" document))
+        (anchors (gethash "app_source_anchors" document))
+        (versions (%catalog-count document "app_versions" +catalog-version-limit+))
+        (explicit (nth-value 1 (gethash "locations_version" document))))
+    (%catalog-ensure (and (%catalog-hex-p commit 40) (%catalog-generation-p generation)
+                          (equal (gethash "generation" document) generation)
+                          (or (not explicit) (eql (gethash "locations_version" document) 1)))
+                     "manifest" "Unmatched generation or unsupported locations version.")
+    (multiple-value-bind (zip-source anchors-source)
+        (%catalog-asset-sources archive anchors explicit commit generation)
+      (let ((zip-size (%catalog-count archive "bytes" +catalog-zip-limit+))
+            (members (1+ (* 2 versions))))
+        (%catalog-ensure (eql members (gethash "members" archive))
+                         "members" "Expected ~D ZIP members." members)
+        (list :generation generation :apps (%catalog-count document "apps" versions)
+              :versions versions :catalog-sha (%catalog-sha document "catalog_sha256")
+              :zip-sha (%catalog-sha archive) :zip-bytes zip-size :members members
+              :anchors-sha (%catalog-sha anchors)
+              :zip-source zip-source :anchors-source anchors-source
+              :parts (when (nth-value 1 (gethash "parts" archive))
+                       (%catalog-parts (gethash "parts" archive) zip-source zip-size)))))))
+
+(defun %catalog-part-rows (manifest octets)
+  "Verify the table as bytes before interpreting its canonical ASCII lines."
+  (let* ((parts (getf manifest :parts))
+         (count (getf parts :count))
+         (size (getf parts :part-bytes)))
+    (%catalog-ensure (and parts (= (length octets) (getf parts :bytes))
+                          (equal (han.digest:sha256-octets octets) (getf parts :sha))
+                          (every (lambda (b) (< b 128)) octets))
+                     "parts" "Invalid part table size, SHA-256 or encoding.")
+    (let ((rows (%split-string-on-char (map 'string #'code-char octets) #\Newline))
+          (alphabet "abcdefghijklmnopqrstuvwxyz"))
+      (%catalog-ensure (and (= (length rows) (1+ count)) (equal (car (last rows)) ""))
+                       "parts" "Invalid part table line count or final newline.")
+      (loop for row in rows for i below count
+            for name = (format nil "interface-catalog.zip.part-~C~C"
+                               (char alphabet (floor i 26)) (char alphabet (mod i 26)))
+            for digest = (and (>= (length row) 66) (subseq row 0 64))
+            do (%catalog-ensure (and (%catalog-hex-p digest 64)
+                                     (string= row (concatenate 'string "  " name) :start1 64))
+                                "parts" "Invalid part table row for ~A." name)
+            collect (list name (min size (- (getf manifest :zip-bytes) (* i size))) digest)))))

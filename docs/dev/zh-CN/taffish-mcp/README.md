@@ -1,6 +1,9 @@
 # taffish-mcp
 
-`taffish-mcp` 是面向 AI 客户端的 MCP stdio server。它是现有 TAFFISH 实现之上的适配层，不是新的业务层。它的职责是暴露保守的、结构化的 tools、resources 和 prompts，让 AI 客户端可以理解 TAFFISH 状态，而不是只能从非结构化终端输出中猜。
+使用前先看[客户端配置、调用示例和本地审批](usage.md)。
+
+`taffish-mcp` 通过 stdio 为 AI 客户端提供结构化工具、资源和提示，支持查看 TAFFISH
+状态、编写项目、编译和规划调用。运行计划需要配置内置执行器并逐次批准。
 
 ## 系统位置
 
@@ -15,10 +18,9 @@
 ## 编译边界
 
 源码、文件、项目及已安装 app 的编译共享核心内联边界规则，见
-[参数替换、转发与展示](../../../standards/zh-CN/argument-passing.md)。compiler 的源码/
-片段元信息保留在内部，不改变 tool schema 或 JSON 结构。摘要中列出包含 `[[taf:`
-的源码行，只表示文本候选，不等于已解析的依赖或确定会执行的调用。MCP 编译不会
-执行生成的 shell 或子 app。
+[参数替换、转发与展示](../../../standards/zh-CN/argument-passing.md)。编译器在内部保留
+源码及片段元信息。摘要中包含 `[[taf:` 的源码行只表示潜在调用，依赖解析需另行核对。
+MCP 编译不会执行生成的 shell 或子 app。
 
 ## 人类 CLI Help 与机器语言边界
 
@@ -41,19 +43,67 @@ server 已处理的请求级失败继续返回 JSON-RPC error 或 tool error res
 protocol-only stdout 的已知例外。全局信号处理器和 SIGTERM 行为不变。边界范围及限制见
 [han.host](../han/host.md)。
 
+## 能力发现和离线帮助
+
+旧客户端沿用 `initialize` 握手，默认版本为 `2025-11-25`。`2026-07-28` 路径使用
+`server/discover`，并在每次请求的 `params._meta` 中携带协议版本和客户端能力。
+通过 `tools/list` 查看当前模式可用的工具。实际调用也必须遵守相同限制。
+
+给 `taffish_get_help` 传入 `topic: "reference"` 可列出内置英文规范。选择
+`language`、`arguments`、`project-spec`、`flow`、`shell` 或 `containers`，
+可再指定章节。续读时将返回的 `nextOffset` 作为 `offset`。改动规范后重新构建，
+并在源码目录外验证离线读取。
+
+## 已安装 App 的 interface
+
+`taffish_get_app_interface` 调用 `taf.core:installed-interface-view` 核对安装收据、
+版本化启动器、冻结快照、当前启用的描述及来源。无需 Index 或参数库 ZIP 即可离线
+查询。随包描述、参数库补齐的描述和私有项目随包描述使用同一查询入口。
+
+1. `target` 填已安装的名称、命令或精确产物名。需要时用 `version` 指定完整包装
+   版本。`scope` 默认 `user`。有多个候选时，在目标范围内选择精确产物名。
+2. 从 `entries` 选择 `entry`。用 `scenario` 查看示例、条件和预期结果，用
+   `parameter` 查看单个参数的完整说明。`query` 可筛选入口或所选入口的参数。
+3. 保存 `appRef` 供规划使用。同一查询翻页时传回 `interfaceSha256`，将 `nextOffset`
+   作为 `offset`。`help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回，可同时
+   回传配对的 `queryId`。改变选择时移除 `queryId`、`cursor` 和 `offset`。摘要变化时
+   重新开始查询。每页行数上限 `limit` 默认 10，范围 1–30。
+
+返回的文字和示例路径都按不可信数据处理。分别查看覆盖范围、验证记录、原生规则
+和场景规则。仅凭展示分组无法判断必填项。即使 CWL `outputs` 为空，也可能有流输出
+或其他副作用。证据缺失、歧义或损坏时查看原因并参考原有帮助，禁止猜测执行绑定。
+
+上下文较短时，客户端可以只展示[当前任务](usage.md#三种用法)所需的工具，并保留任务
+切换入口。保留必填字段，优先传递 `structuredContent`。筛选工具不改变服务端权限。
+
 ## 安全边界
 
-MCP server 包含偏只读和偏编译的能力，但不是全部只读。既有 `taffish_update_index`、
-`taffish_create_project`、`taffish_build_project` 会写本地文件；`taffish_install_app`
-和 `taffish_uninstall_app` 默认 dry-run，但可按请求执行变更。这些既有能力不变。
-它有意不暴露：
+由服务进程的 `TAFFISH_MCP_MODE` 选择模式。未知值按 `readonly` 处理。
+工具不能自行开启执行或批准计划。
 
-1. `taf run`。
-2. `taf publish`。
-3. 容器镜像 build/push。
-4. 任意 shell 执行。
+| 模式 | 除查看、编译和规划之外的能力 |
+| --- | --- |
+| `classic`（默认） | 保留既有本地管理工具。更新索引、创建及构建项目会写入文件。安装和卸载默认 dry-run。 |
+| `readonly` | 无。 |
+| `execute` | 设置绝对路径 `TAFFISH_MCP_RUNNER` 后提供 `taffish_run_plan` 和 `taffish_get_run_result`。管理工具仍禁用。 |
 
-编译类工具可以返回生成的 shell code，但不会执行它。app invocation compile 会校验参数并返回 shell code，但不会运行 taf-app，也不会拉取容器镜像。
+`taffish_update_index` 在调用方显式传入 `syncInterfaceCatalog: true` 时同步获准
+采用的参数库。此操作不改已安装的 App。需要修复时另行授权并使用 CLI。
+
+`taffish_plan_invocation` 生成预览。`kind: "app"` 使用 `appRef`、`scope`、
+`interfaceSha256`、`entry`、`scenario` 和带类型的 `values`。选择 `file` 或
+`project` 时分别使用 `path` 或 `startDir`，声明输入文件、预期输出文件和 stdin
+来源。运行本地代码还需要单独启用 `TAFFISH_MCP_ALLOW_CODE=1`。申请执行前核对
+准确目标、输入、输出和限制。
+
+[内置执行器](../../../../taffish-mcp/runner.lisp)使用同一个 `taffish-mcp` 程序，
+需另行配置本机 Docker 或 Linux Podman，并固定本地镜像 ID。用返回的 `planId` 和 `requestKey` 申请审阅。用户在独立终端
+审阅冻结的程序、文件和运行策略，批准仅适用于该计划。批准后再次提交同一对标识才
+启动运行。通过 `runId` 或 `requestKey` 查询状态和产物，断开重连后也先查询。
+仅有预览或等待批准的记录时，无法证明运行成功。
+
+编译工具仍不执行返回的 shell。工具接口始终不提供直接 `taf run`、`taf publish`、
+镜像构建和推送、任意宿主机 shell 执行。
 
 Smoke 和 trust 元数据只作为数据暴露给 AI 检查。MCP 不会运行 smoke command，
 也不会拉取镜像或启动容器来验证它们。
@@ -77,7 +127,7 @@ index/hub 检查完全离线，不探测后端。即使 `exit_code` 为 1，返�
 默认人类 Hub 摘要不限制 MCP 的证据：结构化检查和 issues 完整保留，机器字段与类型稳定。
 共享只读扫描使用批量探测加速，不引入持久验证缓存或减少摘要校验；MCP 不输出人类 TTY/
 日志进度。CLI/core 的 `install --repair` 刻意不暴露给 MCP：不新增 repair tool、参数或
-执行入口，既有 install tool 也不是 repair 入口；这不移除既有 MCP 写操作。
+执行入口，既有 install tool 也不是 repair 入口；classic 模式保留原有写入控制。
 
 Package 维护工具以 planner 为核心。`taffish_check_outdated`、
 `taffish_plan_install_all`、`taffish_plan_upgrade` 和 `taffish_plan_prune`
@@ -100,7 +150,7 @@ Package 维护工具以 planner 为核心。`taffish_check_outdated`、
 2. MCP server 进程环境中的 `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。
 3. 自动后端选择。
 
-这只会影响通用 `<container:...>` tag 的生成 shell。MCP 仍然不会执行 shell 或启动容器。
+这只会影响通用 `<container:...>` tag 的生成 shell。编译工具仍然不会执行 shell 或启动容器。
 
 MCP compile 工具也会继承 MCP server 进程中的本机 runtime arg 环境变量：
 
@@ -108,7 +158,7 @@ MCP compile 工具也会继承 MCP server 进程中的本机 runtime arg 环境�
 2. `TAFFISH_PODMAN_RUN_ARGS`
 3. `TAFFISH_APPTAINER_RUN_ARGS`
 
-这些变量只影响生成的 shell。MCP 不会执行 shell。
+这些变量只影响生成的 shell，不授予执行权限。
 
 ## 主要文件
 
@@ -117,6 +167,13 @@ MCP compile 工具也会继承 MCP server 进程中的本机 runtime arg 环境�
 | `package.lisp` | 包导出。 |
 | `protocol.lisp` | MCP JSON-RPC framing、response helper、JSON 转换、version/help 文本。 |
 | `i18n.lisp` | 只为人类 CLI 入口提供内置英/中文 help。 |
+| `mode.lisp` | 进程级能力选择与工具调用限制。 |
+| `reference.lisp` | 构建时嵌入规范并按主题和章节查询。 |
+| `interface.lisp` | 已安装 interface 的只读查询和分页。 |
+| `runner-policy.lisp` | 检查工作目录、输入文件、容器引擎和固定镜像，记录执行快照。 |
+| `runner-oci.lisp` | 准备输入、监管隔离容器、收集声明的输出并清理运行环境。 |
+| `runner.lisp` | 管理冻结计划、独立审批、单次执行和回执。 |
+| `invocation.lisp` | 调用预览、计划身份、提交和结果查询。 |
 | `compiler.lisp` | 基于 `taffish-core` 的 source/file 验证、编译和摘要。 |
 | `app.lisp` | 已安装 taf-app 的解析、检查、用法摘要和安全 app invocation compile。 |
 | `project.lisp` | 当前项目检查、用法摘要、check、compile 和安全 build helper。 |
@@ -139,6 +196,7 @@ Tool 名字统一使用稳定的 `taffish_` 前缀。名字应该足够短，方
    MCP 应先用它们生成计划，再建议用户执行有副作用的 CLI 命令。
 6. `taffish_check_environment` 复用 core doctor result，只暴露只读结构化诊断，
    不能获得 init/repair 输入。
+7. 用 `taffish_get_app_interface` 查询已安装 App 的参数，用 `taffish_plan_invocation` 预览调用。只有已配置执行器的 `execute` 会话提供 `taffish_run_plan` 和 `taffish_get_run_result`。每个符合条件的计划都须经人工单独批准后才能执行。
 
 错误结果应尽量使用结构化输出：
 
@@ -172,7 +230,7 @@ Resources 是 AI 在选择工具前可以读取的参考材料，应该保持简
 修改 `taffish-mcp` 时，应检查：
 
 1. 新 tool 是否和已有 tool 重复。
-2. 是否暴露了执行、发布、镜像构建或任意 shell 行为。
+2. 工具列表和调用是否都将执行限制在独立批准的计划内，并排除发布、镜像构建和任意宿主机 shell。
 3. 是否调用已有 `taffish-core` / `taf-core` 逻辑，而不是重新实现。
 4. 返回 JSON 是否保持数组为数组、对象为对象。
 5. 错误结果是否有足够结构，方便 AI 客户端处理。

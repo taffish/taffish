@@ -32,16 +32,16 @@ TAFFISH works at the level of a single command. Here, `0.12.1` identifies the Fa
 2. **Find and install a release.** Browse the Hub or search its index with `taf`. The `taf install` command installs the selected app's source and shell wrapper. The versioned command selects that exact release. The shorter alias, such as `taf-fastqc`, selects the newest version installed in the same scope. [View FastQC 0.12.1-r1 in the Hub](https://taffish.github.io/?pkg=fastqc&ver=0.12.1-r1)
 3. **Run it from your shell.** For a containerized app, the wrapper invokes Docker, Podman or Apptainer. The backend fetches the image on first use if it is missing and reuses its cache on subsequent runs. The same command works inside a larger script or workflow.
 
-For AI clients, `taffish-mcp` exposes app inspection, argument handling and compilation through MCP over stdio. You can use the CLI on its own. [System architecture](docs/architecture/README.en.md) · [MCP interface](docs/standards/en/mcp-interface-spec.md)
+AI clients can use `taffish-mcp` over stdio to look up installed App parameters, check a TAF script or Flow and preview a call offline. The built-in runner is off by default. Each supported plan requires separate human approval. [Connect a client and choose permissions](docs/dev/en/taffish-mcp/usage.md) · [System architecture](docs/architecture/README.en.md)
 
 ## Quick Install
 
-Choose [GitHub](#github), [Gitee](#gitee) or [local/offline installation](#local-or-offline-install). The official 0.12.0 packages contain `taf`, `taffish` and `taffish-mcp`, built with Han Lisp 0.3.0. You can install and check these commands without installing Lisp or a container backend. [0.12.0 release notes](docs/releases/v0.12.0.md)
+Choose [GitHub](#github), [Gitee](#gitee) or [local/offline installation](#local-or-offline-install). The 0.13.0 platform packages contain `taf`, `taffish` and `taffish-mcp`, built with Han Lisp 0.5.0. You can install and check these commands without installing Lisp or a container backend. [0.13.0 release notes](docs/releases/v0.13.0.md)
 
 | <a name="supported-platforms"></a><a name="system-requirements"></a>Platform | Package | Additional requirements | Build implementation |
 | --- | --- | --- | --- |
-| <a name="macos-dependencies"></a>Apple Silicon macOS 15 or later | `taffish-0.12.0-darwin-arm64.tar.xz` | None | [SBCL](https://www.sbcl.org/) 2.4.9 |
-| <a name="linux-dependencies"></a>glibc-based Linux x86-64 | `taffish-0.12.0-linux-amd64.tar.gz` | `tar`, `gzip` | [LispWorks](https://www.lispworks.com/) |
+| <a name="macos-dependencies"></a>Apple Silicon macOS 15 or later | `taffish-0.13.0-darwin-arm64.tar.xz` | None | [SBCL](https://www.sbcl.org/) 2.4.9 |
+| <a name="linux-dependencies"></a>glibc-based Linux x86-64 | `taffish-0.13.0-linux-amd64.tar.gz` | `tar`, `gzip` | [LispWorks](https://www.lispworks.com/) |
 
 The installation commands below include `--accept-runtime-license`. On Linux, this explicitly accepts the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt) without an interactive `yes` prompt; read and accept the terms before running a command. Omit the option if you prefer to confirm during installation. macOS does not require this confirmation and ignores the option.
 
@@ -93,7 +93,7 @@ To pin the installer and package to the same version, fetch the installer from t
 
 ### Local or Offline Install
 
-If you have a 0.12.0 checkout containing the signed platform packages, choose one of these commands and run it from the checkout root.
+If you have a 0.13.0 checkout containing the signed platform packages, choose one of these commands and run it from the checkout root.
 
 **Personal installation:**
 
@@ -109,7 +109,7 @@ sudo sh install/install-taffish.sh --local --system --accept-runtime-license
 
 <a name="release-interface"></a>
 
-For an offline machine, place these **five files from the same version** in one directory. Take the [installer](install/install-taffish.sh), your complete platform archive, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc`. The archive and its three verification files are in the [package directory](target/packages-0.12.0/). If you have only macOS download parts, [reassemble the complete archive first](install/README.md#local-installation-with-0120-and-later). Choose one of these commands and run it from the copied directory.
+For an offline machine, place these **five files from the same version** in one directory. Take the [installer](install/install-taffish.sh), your complete platform archive, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc`. The archive and its three verification files are under `target/packages-0.13.0/` in the release checkout. If you have only macOS download parts, [reassemble the complete archive first](install/README.md#local-installation-with-0120-and-later). Choose one of these commands and run it from the copied directory.
 
 **Personal installation:**
 
@@ -123,11 +123,11 @@ sh install-taffish.sh --local --user --accept-runtime-license
 sudo sh install-taffish.sh --local --system --accept-runtime-license
 ```
 
-Local mode checks beside the installer first, then in `../target/packages-0.12.0/` relative to the installer. It skips the network index update. For a moved or renamed archive, add `--archive /path/to/package` and keep its verification files beside it. An offline run of a containerized app also needs the app, its dependencies and its image available locally. [Offline installation options](install/README.md#local-installation-with-0120-and-later)
+Local mode checks beside the installer first, then in `../target/packages-0.13.0/` relative to the installer. It skips the network index update. For a moved or renamed archive, add `--archive /path/to/package` and keep its verification files beside it. An offline run of a containerized app also needs the app, its dependencies and its image available locally. [Offline installation options](install/README.md#local-installation-with-0120-and-later)
 
 ### Verify Installation
 
-For a default user installation, set `PATH` in your current shell and add the same export to your shell profile for future sessions. Then check the three core commands. Each reports `0.12.0` for this release, including on an offline machine.
+For a default user installation, set `PATH` in your current shell and add the same export to your shell profile for future sessions. Then check the three core commands. Each reports `0.13.0` for this release, including on an offline machine.
 
 ```sh
 export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
@@ -161,17 +161,20 @@ FastQC prints `FastQC v0.12.1`. The first `--` passes the following option throu
 | What do you want to update? | How |
 | --- | --- |
 | TAFFISH itself (`taf`, `taffish`, `taffish-mcp`) | Rerun the new release's installer with the original install scope (`--user` or `--system`) and paths. For an offline upgrade, use `--local` with the new release's signed platform package. [Core upgrade instructions](install/README.md#upgrade-and-removal) |
-| Local Hub index | Run `taf update` to refresh the catalog of available apps and versions. Installed app versions stay in place. |
+| Local Hub index | Run `taf update` to refresh available apps and versions. It also syncs the optional interface catalog when advertised by the official index. Installed apps stay unchanged. |
+| App parameter descriptions | New installs use a valid bundled `interface.cwl`. If it is missing, they look for an exact match in the local catalog. Apps can run without it. For an installed version, run `taf install APP VERSION --repair --dry-run` after `taf update`. Omit `--dry-run` to apply. Healthy apps keep their existing build. |
 | Installed Hub apps | After refreshing the index, run `taf upgrade` to preview available upgrades. Run `taf upgrade --yes` to apply the plan. |
 
-Both Hub commands default to user scope. For system-installed apps, use `--system` when refreshing the index, previewing upgrades and applying them.
+To preview repairs for every installed version, run `taf install --all-installed --repair`. Add `--yes` to apply the plan.
+
+These Hub commands default to user scope. For system-installed apps, add `--system` to `taf update` and to both previews and actual runs of `taf install … --repair` and `taf upgrade`.
 
 ## Guides
 
 | I want to… | Start here |
 | --- | --- |
 | Find a tool or workflow | [Browse apps and flows](https://taffish.github.io/) · [Use the Hub from the CLI](https://github.com/taffish/taffish-docs/blob/main/en/taffish-hub.en.md) |
-| <a name="taf-app-smoke-metadata"></a><a name="github-and-publishing-dependencies"></a>Package a tool or assemble a flow | [App author guide](https://github.com/taffish/taffish-docs/blob/main/en/app-developer-guide.en.md) · [Flow author guide](https://github.com/taffish/taffish-docs/blob/main/en/taf-flow-developer-guide.en.md) · [TAF scripting tutorial](https://github.com/taffish/taffish-docs/blob/main/en/taf-script-tutorial.en.md) · [App metadata and smoke checks](docs/standards/en/taffish-project-spec.md#smoke) |
+| <a name="taf-app-smoke-metadata"></a><a name="github-and-publishing-dependencies"></a>Package a tool or assemble a flow | [App author guide](https://github.com/taffish/taffish-docs/blob/main/en/app-developer-guide.en.md) · [Flow author guide](https://github.com/taffish/taffish-docs/blob/main/en/taf-flow-developer-guide.en.md) · [CWL description and publish requirements](docs/standards/en/taffish-project-spec.md#app-parameter-description) · [TAF scripting tutorial](https://github.com/taffish/taffish-docs/blob/main/en/taf-script-tutorial.en.md) · [App metadata and smoke checks](docs/standards/en/taffish-project-spec.md#smoke) |
 | <a name="runtime-config-and-mirrors"></a><a name="container-backends"></a><a name="docker"></a><a name="podman"></a><a name="apptainer"></a><a name="apptainer-shared-sif-cache-for-system-installs"></a>Choose a container backend or deploy on a cluster | [Docker, Podman and Apptainer](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#container-backends) · [System scope, mirrors and shared SIF caches](https://github.com/taffish/taffish-docs/blob/main/en/system-administration.en.md) |
 | <a name="environment-diagnostics"></a><a name="troubleshooting"></a><a name="taf-or-an-installed-app-command-is-not-found"></a><a name="taf-update-fails-with-github-connection-reset"></a><a name="apptainer-says-mksquashfs-is-missing"></a><a name="apptainer-says-no-writable-apptainer-image-directory-found"></a><a name="apptainer-prints-converting-sif-file-to-temporary-sandbox-every-run"></a><a name="docker-permission-denied"></a>Troubleshoot a command or an installation | Run `taf doctor --user` for a local diagnostic. [Troubleshooting](https://github.com/taffish/taffish-docs/blob/main/en/troubleshooting.en.md) · [Upgrade or remove TAFFISH](install/README.md#upgrade-and-removal) |
 | <a name="human-cli-language"></a><a name="shell-completion"></a><a name="vim-syntax-highlighting"></a>Configure my shell or CLI language | `taf config language en` or `taf config language zh`. [Language settings and packs](docs/standards/en/localization.md) · [Shell completion](completion/README.md) · [Vim syntax](vim-highlight/README.md) |

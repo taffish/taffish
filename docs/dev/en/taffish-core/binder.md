@@ -37,6 +37,8 @@ List context values are joined with spaces; other non-string values are converte
 expansion still applies. Compare this with block-token encoding in
 [Argument Passing](../../../standards/en/argument-passing.md).
 
+Path built-ins substitute literal filesystem text. Quote the path for its shell context. For example, `cat "::*HOMEDIR*::/identity.txt"` keeps spaces and brackets together. Bare substitution retains shell word splitting and globbing. Paths containing quotes, dollar signs or backticks need additional care in shell templates.
+
 ## taf-app Command Mode
 
 The binder has special logic for `taf-app`:

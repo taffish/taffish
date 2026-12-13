@@ -15,7 +15,12 @@
      ,@body))
 
 (defun %hub-diagnostic-path-key (path)
-  (let ((name (string-right-trim "/" (han.path:->namestring path))))
+  ;; Diagnostics also receive wildcard pathnames as literal namestrings.
+  ;; Preserve that read-only convention. Do not expand them or use it for writes.
+  (let* ((literal (if (and (pathnamep path) (wild-pathname-p path))
+                      (han.path:->namestring path)
+                      path))
+         (name (string-right-trim "/" (han.host:native-namestring literal))))
     (if (equal name "") "/" name)))
 
 (defparameter *hub-diagnostic-probe-script*
@@ -189,13 +194,20 @@ done
                               :launcher-file :command-launcher-file :bin-dir)
                   collect (getf entry key))
             (when (getf entry :installation-home)
-              (list (%taffish-home-dir (getf entry :installation-home) "apps")))
+              (list (%taffish-home-dir (getf entry :installation-home) "apps")
+                    (%taffish-home-dir (getf entry :installation-home) "bin")))
             (when (getf entry :install-root)
               (list (han.path:parent-directory-pathname
                      (han.path:directory-pathname (getf entry :install-root)))))
             (when (getf entry :metadata-file)
               (list (han.path:parent-directory-pathname (getf entry :metadata-file))))
             (when source (list (han.path:join-path source "target/")))
+            ;; The receipt and the selected home may use different spellings.
+            ;; Prime both paths that %hub-installed-path-problem will inspect.
+            (when (and (getf entry :installation-home) (getf entry :package-name)
+                       (getf entry :version-id) (getf entry :artifact-name))
+              (let ((expected (getf (%hub-installed-expected-layout entry) :source-dir)))
+                (list expected (han.path:join-path expected "target/"))))
             (when snapshot
               (mapcar (lambda (relative) (han.path:join-path snapshot relative))
                       '("" "taffish.toml" "src/" "docs/" "docs/help.md" ".taf-build.json"))))))
@@ -213,6 +225,7 @@ done
   (let ((*hub-diagnostic-properties* (or *hub-diagnostic-properties* (make-hash-table :test #'equal)))
         (*hub-diagnostic-listings* (or *hub-diagnostic-listings* (make-hash-table :test #'equal)))
         (*hub-diagnostic-programs* (or *hub-diagnostic-programs* (make-hash-table :test #'equal)))
+        (*project-regular-input-p* (lambda (path) (%hub-diagnostic-test "-f" path)))
         (*hub-diagnostic-total* (length entries))
         (*hub-diagnostic-completed* 0)
         (*hub-diagnostic-phase* :validate))

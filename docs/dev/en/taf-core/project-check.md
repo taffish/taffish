@@ -4,15 +4,13 @@
 
 ## Role
 
-`project-check` upgrades "a directory that looks like a taf-app" into "a structurally verified taf-app project".
+`%read-checked-project` validates the project structure, `taffish.toml`, help file and main TAF. Compilation and builds use this reader, including compilation for `taf run` and source builds during installation. These operations can build a legacy App with no parameter description.
 
-Many upper commands depend on it:
+`taf check` calls `project-check`, which also reads `docs/interface.cwl` and validates it offline against the project identity and declared profile. A missing file or valid template passes local checking. An invalid or unsupported description raises an error.
 
-1. `project-compile`
-2. `project-build`
-3. `project-run`
-4. `project-publish`
-5. Source builds inside `hub-install`
+For `help-v1`, check English section headings, declared types, references, evidence, coverage, rules and example inputs. The same evaluator used for a request checks each complete example. A placeholder resource describes an input without opening it. Conditions that remain unknown cannot establish that a hard rule is satisfied. Review wording, actual tool behavior and file effects separately.
+
+Legacy draft2 through draft5 documents use their original checkers. `taf publish` requires a valid `ready` description under `help-v1` matching the package, command, repository and full packaging version. Publish checks the working tree during planning and verifies the description in the candidate Git commit before publication. Partial coverage is allowed. [App parameter description](../../../standards/en/taffish-project-spec.md#app-parameter-description)
 
 ## TOML Subset
 
@@ -143,6 +141,9 @@ image and record digest/platform metadata.
 | `:main-path` | Main relative path. |
 | `:main-file` | Main absolute path. |
 | `:help-file` | `docs/help.md`. |
+| `:interface-status` | `:missing`, `:template` or `:ready`. |
+| `:interface-profile`, `:interface-revision`, `:interface-sha256` | Profile, description revision and SHA-256 of the original file bytes, when present. |
+| `:interface-entry-coverage`, `:interface-stale-translations`, `:interface-binding-notes` | Entry inventory and compatibility diagnostics. `help-v1` excludes embedded translations, so its stale count is zero. |
 | `:target-dir` | target directory. |
 | `:runtime-pipe` | Runtime pipe. |
 | `:runtime-command-mode` | Runtime command mode. |

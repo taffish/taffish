@@ -172,7 +172,8 @@ _taf_hub_case_outdated_upgrade_and_prune() {
   assert_contains "$list_json" '"version_id": "0.1.0-r2"' "upgrade installs r2" || exit 1
   assert_not_contains "$list_json" '"version_id": "0.1.0-r1"' "upgrade prune-old removes r1" || exit 1
 
-  run_output=$(taf-multi-demo) || exit 1
+  # Finish the alias history write before a filtered run removes its test home.
+  run_output=$(TAF_HISTORY_MODE=sync taf-multi-demo) || exit 1
   assert_eq "multi r2" "$run_output" "unversioned alias runs latest installed version" || exit 1
   )
 }
@@ -292,6 +293,18 @@ _taf_hub_case_install_uninstall_idempotency() {
 }
 
 run_taf_hub_conformance() {
+  for catalog_case in offline github gitee integrity race history origin-race head-recovery custom-config; do
+    run_case "taf-hub/interface-catalog-$catalog_case" \
+      python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/interface-catalog.py" "$catalog_case"
+  done
+  for interface_case in bundled catalog repair batch guards scope rebuild git-origin damaged lost-pointer worktree special-files linked-bin; do
+    run_case "taf-hub/install-interface-$interface_case" \
+      python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/install-interface.py" "$interface_case"
+  done
+  for boundary_case in origins roots sizes upgrade-paths selected-roots; do
+    run_case "taf-hub/catalog-boundary-$boundary_case" \
+      python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/catalog-boundary.py" "$boundary_case"
+  done
   for size in 300 1000; do
     run_case "taf-hub/performance-$size" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/performance.py" "$size"

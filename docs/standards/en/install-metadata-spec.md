@@ -110,6 +110,12 @@ exec <command_file> "$@"
 
 When multiple versions of the same command are installed, the unversioned alias should point to the newest version id.
 
+The selected home may be a directory alias, including the default user home. A 0.12.0 receipt can retain that spelling while a later receipt names the physical directory. Both participate in alias selection and uninstall fallback when they refer to the same bin directory. PATH checks also recognize either spelling. Existing receipts keep their recorded paths.
+
+For a user install, home/bin can also link to an existing command directory inside the same home, outside TAFFISH's managed data directories. New receipts pin the physical directory. Install, repair and uninstall recognize older receipts that name the link. An existing command in this shared directory must match a launcher for the installed App before TAFFISH replaces or removes it.
+
+When upgrading a 0.12.0 user installation whose home/bin link points outside the home, create a dedicated directory within the home. Copy the regular versioned and alias launchers listed in the old install.json receipts into it, preserving executable permissions. Repoint home/bin to the new directory and check a versioned command and the default alias via home/bin. Keep the original files until verification is complete. Receipts that use home/bin continue to work without editing.
+
 Refresh rules:
 
 1. Scan all install metadata in the same home.
@@ -143,6 +149,39 @@ taffish.package-plan/v1
 JSON package plans keep the full item list, including current and skipped
 items. Human text output may suppress skipped items and report `no changes`
 when no local state change is planned.
+
+## Optional interface data
+
+The App receipt remains `taffish.install/v1`. A successful new installation
+checks the frozen `docs/interface.cwl`. Only an absent original permits an
+offline lookup in the same home. Catalog adoption requires the canonical
+repository, package, full version including `-rN`, command and verified source
+commit to match. Private projects use bundled data only. A missing or rejected
+description does not invalidate a healthy App. Preview and installation both
+require a nonempty description of at most 32 MiB for the installed copy.
+
+Under the version root, `interfaces/current.json` uses
+`taffish.installed-interface/v1`. Its `generation` selects a directory under
+`interfaces/generations/` and `provenance_sha256` binds its `provenance.json`.
+The `taffish.interface-provenance/v1` record identifies the App and source
+commit when verified, records `bundled` or `catalog`, profile, description
+revision, coverage and local static check, and binds the exact bytes of
+`interface.cwl` by length and SHA-256. Catalog records also identify the
+snapshot, manifest, ZIP, member and approved review digest.
+
+The profile in the provenance record identifies how to interpret the installed copy. Retain the recorded draft identifier for older descriptions. A local `ready` check alone provides neither catalog approval nor execution permission.
+
+The writer publishes the pair before replacing the pointer. Use
+`taf install APP VERSION --repair` for existing versions. A data-only repair
+leaves `install.json`, build outputs and launchers intact. An explicit repair
+can adopt a higher catalog revision for the same identity. A lower revision
+or different bytes at the same revision cannot replace the active copy.
+
+For an indexed local Git linked worktree, the optional `linked_worktree_interface_blob` receipt field records the blob ID obtained from the verified source commit. JSON null records that the path was absent. An unreadable or unsupported entry is marked `unverified`. Offline repair checks the original bytes against the saved ID without resolving the installed copy of the Git worktree link. Older receipts without this evidence still run the App and report when the description cannot be verified.
+
+If the provenance record is missing or damaged, automatic recovery requires an exact match to its pinned SHA-256. A full App rebuild that cannot restore the pair may leave `interfaces/blocked.json` with the old provenance digest or a null value if the pointer was unreadable. This file guards against an unintended downgrade. Only `current.json` activates a generation. Preserve the backup for manual recovery when no digest can be verified.
+
+The writer saves the validated provenance digest in `interfaces/blocked.json` before publishing a generation. If the pointer disappears, only the exact pinned record can recover it. If both the pointer and the guard are missing while old generations remain, keep the backup for manual recovery. A fresh store with only private staging directories can retry normally.
 
 ## Uninstall Behavior
 

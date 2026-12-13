@@ -39,18 +39,19 @@ Gitee 通过所选标签的 `target/packages-<version>/` 提供下载。
 本地安装使用完整平台包，不直接读取分片清单。若手动下载了 Gitee 分片，先按 `.parts` 清单中的顺序拼回标准包名；保留相邻的原包校验清单、签名和公钥，再执行本地安装。
 
 <details>
-<summary>手动合并 0.12.0 的两个 macOS 分片</summary>
+<summary>手动合并 macOS 分片</summary>
 
-将两片、`.parts` 清单和离线安装所需文件放在同一目录，再运行：
+将同一版本的全部分片、分片清单、安装器和三个验签文件放入空目录。
 
 ```sh
-shasum -a 256 -c taffish-0.12.0-darwin-arm64.tar.xz.parts &&
-cat taffish-0.12.0-darwin-arm64.tar.xz.part-aa \
-    taffish-0.12.0-darwin-arm64.tar.xz.part-ab > taffish-0.12.0-darwin-arm64.tar.xz &&
+export LC_ALL=C
+archive=taffish-0.13.0-darwin-arm64.tar.xz
+shasum -a 256 -c "$archive.parts" &&
+cat "$archive".part-?? > "$archive" &&
 sh install-taffish.sh --local --verify gpg
 ```
 
-`.parts` 校验用于发现分片损坏，来源可信性仍由原始整包签名清单和固定发布公钥验证。示例针对 0.12.0 的两片，后续版本片数可能不同；正常在线安装会自动完成合并。
+安装器在解包前按已签名的发布清单校验合并出的整包。通过 Gitee 联网安装时会自动完成合并。
 
 </details>
 
@@ -80,7 +81,7 @@ sh install-taffish.sh --local --archive /path/to/my-package --verify gpg
 解包前用 `ARCHIVE-SHA256SUMS` 核对整包，安装前用包内 `target/SHA256SUMS` 逐个核对
 三个程序。`--verify gpg` 要求两份清单都通过固定发布公钥的签名验证。
 `--checksum-*`、`--signature-*` 用于覆盖包内程序的校验材料。包外清单、签名和公钥见
-[0.12.0 平台包目录](../target/packages-0.12.0/)。维护者制作安装包的步骤见
+0.13.0 发布副本中的 `target/packages-0.13.0/`。维护者制作安装包的步骤见
 [源码构建指南](../docs/dev/zh-CN/build-from-source.md)。
 
 包中程序及配套文件的布局如下。
@@ -129,13 +130,13 @@ bootstrap 应先从独立可信渠道获取并检查 fixed-tag 安装器，再�
 gpg --show-keys --fingerprint TAFFISH-RELEASE-KEY.asc
 ```
 
-将主密钥的指纹与可信渠道提供的 TAFFISH 发布指纹 `F863 33E6 0BD6 74F1 59A5  651A B919 3F30 C424 7BB2` 核对。一致后，先验清单签名，再核对两个压缩包的摘要。Linux 上最后一条命令也可用 `sha256sum -c ARCHIVE-SHA256SUMS`。
+确认文件中只有一个主密钥，且其指纹与可信渠道提供的 TAFFISH 发布指纹 `F863 33E6 0BD6 74F1 59A5  651A B919 3F30 C424 7BB2` 一致，再运行下面整段命令。清单签名通过后才会核对两个压缩包的摘要。Linux 上最后一条命令也可用 `sha256sum -c ARCHIVE-SHA256SUMS`。
 
 ```sh
-keydir=$(mktemp -d)
-gpg --batch --dearmor --output "$keydir/release.gpg" TAFFISH-RELEASE-KEY.asc
-gpgv --keyring "$keydir/release.gpg" ARCHIVE-SHA256SUMS.asc ARCHIVE-SHA256SUMS
-shasum -a 256 -c ARCHIVE-SHA256SUMS
+keydir=$(mktemp -d) &&
+  gpg --batch --dearmor --output "$keydir/release.gpg" TAFFISH-RELEASE-KEY.asc &&
+  gpgv --keyring "$keydir/release.gpg" ARCHIVE-SHA256SUMS.asc ARCHIVE-SHA256SUMS &&
+  shasum -a 256 -c ARCHIVE-SHA256SUMS
 ```
 
 ## 安装后的语言
@@ -167,7 +168,7 @@ TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 `shasum`；在线来源需要 `curl` 或 `wget`。默认 `auto` 模式下，`gpg` 和 `gpgv` 是
 可选签名增强；严格 `--verify gpg` 模式要求两者都存在。
 
-三个预编译命令都已内置 Han Lisp 0.3.0。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
+0.13.0 构建的三个命令均内置 Han Lisp 0.5.0。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
 只链接 macOS 系统库，无需 Homebrew 或 `zstd`。Linux 版本用 LispWorks 构建。两个平台的用户均无需另外安装 Lisp 实现。
 
 ## 默认路径和 scope
@@ -227,16 +228,16 @@ Gitee/中国地区 user 安装：
 curl -fsSL https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh | sh -s -- --user
 ```
 
-要将安装脚本和平台包都固定到 0.12.0，请使用该标签下的脚本。
+固定版本时，请使用与平台包同一标签的安装脚本。下面以 0.13.0 为例。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/taffish/taffish/v0.12.0/install/install-taffish.sh | sh -s -- --version 0.12.0 --user
+curl -fsSL https://raw.githubusercontent.com/taffish/taffish/v0.13.0/install/install-taffish.sh | sh -s -- --version 0.13.0 --user
 ```
 
 Gitee 对应的命令使用相同的版本标签。
 
 ```sh
-curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.12.0/install/install-taffish.gitee.sh | sh -s -- --version 0.12.0 --user
+curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.13.0/install/install-taffish.gitee.sh | sh -s -- --version 0.13.0 --user
 ```
 
 离线安装 0.11.0 时使用同一标签的原版脚本和源码归档。在 macOS 上，如果 Gitee 要求登录才能下载旧版的单个大文件，可以改用 Gitee 的标签归档。[0.11.0 离线安装说明](https://github.com/taffish/taffish/blob/v0.11.0/README-CN.md#本地或离线安装)
@@ -403,12 +404,15 @@ installer 子集需要在 macOS 和 Linux 两个 release 平台运行；发布�
 
 ## 升级和移除
 
+升级到 0.13.0 或回退前，请先停止向同一 TAFFISH home 写入的旧进程和后台任务。Han Lisp 0.5.0 修正了 SBCL 追加文件和加锁时对字面文件名的处理。如果目录名含方括号或反斜杠，请核对用户 home 中的 `logs/history.jsonl` 和 `logs/history.jsonl.lock` 是否另有转义后同名的副本。如有两份，请先保留两份并备份数据，确认应使用的路径后再恢复写入。遇到超时请勿直接删锁或合并目录。[迁移说明](../vendor/han/docs/upgrade-0.5.zh-CN.md)
+
 按原安装范围和路径重新运行安装器，即可升级三个核心命令。`taf upgrade`
 只升级 taf-app。
 
 macOS 用户从 0.11.0 的 SBCL 构建升级时，请保留 Homebrew 的 `zstd`，直到安装器识别完旧命令并完成升级。
-分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告 0.12.0。
-新版 SBCL 命令启动时无需 Homebrew 的 `zstd`。
+分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告 `0.13.0`。
+
+要更新已有 Hub App 的参数资料，先执行 `taf update`，再用 `taf install APP VERSION --repair --dry-run` 预览，确认后去掉 `--dry-run` 执行。系统安装的 App 需在这两条命令上都加 `--system`。[App 维护说明](../docs/dev/zh-CN/taf-core/hub-maintenance.md)
 
 当前没有专门的核心 uninstaller。手动移除前，应先卸载不再需要的 app、备份自定义
 `config.toml`，并确认 home 中的 index、日志和镜像 cache 不再需要。

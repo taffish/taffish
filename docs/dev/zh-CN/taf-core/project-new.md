@@ -4,13 +4,14 @@
 
 ## 作用
 
-`taf new` 不只是创建目录。它会生成一个可检查、可构建、可发布的最小项目：
+`taf new` 创建可在本地检查和构建的项目。工具和 Flow 都会生成英文 `help-v1` 模板，写明项目身份，以封装命令为首个命令词、`#main` 为初始入口。先按实际情况补齐并核对[输入、用法、结果和依据](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述)，再将状态设为 `ready`。单独的 `docs/help.md` 提供终端帮助。
 
 ```text
 <project>/
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
   .gitignore
@@ -19,6 +20,8 @@
   docker/Dockerfile              可选
   .github/workflows/build-image.yml  可选
 ```
+
+生成的 `.gitignore` 用 `/target/*` 忽略构建产物，并用 `!/target/.gitkeep` 保留占位文件。本地 wrapper 和快照可继续测试。旧项目采用这些规则时，须另行从 Git 索引中移除已跟踪的生成物。
 
 ## 输入参数
 

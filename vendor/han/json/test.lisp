@@ -5,7 +5,7 @@
     (check-true (stringp help-string))
     (check-true (search "han.json" help-string))
     (check-true (search "get-json" help-string)))
-  (check-equal "0.3.0" (han.json:version nil)))
+  (check-equal "0.5.0" (han.json:version nil)))
 
 (deftest test-han-json-parse-object-basic ()
   (let ((json (han.json:parse-json
@@ -161,6 +161,51 @@
     (check-equal 2 (hash-table-count object))
     (check-equal 0 (han.json:get-json object "A"))
     (check-equal '(nil t) (multiple-value-list (han.json:get-json object "a")))))
+
+(deftest test-han-json-reject-duplicate-decoded-keys ()
+  (dolist (text '("{\"x\":null,\"x\":false}" "{\"\":1,\"\":2}"
+                  "{\"x\":[{\"k\":false,\"\\u006b\":2}]}"
+                  "[{\"x\":{\"1\":1,\"1\":2}}]" "{\"\\/\":1,\"/\":2}"))
+    (check-error (han.json:json-error) (han.json:parse-json-unique-keys text)))
+  (let* ((text " {\"a\":false, \"\\u0061\":2}")
+         (message (handler-case (han.json:parse-json-unique-keys text)
+                    (han.json:json-error (e) (princ-to-string e)))))
+    (check-true (search "\"a\"" message))
+    (check-true (search "position 13" message))
+    (check-equal 2 (han.json:get-json (han.json:parse-json text) "a"))))
+
+(deftest test-han-json-unique-keys-per-object ()
+  (let* ((text "[{\"a\":false,\"A\":1},{\"a\":{\"a\":2}},{\"\\u00E9\":1,\"e\\u0301\":2}]")
+         (items (han.json:parse-json-unique-keys text)))
+    (check-equal '(nil t) (multiple-value-list (han.json:get-json (aref items 0) "a")))
+    (check-equal 1 (han.json:get-json (aref items 0) "A"))
+    (check-equal 2 (han.json:get-json (han.json:get-json (aref items 1) "a") "a"))
+    (check-equal 2 (hash-table-count (aref items 2))))
+  (dolist (text '(" true " "null" "10.2" "\"abc\"" "false"))
+    (check-equal (multiple-value-list (han.json:parse-json text))
+                 (multiple-value-list (han.json:parse-json-unique-keys text))))
+  (dolist (invalid '(nil 3 "" "false 2" "[1,]" "\"\\uD800\"" "{\"x\":33,}"))
+    (check-error (han.json:json-error) (han.json:parse-json-unique-keys invalid))))
+
+(deftest test-han-json-duplicate-file-compatibility ()
+  (let ((file (%han-host-temp-file "han-json-duplicate" "json")))
+    (unwind-protect
+         (progn
+           (han.host:with-open-utf8-file (out file :direction :output :if-exists :error)
+             (write-string "{\"x\":1,\"\\u0078\":false}" out))
+           (dolist (parse (list #'han.json:parse-json-file #'han.json:read-json-file))
+             (check-equal '(nil t)
+                          (multiple-value-list (han.json:get-json (funcall parse file) "x")))))
+      (when (probe-file file) (delete-file file)))))
+
+(deftest test-han-json-invalid-object-key ()
+  (let ((obj (make-hash-table :test #'equal)))
+    (setf (gethash 7 obj) "bad key")
+    (check-true (han.json:json-object-p obj))
+    (check-error (han.json:json-error) (han.json:json-keys obj))
+    (check-error (han.json:json-error) (han.json:encode-json (vector obj)))
+    (setf (gethash "a" obj) t)
+    (check-error (han.json:json-error) (han.json:encode-json obj))))
 
 (deftest test-han-json-write-to-caller-stream ()
   (let ((value (han.json:json-array 1 :null)))

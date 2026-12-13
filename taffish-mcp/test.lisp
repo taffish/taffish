@@ -62,6 +62,9 @@
 (defun %mcp-test-structured (tool-result)
   (han.json:get-json tool-result "structuredContent"))
 
+(defun %mcp-test-reply-text (result)
+  (han.json:get-json (aref (han.json:get-json result "content") 0) "text"))
+
 (defun %mcp-test-temp-root ()
   (han.path:join-path
    (han.path:temporary-directory)
@@ -257,7 +260,7 @@ Initial MCP project test release.
        (han.path:delete-directory-tree ,root :if-does-not-exist :ignore))))
 
 (han.test:deftest test-taffish-mcp-version-string-basic ()
-  (han.test:check-true (search "taffish-mcp 0.12.0" *taffish-mcp-version*)))
+  (han.test:check-true (search "taffish-mcp 0.13.0" *taffish-mcp-version*)))
 
 (han.test:deftest test-taffish-mcp-initialize-response ()
   (let* ((raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}")
@@ -342,7 +345,7 @@ Initial MCP project test release.
          (structured (%mcp-test-structured result)))
     (han.test:check-equal nil (han.json:get-json result "isError"))
     (han.test:check-true
-     (search "taffish-mcp 0.12.0"
+     (search "taffish-mcp 0.13.0"
              (han.json:get-json structured "taffish_mcp")))
     (han.test:check-true
      (> (length (han.json:get-json structured "features")) 0))
@@ -598,6 +601,15 @@ Initial MCP project test release.
     (han.test:check-equal t (han.json:get-json structured "ok"))
     (han.test:check-equal 1 (length args))))
 
+(han.test:deftest test-taffish-mcp-flow-static-redirect ()
+  (let* ((source (format nil "<taffish>~%[[taf: taf-first ]] | [[taf: taf-second ]] < other.txt~%"))
+         (result (call-tool "taffish_summarize_source" (%json-object (cons "source" source))))
+         (flow (han.json:get-json (%mcp-test-structured result) "flow"))
+         (step (aref (han.json:get-json flow "steps") 1)))
+    (han.test:check-equal :null (han.json:get-json step "pipe_from"))
+    (han.test:check-true (search "stdin" (han.json:get-json flow "notice")))
+    (han.test:check-true (search "Static" (%mcp-test-reply-text result)))))
+
 (han.test:deftest test-taffish-mcp-compile-file ()
   (let* ((root (%mcp-test-temp-root))
          (file (han.path:join-path root "main.taf")))
@@ -759,6 +771,8 @@ Initial MCP project test release.
       (han.test:check-equal "taf-mcp-demo-v0.1.0-r1"
                             (han.json:get-json structured "recommended_command"))
       (han.test:check-equal 1 (length required))
+      (han.test:check-true (search "input" (%mcp-test-reply-text result)))
+      (han.test:check-true (search "taffish_plan_invocation" (han.json:get-json structured "usage_note")))
       (han.test:check-equal "docker" (han.json:get-json smoke "backend"))
       (han.test:check-equal
        "sha256:2222222222222222222222222222222222222222222222222222222222222222"
@@ -777,6 +791,10 @@ Initial MCP project test release.
            (structured (%mcp-test-structured result)))
       (han.test:check-equal nil (han.json:get-json result "isError"))
       (han.test:check-equal t (han.json:get-json structured "ok"))
+      (han.test:check-equal t (han.json:get-json structured "compiled"))
+      (han.test:check-equal nil (han.json:get-json structured "executed" :missing))
+      (han.test:check-equal "unknown" (han.json:get-json structured "app_option_validity"))
+      (han.test:check-true (search "unknown" (%mcp-test-reply-text result)))
       (han.test:check-true
        (search "reads.fa" (han.json:get-json structured "shell")))
       (han.test:check-true
@@ -995,6 +1013,9 @@ Initial MCP project test release.
            (structured (%mcp-test-structured result)))
       (han.test:check-equal nil (han.json:get-json result "isError"))
       (han.test:check-equal nil (han.json:get-json structured "ok"))
+      (han.test:check-equal nil (han.json:get-json structured "compiled" :missing))
+      (han.test:check-true (search "failed" (%mcp-test-reply-text result)))
+      (han.test:check-true (search "input" (%mcp-test-reply-text result)))
       (han.test:check-true
        (han.json:json-object-p
         (han.json:get-json structured "error"))))))
@@ -1365,3 +1386,16 @@ Initial MCP project test release.
              (han.test:check-true
               (han.json:get-json (%mcp-test-structured result) "ok"))))
       (setf (symbol-function 'taf.core:hub-install-many) original))))
+
+(han.test:deftest test-taffish-mcp-v1-default-entry-is-never-first-by-position ()
+  (let* ((main (%json-object (cons "id" "#main")))
+         (other (%json-object (cons "id" "#other")))
+         (query (%json-object (cons "scenario" "rows")))
+         (entries (vector other main)))
+    (han.test:check-true (eq main (%interface-selection entries query t)))
+    (han.test:check-true (null (%interface-selection entries (%json-object) t)))
+    (han.test:check-true
+     (handler-case (progn (%interface-selection (vector other) query t) nil)
+       (error () t)))
+    (setf (gethash "entry" query) "other")
+    (han.test:check-true (eq other (%interface-selection entries query t)))))

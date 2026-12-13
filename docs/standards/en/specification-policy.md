@@ -35,8 +35,10 @@ Specification documents use draft versions:
 | Version | Meaning |
 | --- | --- |
 | `Draft v0.1` | Historical draft aligned with the TAFFISH 0.3.x reference implementation. |
-| `Draft v0.2` | Current draft aligned with the TAFFISH 0.11.x reference implementation and an operational public Hub/index ecosystem. |
+| `Draft v0.2` | Introduced against TAFFISH 0.11.x. The draft also covers the 0.13.0 App parameter description, its publication requirements and the optional interface catalog advertised by the Hub index. |
 | `v1.0` | Consider after language, project format, Hub index, and install format are validated by real ecosystem usage. |
+
+The [App parameter profile](taffish-project-spec.md#app-parameter-description) was frozen as `help-v1` on 2026-12-13. Its field and evaluation rules have a separate version from the wider specification draft. New descriptions and migrations use that exact identifier.
 
 Schema fields use independent versions such as `taffish.index/v1`, `taffish.install/v1`, and `taffish.config/v1`. Schema versions do not need to match the TAFFISH program version exactly.
 

@@ -2,6 +2,8 @@
 
 `han.json` is a minimal portable JSON parser/writer. TAFFISH uses it to read Hub index and install metadata, and to output JSON results for list/which and related commands.
 
+For `help-v1`, use the [Core interface reader](../../../../taf-core/project/interface-reader.lisp). It rejects duplicate keys and can retain original number spellings for binding. An ordinary parsed float cannot distinguish `1.25` from `1.250`.
+
 ## Data Model
 
 | JSON | Lisp representation |
@@ -28,7 +30,8 @@ Note: JSON false and Lisp nil are the same value, so object field reads must use
 | `json-keys` | Return sorted keys. |
 | `get-json` | Read field; second value indicates existence. |
 | `set-json` | Set field. |
-| `parse-json` | Parse string. |
+| `parse-json` | Parse JSON. The last value of a repeated key wins. |
+| `parse-json-unique-keys` | Reject duplicate decoded keys, including in nested objects. |
 | `read-json-file` | Read and parse file. |
 | `encode-json` | Encode to string. |
 | `write-json-file` | Write file. |

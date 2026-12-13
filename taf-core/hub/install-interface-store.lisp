@@ -1,0 +1,190 @@
+(in-package :taf.core)
+
+;;;; The caller owns the installation write lock. Only current.json publishes
+;;;; a generation. Old generations stay readable for readers of an old pointer.
+
+(defconstant +installed-interface-limit+ +interface-document-limit+)
+
+(defun %check-installed-interface-size (size)
+  (%catalog-ensure (<= 1 size +installed-interface-limit+)
+                   "size" "Expected 1 to ~D bytes for an installed interface."
+                   +installed-interface-limit+))
+
+(defun %installed-interface-json (bytes label)
+  ;; The strict JSON reader is shared with the CWL validator. A receipt
+  ;; failure here must identify the installed file, not the author's CWL.
+  (handler-case (%catalog-json bytes)
+    (%catalog-error ()
+      (%catalog-fail "damaged" "Invalid JSON in ~A." label))))
+
+(defun %installed-interface-pointer (path)
+  (when (%catalog-safe-file path t)
+    (let* ((raw (%catalog-read-bytes path +catalog-manifest-limit+))
+           (pointer (%installed-interface-json raw "interfaces/current.json")))
+      (%catalog-shape pointer "interfaces/current.json"
+                      '("schema" "generation" "provenance_sha256"))
+      (%catalog-ensure (and (equal "taffish.installed-interface/v1" (gethash "schema" pointer))
+                            (%catalog-hex-p (gethash "generation" pointer) 64)
+                            (%catalog-hex-p (gethash "provenance_sha256" pointer) 64))
+                       "pointer" "Unrecognized pointer in interfaces/current.json.")
+      (values pointer (han.digest:sha256-octets raw)))))
+
+(defun %installed-interface-generation (dir id)
+  (han.path:join-path dir "generations/" (concatenate 'string id "/")))
+
+(defun %installed-interface-pair (dir digest)
+  ;; An unsafe path is never a missing or repairable member. Check both paths
+  ;; even when one is missing, before opening anything in the generation.
+  (let* ((record (han.path:join-path dir "provenance.json"))
+         (cwl (han.path:join-path dir "interface.cwl"))
+         (record-p (%catalog-safe-file record t))
+         (cwl-p (%catalog-safe-file cwl t))
+         (raw (and record-p (%catalog-read-bytes record +catalog-manifest-limit+))))
+    (unless (and raw (equal digest (han.digest:sha256-octets raw)))
+      (return-from %installed-interface-pair (values nil nil :damaged)))
+    (let* ((info (%installed-interface-json raw "provenance.json"))
+           (bytes (and cwl-p (%catalog-read-bytes cwl +installed-interface-limit+))))
+      (%catalog-ensure (hash-table-p info) "receipt" "Invalid interface provenance.")
+      (if (and bytes (plusp (length bytes))
+               (eql (length bytes) (gethash "interface_bytes" info))
+               (equal (han.digest:sha256-octets bytes) (gethash "interface_sha256" info)))
+          (values bytes info)
+          (values nil info :damaged)))))
+
+(defun %installed-interface-blocked-digest (dir)
+  (let ((path (han.path:join-path dir "blocked.json")))
+    (when (%catalog-safe-file path t)
+      (let* ((marker (%installed-interface-json
+                      (%catalog-read-bytes path +catalog-manifest-limit+) "interfaces/blocked.json"))
+             (digest (and (hash-table-p marker) (gethash "provenance_sha256" marker))))
+        (%catalog-ensure (%catalog-hex-p digest 64)
+                         "damaged" "Check interfaces/blocked.json and the installation backup.")
+        digest))))
+
+(defun %installed-interface-orphans-p (dir)
+  ;; Ignore only the private, non-published staging directories. Never infer
+  ;; which generation was current from a directory name, timestamp or record.
+  (let ((generations (han.path:join-path dir "generations/")))
+    (when (%catalog-path-present-p generations "directory" t)
+      (multiple-value-bind (out err status)
+          (han.os:run-program
+           (list "/bin/sh" "-c"
+                 "test -r \"$1\" && test -x \"$1\" || exit 1
+                  for p in \"$1\"/*; do
+                    [ -e \"$p\" ] || [ -L \"$p\" ] || continue
+                    case \"${p##*/}\" in taf-update-????????) continue;; esac
+                    printf found; break
+                  done"
+                 "taf-interface-generations" (%catalog-native-name generations)))
+        (declare (ignore err))
+        (%catalog-ensure (eql 0 status) "damaged" "Could not inspect installed interface generations.")
+        (plusp (length out))))))
+
+(defun %hub-interface-read (root &key with-provenance-digest)
+  "Return the original bytes and provenance, NIL if absent, or :DAMAGED as
+the third value for missing or mismatched members. The fourth value, when
+present, pins the only provenance that can restore a lost record.
+With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance of a healthy pair."
+  (let* ((dir (han.path:join-path root "interfaces/"))
+         (pointer (%installed-interface-pointer (han.path:join-path dir "current.json"))))
+    (if pointer
+        (let ((digest (gethash "provenance_sha256" pointer)))
+          (multiple-value-bind (bytes info damaged)
+              (%installed-interface-pair
+               (%installed-interface-generation dir (gethash "generation" pointer)) digest)
+            (if (and with-provenance-digest info (not damaged))
+                (values bytes info nil nil digest)
+                (values bytes info damaged (unless info digest)))))
+        (let ((digest (%installed-interface-blocked-digest dir)))
+          (cond (digest (values nil nil :damaged digest))
+                ((%installed-interface-orphans-p dir)
+                 (%catalog-fail "damaged" "Missing interfaces/current.json for existing generations.")))))))
+
+(defun %installed-interface-new-json (file object)
+  (han.host:with-open-utf8-file (out file :direction :output
+                                          :if-exists :error :if-does-not-exist :create)
+    (han.json:write-json object out :indent 2)))
+
+(defun %installed-interface-recovery-pin (old)
+  ;; NIL means provably absent. An unreadable file or a wrong node type is
+  ;; unknown and must survive an App rebuild as a non-restorable guard.
+  (handler-case
+      (let ((pointer (%installed-interface-pointer (han.path:join-path old "current.json"))))
+        (or (and pointer (gethash "provenance_sha256" pointer))
+            (%installed-interface-blocked-digest old)
+            (and (%installed-interface-orphans-p old) :null)))
+    (%catalog-error () :null)
+    (file-error () :null)
+    (stream-error () :null)))
+
+(defun %installed-interface-preserve-block (previous-root root scope)
+  ;; Only current.json publishes a generation. Preserve the old revision
+  ;; protection even if the new App itself can be repaired successfully.
+  (let ((old (han.path:join-path previous-root "interfaces/"))
+        (dir (han.path:join-path root "interfaces/")))
+    (unless (%catalog-safe-file (han.path:join-path dir "current.json") t)
+      (let ((pin (%installed-interface-recovery-pin old)))
+        (when pin
+          (%catalog-ensure-directory dir)
+          (%catalog-access scope "755" dir)
+          (%call-with-catalog-temp-directory
+           dir (lambda (stage)
+                 (let ((guard (han.path:join-path stage "blocked.json")))
+                   (%installed-interface-new-json guard (han.json:json-object (cons "provenance_sha256" pin)))
+                   (%catalog-access scope "644" guard)
+                   (%catalog-replace guard (han.path:join-path dir "blocked.json"))))))))))
+
+(defun %installed-interface-stage (stage scope id bytes info)
+  (let* ((pair (%catalog-ensure-directory (han.path:join-path stage "files/")))
+         (cwl (han.path:join-path pair "interface.cwl"))
+         (record (han.path:join-path pair "provenance.json"))
+         (pointer (han.path:join-path stage "current.json")))
+    (with-open-file (stream cwl :direction :output :element-type '(unsigned-byte 8)
+                                :if-exists :error :if-does-not-exist :create)
+      (write-sequence bytes stream))
+    (%installed-interface-new-json record info)
+    (let ((digest (han.digest:sha256-file record)))
+      (%catalog-ensure (equalp bytes (%installed-interface-pair pair digest))
+                       "digest" "Installed interface failed read-back.")
+      (%installed-interface-new-json
+       pointer (han.json:json-object
+                (cons "schema" "taffish.installed-interface/v1")
+                (cons "generation" id)
+                (cons "provenance_sha256" digest)))
+      (%catalog-access scope "644" cwl record pointer)
+      (%catalog-access scope "755" pair)
+      (values pair pointer digest))))
+
+(defun %hub-interface-write (root scope bytes provenance)
+  "Publish a new, independently readable pair under an existing installation."
+  (%catalog-check-directory root)
+  (%catalog-ensure (member scope '(:user :system)) "interface" "Invalid installation scope.")
+  (%check-installed-interface-size (length bytes))
+  (let* ((dir (han.path:join-path root "interfaces/"))
+         (generations (han.path:join-path dir "generations/"))
+         (current (han.path:join-path dir "current.json"))
+         (prior (nth-value 1 (%installed-interface-pointer current))))
+    (dolist (path (list dir generations))
+      (unless (%catalog-path-present-p path "directory" t)
+        (%catalog-ensure-directory path)
+        (%catalog-access scope "755" path)))
+    (%call-with-catalog-temp-directory
+     generations
+     (lambda (stage)
+       (let* ((id (han.digest:sha256-string (%catalog-native-name stage)))
+              (final (%installed-interface-generation dir id)))
+         (multiple-value-bind (pair pointer digest)
+             (%installed-interface-stage stage scope id bytes provenance)
+           (%catalog-ensure (not (%catalog-path-present-p final "directory" t))
+                            "generation" "Interface generation already exists.")
+           ;; Pin exactly this validated provenance before the first externally
+           ;; visible rename. A lost pointer can never authorize a lower revision.
+           (let ((guard (han.path:join-path stage "blocked.json")))
+             (%installed-interface-new-json guard (han.json:json-object (cons "provenance_sha256" digest)))
+             (%catalog-access scope "644" guard)
+             (%catalog-replace guard (han.path:join-path dir "blocked.json")))
+           (%rename-to-exact-path pair final t)
+           (%catalog-check-directory final)
+           (%catalog-ensure (equal prior (%catalog-file-digest current))
+                            "superseded" "Installed interface pointer changed.")
+           (%catalog-replace pointer current)))))))

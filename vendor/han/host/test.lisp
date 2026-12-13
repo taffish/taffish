@@ -54,7 +54,7 @@
     (check-true (search "fd 2" help-string))
     (check-true (search "closed stderr returns NIL" help-string))
     (check-true (search "run-program" help-string)))
-  (check-equal "0.3.0" (han.host:version nil)))
+  (check-equal "0.5.0" (han.host:version nil)))
 
 (deftest test-host-argv ()
   (let ((argv (han.host:argv)))
@@ -995,3 +995,212 @@
            (check-error (type-error) (han.host:atomic-replace-file file nil))
            (with-open-file (in file) (check-equal "keep" (read-line in))))
       (han.host:delete-directory-tree root))))
+
+(deftest test-host-native-path-contract ()
+  (dolist (name '("literal?*[]" "emoji-😀" "./staged.tmp" "dir/sub/" "name\\suffix"))
+    (check-equal name (han.host:native-namestring name)))
+  (check-equal "app.log" (han.host:native-namestring #p"app.log"))
+  (check-equal "launcher" (han.host:native-namestring #p"launcher"))
+  (check-error (type-error) (han.host:native-namestring 42))
+  (dolist (bad (list "" (format nil "a~Cb" (code-char 0)) (make-pathname :name :wild :type "log")))
+    (check-error (file-error) (han.host:native-namestring bad)))
+  (check-true (nth-value 0 (subtypep 'han.host:unsupported-host-function 'error))))
+
+(deftest test-host-environment-directory-identity ()
+  (let ((root (han.host:make-private-directory (han.host:temporary-directory))))
+    (unwind-protect
+         (flet ((verify (suffix)
+                  (let ((target (concatenate 'string root suffix)))
+                    (han.host:create-directory target)
+                    (dolist (raw (list target (concatenate 'string target "/")))
+                      (let ((tmp (han.host::%temporary-directory (constantly raw)))
+                            (home (han.host::%home-directory raw)))
+                        (check-true (han.path:directory-pathname-p tmp))
+                        (check-true (stringp home))
+                        (dolist (dir (list tmp (pathname home)))
+                          (check-equal (han.host:file-info target)
+                                       (han.host:file-info dir)))
+                        (let ((child (han.host:make-private-directory tmp)))
+                          (check-equal 0 (search (concatenate 'string target "/") child))))))))
+           (verify "testd")
+           (verify "test[1]")
+           (verify "test[1]/nested.dir")
+           ;; ECL marks backslashes as wild even in physical components.
+           #-ecl (verify "test\\d")
+           #+ecl
+           (let ((unsupported (concatenate 'string root "test\\d")))
+             (han.host:create-directory unsupported)
+             (check-error (file-error) (han.host::%home-directory unsupported))
+             (check-error (file-error)
+               (han.host::%temporary-directory (constantly unsupported)))))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-empty-environment-directories ()
+  (check-equal (han.host::%home-directory nil) (han.host::%home-directory ""))
+  (flet ((choose (entries)
+           (han.host:native-namestring
+            (han.host::%temporary-directory
+             (lambda (key) (cdr (assoc key entries :test #'string=)))))))
+    (check-equal "/one/" (choose '(("TMPDIR" . "/one") ("TEMP" . "/two"))))
+    (check-equal "/two/" (choose '(("TMPDIR" . "") ("TEMP" . "/two/") ("TMP" . "/three"))))
+    (check-equal "/three/" (choose '(("TEMP" . "") ("TMP" . "/three"))))
+    (check-equal "/tmp/" (choose '(("TMPDIR" . "") ("TEMP" . "") ("TMP" . ""))))))
+
+(deftest test-host-native-append-and-lock-share-file-identity ()
+  (let* ((root (%han-host-test-directory))
+         (name (concatenate 'string (han.host:native-namestring root) "资料 [1]/events[1].log"))
+         (neighbor (concatenate 'string (han.host:native-namestring root) "资料 [1]/events\\[1].log")))
+    (unwind-protect
+         (let ((file (han.host:append-utf8-line name "first")))
+           (check-equal name (han.host:native-namestring file))
+           ;; FIND-EXECUTABLE checks existence only and returns a native name.
+           (let ((found (han.host:find-executable name)))
+             (check-true found)
+             (check-equal (format nil "first~%")
+                          (han.host:run-program-sync (list "/bin/cat" found)
+                                                     :ignore-error-status nil)))
+           (han.host:append-utf8-line neighbor "other")
+           (han.host:append-utf8-line file "second")
+           (check-equal (format nil "first~%second~%")
+                        (han.host:run-program-sync (list "/bin/cat" name) :ignore-error-status nil))
+           (check-equal (format nil "other~%")
+                        (han.host:run-program-sync (list "/bin/cat" neighbor) :ignore-error-status nil))
+           (flet ((contend (held other)
+                    (han.host:call-with-exclusive-file-lock
+                     held (lambda ()
+                            (check-equal :distinct
+                                         (han.host:call-with-exclusive-file-lock
+                                          neighbor (constantly :distinct) :timeout 0))
+                            (handler-case
+                                (progn (han.host:call-with-exclusive-file-lock
+                                        other (constantly nil) :timeout 0)
+                                       (error "Lock acquired twice."))
+                              (han.host:file-lock-timeout (condition)
+                                (check-true (typep condition 'simple-error))
+                                (check-equal other (han.host:file-lock-error-path condition))
+                                (check-equal :timeout (han.host:file-lock-error-operation condition))
+                                (check-false (han.host:file-lock-error-errno condition))))))))
+             (contend name file)
+             (contend file name)))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-native-relative-parent-with-rebound-defaults ()
+  (let* ((root (%han-host-test-directory))
+         (other (merge-pathnames "other/" root)))
+    (unwind-protect
+         (progn
+           (ensure-directories-exist (merge-pathnames "anchor" other))
+           (uiop:with-current-directory (root)
+             (let ((*default-pathname-defaults* other))
+               (han.host:append-utf8-line "nested/notes.log" "yes")
+               (han.host:call-with-exclusive-file-lock "locked/data.lock" (constantly t))))
+           (dolist (name '("nested/notes.log" "locked/data.lock"))
+             (check-true (probe-file (merge-pathnames name root)))
+             (check-false (probe-file (merge-pathnames name other)))))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-lock-conditions-and-callback-identity ()
+  (let* ((root (%han-host-test-directory))
+         (file (merge-pathnames "app.lock" root))
+         (expected (make-condition 'simple-error :format-control "caller" :format-arguments nil)))
+    (unwind-protect
+         (progn
+           (check-true
+            (eq expected
+                (handler-case
+                    (han.host:call-with-exclusive-file-lock file (lambda () (error expected)))
+                  (error (e) e))))
+           (check-equal :escaped
+                        (catch 'leave
+                          (han.host:call-with-exclusive-file-lock
+                           file (lambda () (throw 'leave :escaped)) :timeout 0)))
+           (check-true (han.host:call-with-exclusive-file-lock file (constantly t) :timeout 0))
+           ;; Opening a directory for writing must fail before the callback.
+           (let ((dir (string-right-trim "/" (han.host:native-namestring root))))
+             (handler-case
+                 (han.host:call-with-exclusive-file-lock dir (lambda () (error "Entered")))
+               (han.host:file-lock-error (e)
+                 (check-true (typep e 'simple-error))
+                 (check-equal dir (han.host:file-lock-error-path e))
+                 (check-equal :open (han.host:file-lock-error-operation e))
+                 (check-true (plusp (han.host:file-lock-error-errno e)))))))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-atomic-replacement-error-reasons ()
+  (let* ((root (%han-host-test-directory))
+         (file (concatenate 'string (han.host:native-namestring root) "name\\[1]"))
+         (other (concatenate 'string file "-target")))
+    (unwind-protect
+         (flet ((reason (source target)
+                  (handler-case (han.host:atomic-replace-file source target)
+                    (han.host:atomic-replacement-error (e)
+                      (check-true (typep e 'file-error))
+                      (check-true (member (file-error-pathname e) (list source target) :test #'equal))
+                      (han.host:atomic-replacement-error-reason e)))))
+           (han.host:append-utf8-line file "kept")
+           (check-equal :invalid-path (reason file ""))
+           (check-equal :same-file (reason file file))
+           (check-equal :inspect (reason other file))
+           (check-equal :not-regular (reason file (han.host:native-namestring root)))
+           (check-true (han.host:atomic-replace-file file other))
+           (check-equal (format nil "kept~%")
+                        (han.host:run-program-sync (list "/bin/cat" other) :ignore-error-status nil)))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-checked-delete-rejects-before-calling-remover ()
+  (let ((called nil))
+    (dolist (bad (list "" "/" "//" ".." "." "a/../" "a/.//" (make-pathname :name :wild)))
+      (check-error (file-error)
+        (han.host::%delete-directory-tree-checked bad :ignore (lambda (name) (setf called name)))))
+    (check-false called)))
+
+(deftest test-host-checked-delete-respects-literal-leaf ()
+  (let* ((root (%han-host-test-directory))
+         (base (han.host:native-namestring root))
+         (tree (concatenate 'string base "staged[1]"))
+         (target (concatenate 'string base "real"))
+         (sentinel (concatenate 'string target "/keep"))
+         (link (concatenate 'string base "alias"))
+         (missing (concatenate 'string base "missing"))
+         (broken (concatenate 'string base "broken")))
+    (unwind-protect
+         (progn
+           (han.host:append-utf8-line sentinel "safe")
+           (han.host:append-utf8-line (concatenate 'string tree "/log") "temporary")
+           (dolist (pair (list (list target link) (list missing broken)
+                               (list target (concatenate 'string tree "/inner"))))
+             (han.host:run-program-sync (append '("/bin/ln" "-s") pair) :ignore-error-status nil))
+           (dolist (bad (list sentinel link broken (concatenate 'string link "///")
+                              (concatenate 'string broken "/")))
+             (check-error (file-error) (han.host:delete-directory-tree-checked bad)))
+           (check-true (han.host:delete-directory-tree-checked (concatenate 'string tree "/")))
+           (check-false (han.host:delete-directory-tree-checked tree))
+           (check-error (file-error)
+             (han.host:delete-directory-tree-checked missing :if-does-not-exist :error))
+           (check-equal (format nil "safe~%")
+                        (han.host:run-program-sync (list "/bin/cat" sentinel) :ignore-error-status nil)))
+      (han.host:delete-directory-tree-checked root))))
+
+(deftest test-host-public-cli-boundary-values ()
+  (check-equal '(:one :two)
+               (multiple-value-list
+                (han.host:with-cli-error-boundary ("[TEST]") (values :one :two))))
+  (check-equal '(:one :two)
+               (multiple-value-list
+                (han.host::%with-cli-error-boundary ("[TEST]") (values :one :two)))))
+
+#+sbcl
+(deftest test-host-sbcl-native-program-name ()
+  (let* ((root (%han-host-test-directory))
+         (name (concatenate 'string (han.host:native-namestring root) "launch[1]/app[1]")))
+    (unwind-protect
+         (progn
+           (han.host:append-utf8-line name (format nil "#!/bin/sh~%exit 17"))
+           (han.host:run-program-sync (list "/bin/chmod" "755" name) :ignore-error-status nil)
+           (let* ((program (han.host:find-executable name))
+                  (child (han.host:run-program program)))
+             (unwind-protect
+                  (progn (han.host:process-wait child)
+                         (check-equal 17 (han.host:process-exit-code child)))
+               (han.host:process-close child))))
+      (han.host:delete-directory-tree-checked root))))

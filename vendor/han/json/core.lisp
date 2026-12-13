@@ -42,6 +42,8 @@
   (let ((keys nil))
     (maphash (lambda (key value)
                (declare (ignore value))
+               (unless (stringp key)
+                 (%json-error "JSON key must be a string, got ~S" key))
                (push key keys))
              object)
     (sort keys #'string<)))
@@ -284,7 +286,7 @@ from a missing key."
       (%json-error "expected JSON token ~A at position ~D" token pos))
     (values value end)))
 
-(defun %json-parse-array (string pos)
+(defun %json-parse-array (string pos unique-keys)
   (incf pos)
   (let ((values nil))
     (setf pos (%json-skip-ws string pos))
@@ -292,7 +294,7 @@ from a missing key."
       (return-from %json-parse-array (values #() (1+ pos))))
     (loop
       (multiple-value-bind (value next-pos)
-          (%json-parse-value string pos)
+          (%json-parse-value string pos unique-keys)
         (push value values)
         (setf pos (%json-skip-ws string next-pos)))
       (when (>= pos (length string))
@@ -307,7 +309,7 @@ from a missing key."
         (t
          (%json-error "expected ',' or ']' at position ~D" pos))))))
 
-(defun %json-parse-object (string pos)
+(defun %json-parse-object (string pos unique-keys)
   (incf pos)
   (let ((object (make-json-object)))
     (setf pos (%json-skip-ws string pos))
@@ -318,11 +320,14 @@ from a missing key."
         (%json-error "expected JSON object key at position ~D" pos))
       (multiple-value-bind (key key-pos)
           (%json-parse-string string pos)
+        ;; POS still points at the opening quote. A previous false value is NIL.
+        (when (and unique-keys (nth-value 1 (gethash key object)))
+          (%json-error "duplicate JSON key ~S at position ~D" key pos))
         (setf pos (%json-skip-ws string key-pos))
         (unless (and (< pos (length string)) (char= (char string pos) #\:))
           (%json-error "expected ':' at position ~D" pos))
         (multiple-value-bind (value next-pos)
-            (%json-parse-value string (%json-skip-ws string (1+ pos)))
+            (%json-parse-value string (1+ pos) unique-keys)
           (set-json object key value)
           (setf pos (%json-skip-ws string next-pos))))
       (when (>= pos (length string))
@@ -337,14 +342,14 @@ from a missing key."
         (t
          (%json-error "expected ',' or '}' at position ~D" pos))))))
 
-(defun %json-parse-value (string pos)
+(defun %json-parse-value (string pos unique-keys)
   (setf pos (%json-skip-ws string pos))
   (when (>= pos (length string))
     (%json-error "unexpected end of JSON"))
   (case (char string pos)
     (#\" (%json-parse-string string pos))
-    (#\{ (%json-parse-object string pos))
-    (#\[ (%json-parse-array string pos))
+    (#\{ (%json-parse-object string pos unique-keys))
+    (#\[ (%json-parse-array string pos unique-keys))
     (#\t (%json-expect string pos "true" t))
     (#\f (%json-expect string pos "false" nil))
     (#\n (%json-expect string pos "null" :null))
@@ -354,21 +359,29 @@ from a missing key."
      (%json-error "unexpected JSON character ~S at position ~D"
                   (char string pos) pos))))
 
+(defun %parse-json (string unique-keys)
+  (unless (stringp string)
+    (%json-error "~A expects a string, got ~S"
+                 (if unique-keys "parse-json-unique-keys" "parse-json") string))
+  (multiple-value-bind (value pos)
+      (%json-parse-value string 0 unique-keys)
+    (let ((end (%json-skip-ws string pos)))
+      (unless (= end (length string))
+        (%json-error "trailing JSON content at position ~D" end))
+      value)))
+
 (defun parse-json (string)
-  "Parse STRING as JSON.
+  "Parse one JSON value, keeping the last value for each object key.
 JSON object => EQUAL hash table.
 JSON array  => vector.
 JSON true   => T.
 JSON false  => NIL.
 JSON null   => :NULL."
-  (unless (stringp string)
-    (%json-error "parse-json expects a string, got ~S" string))
-  (multiple-value-bind (value pos)
-      (%json-parse-value string 0)
-    (let ((end (%json-skip-ws string pos)))
-      (unless (= end (length string))
-        (%json-error "trailing JSON content at position ~D" end))
-      value)))
+  (%parse-json string nil))
+
+(defun parse-json-unique-keys (string)
+  "Parse one JSON value, signaling JSON-ERROR on a repeated decoded object key."
+  (%parse-json string t))
 
 (defun %read-file-string (path)
   (han.host:with-open-utf8-file (in path)

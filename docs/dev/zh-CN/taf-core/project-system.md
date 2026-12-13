@@ -12,9 +12,12 @@
 | --- | --- |
 | `i18n.lisp` | 注册 project 人类消息并渲染本地化状态/错误，不改变 project 数据。 |
 | `common.lisp` | 项目通用常量、路径、helper。 |
-| `digest.lisp` | build 与 publish 身份检查共享的私有、可移植 SHA-256 helper。 |
+| `digest.lisp` | 封装 [`han.digest`](../../../../vendor/han/docs/user/digest.zh-CN.md) 的文件和 UTF-8 字符串摘要，供项目及 Hub 身份检查使用。 |
 | `new.lisp` | 创建 taf-app 项目骨架。 |
-| `check.lisp` | 读取并验证 `taffish.toml` 和入口文件。 |
+| `check.lisp` | 检查 `taffish.toml` 和入口文件。存在 `docs/interface.cwl` 时，使用 `han.digest:sha256-octets` 计算原始字节的摘要。 |
+| `interface-reader.lisp`、`interface-metadata.lisp`、`interface-io.lisp` | 严格解码 JSON，按需保留数值原始写法，检查 CWL 声明。 |
+| `interface-profile.lisp`、`interface-v1.lisp`、`interface-v1-form.lisp` | 选择 profile，核实身份，检查已冻结的 `help-v1` 字段、用法和完整示例。旧表单按原规则检查。 |
+| `interface-bind-values.lisp`、`interface-bind-conditions.lisp`、`interface-bind-plan.lisp`、`interface-bind.lisp` | 判定一次调用，规划可支持的封装命令参数，不执行。见 [Core API](../api/taf-core-api.md#interface-api)。 |
 | `compile.lisp` | 编译项目 TAF。 |
 | `build.lisp` | 构建可分发产物。 |
 | `run.lisp` | 在项目上下文中运行。 |

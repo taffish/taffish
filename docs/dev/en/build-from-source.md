@@ -26,16 +26,18 @@ Git
 
 Maintainer builds by release
 
-| Platform | 0.11.0 | 0.12.0 preparation |
+| Platform | 0.11.0 | 0.12.0–0.13.0 |
 | --- | --- | --- |
 | macOS Apple Silicon | SBCL, with Homebrew `zstd` at runtime | SBCL without core compression, distributed as `.tar.xz` |
 | Linux x86_64 | LispWorks | LispWorks, distributed as `.tar.gz` |
 
-The official 0.12.0 Apple Silicon package requires macOS 15 or later. The system `tar` can unpack its archive. The current SBCL build without core compression links only macOS system libraries and does not need Homebrew `zstd`. The Linux installer requires `tar` and `gzip`. Installing the prebuilt commands requires no Lisp installation. Maintainers need LispWorks to reproduce the Linux release build. CCL and ECL development builds remain available. Before each release, verify the final signed packages, clean installation and upgrade from the previous release on both platforms.
+The 0.13.0 Apple Silicon package requires macOS 15 or later. The system `tar` can unpack its archive. The current SBCL build without core compression links only macOS system libraries and does not need Homebrew `zstd`. The Linux installer requires `tar` and `gzip`. Installing the prebuilt commands requires no Lisp installation. Maintainers need LispWorks to reproduce the Linux release build. CCL and ECL development builds remain available. Before each release, verify the final signed packages, clean installation and upgrade from the previous release on both platforms.
 
 ## Load For Development
 
-The checkout includes [Han Lisp 0.3.0](han/README.md), the portability library used across the supported Lisp implementations. The build loads this copy automatically.
+The build loads [Han Lisp 0.5.0](han/README.md) from `vendor/han/`. The checkout includes all Han sources needed for an offline build.
+
+After upgrading Han, start a fresh Lisp process with a clean build cache. Once the development system loads, evaluate `(asdf:system-source-file "han")` and confirm it points to this checkout's `vendor/han/han.asd`. Rebuild all three commands together. The MCP execution code is included in the Lisp build. It needs no separate Python adapter. Python is still used by the external test suite.
 
 Load the development system:
 
@@ -133,7 +135,7 @@ Check the generated commands:
 
 These unsuffixed files are local build outputs. Maintainer release payloads are
 renamed/copied to versioned file names such as
-`taf-darwin-arm64-0.12.0` before signing and packaging.
+`taf-darwin-arm64-0.13.0` before signing and packaging.
 
 ## Binary Smoke Test
 
@@ -208,21 +210,21 @@ If your LispWorks executable has a different command name or path, invoke that e
 
 ## Packaging a platform release
 
-The published 0.11.0 tag carries six individual executables and their signed `SHA256SUMS`. The 0.12.0 packaging configuration uses SBCL built without core compression on macOS arm64 and LispWorks on Linux amd64. Run each program's `--version` on its native platform and verify its runtime dependencies before signing. Keep the version in the source and the default in the installer template in sync, then regenerate both installers.
+The published 0.11.0 tag carries six individual executables and their signed `SHA256SUMS`. The 0.13.0 packaging configuration uses SBCL built without core compression on macOS arm64 and LispWorks on Linux amd64. Run each program's `--version` on its native platform and verify its runtime dependencies before signing. Keep the version in the source and the default in the installer template in sync, then regenerate both installers.
 
-Place the release public key `TAFFISH-RELEASE-KEY.asc` and the six executables in `target/`. Name each executable `<program>-<platform>-<version>`, for example `taf-darwin-arm64-0.12.0`. From the repository root, run the unified signing and packaging entrypoint:
+Place the release public key `TAFFISH-RELEASE-KEY.asc` and the six executables in `target/`. Name each executable `<program>-<platform>-<version>`, for example `taf-darwin-arm64-0.13.0`. From the repository root, run the unified signing and packaging entrypoint:
 
 ```sh
 cd target
-./make-sha-asc.sh
+./make-sha-asc.sh 0.13.0
 ```
 
-The script detects the version from the six filenames, writes and signs `SHA256SUMS`, verifies the release key and executable digests, then creates both platform archives in `packages-0.12.0/`. An existing valid signature for the same manifest is reused, and packaging still proceeds. When several versions are present, select one with `./make-sha-asc.sh VERSION`. No separate `package-release.sh` step is needed.
+The script detects the version from the six filenames, writes and signs `SHA256SUMS`, verifies the release key and executable digests, then creates both platform archives in `packages-0.13.0/`. An existing valid signature for the same manifest is reused, and packaging still proceeds. When several versions are present, select one with `./make-sha-asc.sh VERSION`. No separate `package-release.sh` step is needed.
 
 The macOS archive also produces 8 MiB transport parts (`.part-aa`, `.part-ab`, etc.) and an ordered `.parts` checksum list for Gitee. Linux remains one `.tar.gz`. The complete macOS archive is retained for GitHub and local installation; splitting does not change its bytes or existing signatures. To add parts to an already signed archive without rebuilding or signing, run from `target/`:
 
 ```sh
-./make-sha-asc.sh --split-only packages-0.12.0/taffish-0.12.0-darwin-arm64.tar.xz
+./make-sha-asc.sh --split-only packages-0.13.0/taffish-0.13.0-darwin-arm64.tar.xz
 ```
 
 Existing parts or manifests are never overwritten. The `.parts` list is transport metadata, not a replacement for the signed full-archive checksum. Packaging uses the standard `split` utility; installation joins parts with `cat`.
@@ -251,7 +253,7 @@ The optional version precedes any custom directory arguments. An explicit output
 Enter the output directory and run its generated signing script. It checks both archives against `ARCHIVE-SHA256SUMS`, then uses the release key to create `ARCHIVE-SHA256SUMS.asc`. It stops if that signature already exists and preserves the file. An old outer signature applies only to its original manifest.
 
 ```sh
-cd packages-0.12.0
+cd packages-0.13.0
 ./make-sha-asc.sh
 ```
 
@@ -259,7 +261,15 @@ Publish the two archives, macOS `.parts` manifest and every listed `.part-*` fil
 
 Also attach the two complete platform archives, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc` to the GitHub Release for that tag. Verify that all five assets are downloadable and byte-identical to the tagged files. On each platform, install from the default GitHub source with `--verify gpg` and check that the log reports `GitHub Release` and both manifests pass signature verification.
 
-Once the release payload is staged in the checkout, run `bash test/ci-release-payloads.sh "$new_test_dir"` from the repository root on each platform, followed by `test/run-tests.sh --target-dir "$new_test_dir/target"`. Use a fresh test directory with an existing parent. Verify an upgrade from the published 0.11.0 on the same prefix, then check anonymous downloads from both tagged sources after publication. [Installer instructions](../../../install/README.md)
+Once the signed packages are in the checkout, run the following from the repository root on each platform. The first script verifies and installs the native package in a fresh directory. The external tests use those installed binaries.
+
+```sh
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  test/run-tests.sh --target-dir "$scratch/release/target"
+```
+
+Verify an upgrade from the published 0.12.0 using the same installation prefix, then check anonymous downloads from both tagged sources after publication. [Installer instructions](../../../install/README.md)
 
 ## Current Public API Boundary
 

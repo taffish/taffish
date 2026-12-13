@@ -280,7 +280,7 @@ update/updates.md
 
 1. 本地完成 `taf check`、`taf build --all` 和必要的科学有效性检查。
 2. 使用 `taf publish --release --dry-run` 查看发布计划。
-3. 使用 `taf publish --release --yes --build` 推送 commit、tag 和 GitHub Release。
+3. 使用 `taf publish --release --yes` 推送 commit、tag 和 GitHub Release。
 4. 等待 app 仓库的 `build-image.yml` 完成，并确认 GHCR package 是 public。
 5. 手动运行或等待 `taffish-index` 的 `build-index.yml`；容器化 app 应通过声明的 `[smoke]`。
 6. 用 `taf update` 和 `taf install <app>` 从 index 路径验证用户侧安装。

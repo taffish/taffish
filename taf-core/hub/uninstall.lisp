@@ -44,18 +44,36 @@
                  (not (wild-pathname-p p))
                  (not (intersection parts '(:up :back))))
       (error "Unsafe installation path."))
-    (labels ((resolve-directory (dir)
-               (or (han.path:directory-exists-p dir)
-                   (let* ((components (pathname-directory dir))
-                          (parent (make-pathname :directory (butlast components)
-                                                 :defaults dir)))
-                     (merge-pathnames
-                      (make-pathname :directory (list :relative (car (last components))))
-                      (resolve-directory parent))))))
-      (namestring
-       (if directory-p (resolve-directory p)
-           (merge-pathnames (make-pathname :name (pathname-name p) :type (pathname-type p))
-                            (resolve-directory (make-pathname :name nil :type nil :defaults p))))))))
+    (namestring
+     (if directory-p (%physical-directory-prefix p)
+         (merge-pathnames (make-pathname :name (pathname-name p) :type (pathname-type p))
+                          (%physical-directory-prefix
+                           (make-pathname :name nil :type nil :defaults p)))))))
+
+(defun %hub-checked-user-bin (home)
+  ;; Only the selected home/bin may lead to another directory. Pin its
+  ;; physical destination for new receipts and locks; keep old paths readable.
+  (let ((bin (%taffish-home-dir home "bin")))
+    (cond
+      ((%hub-diagnostic-test "-L" bin)
+       (let* ((target (han.path:directory-exists-p bin))
+              (base (pathname-directory (han.path:directory-pathname (%hub-installed-path-key home t))))
+              (parts (and target (pathname-directory target)))
+              (child (nth (length base) parts)))
+         (unless (and (stringp child)
+                      (equal base (subseq parts 0 (length base)))
+                      (not (assoc child (%taffish-home-required-dir-paths home) :test #'string-equal))
+                      (not (member child '("interface-catalog" ".repair" ".taffish-write.lock")
+                                   :test #'string-equal)))
+           (%hub-error "unsafe-user-bin" :path (han.path:->namestring bin)))
+         (values target t)))
+      ((and (%hub-diagnostic-test "-e" bin) (not (%hub-diagnostic-test "-d" bin)))
+       (%hub-error "unsafe-user-bin" :path (han.path:->namestring bin)))
+      (t bin))))
+
+(defun %hub-installed-expected-layout (entry)
+  (%hub-install-paths (getf entry :installation-home) (getf entry :package-name)
+                      (getf entry :version-id) (getf entry :artifact-name)))
 
 (defun %hub-installed-path-problem (entry)
   (handler-case
@@ -65,8 +83,7 @@
              (base (getf entry :command-base))
              (metadata (getf entry :metadata))
              (bin (getf entry :bin-dir))
-             (expected (%hub-install-paths home (getf entry :package-name)
-                                           (getf entry :version-id) artifact))
+             (expected (%hub-installed-expected-layout entry))
              (source (getf expected :source-dir)))
         (unless (and home root bin base) (return-from %hub-installed-path-problem "metadata"))
         ;; System installs may persist a custom bin directory. User launchers
@@ -78,13 +95,21 @@
                             (list :command-file (han.path:join-path source "target/" artifact) nil)
                             (list :launcher-file (han.path:join-path bin artifact) nil))
                       (unless (equal (%hub-json-string metadata "scope") "system")
-                        (list (list :bin-dir (getf expected :bin-dir) t)))
+                        (list (list :bin-dir (%hub-checked-user-bin home) t)))
                       (when (getf entry :command-launcher-file)
                         (list (list :command-launcher-file (han.path:join-path bin base) nil)))))
           (destructuring-bind (key path directory-p) pair
             (unless (equal (%hub-installed-path-key (getf entry key) directory-p)
                            (%hub-installed-path-key path directory-p))
               (return-from %hub-installed-path-problem (string-downcase (string key))))))
+        (when (and (not (equal (%hub-json-string metadata "scope") "system"))
+                   (%hub-diagnostic-test "-L" bin)
+                   (let* ((parts (pathname-directory (han.path:directory-pathname bin)))
+                          (parent (make-pathname :directory (butlast parts) :name nil :type nil
+                                                 :defaults (han.path:directory-pathname bin))))
+                     (not (and (equal (car (last parts)) "bin")
+                               (equal (%hub-installed-path-key parent t) (%hub-installed-path-key home t))))))
+          (return-from %hub-installed-path-problem "bin-dir"))
         (dolist (path (list (%taffish-home-dir home "apps")
                            (han.path:parent-directory-pathname
                             (han.path:directory-pathname root))
@@ -97,9 +122,9 @@
         nil)
     (error () "metadata")))
 
-(defun %hub-uninstall-read-entry (home metadata-file)
+(defun %hub-uninstall-read-entry (home metadata-file &optional metadata)
   (handler-case
-      (let* ((metadata (han.json:read-json-file metadata-file))
+      (let* ((metadata (or metadata (han.json:read-json-file metadata-file)))
              (package-name (%hub-json-string metadata "name"))
              (version-id (%hub-json-string metadata "version_id"))
              (artifact-name (%hub-json-string metadata "artifact_name"))
@@ -208,6 +233,28 @@
                               (han.os:load-string command-launcher-file)
                               :test #'char=)))))))
 
+(defun %hub-check-linked-launchers (home command artifact bin)
+  ;; A user-selected directory may also contain unrelated commands. Before
+  ;; replacing or removing either name, match its bytes to a valid receipt.
+  (let ((entries nil) (loaded nil))
+    (dolist (name (remove-duplicates (list artifact command) :test #'equal))
+      (let ((path (han.path:join-path bin name)))
+        (when (or (%hub-diagnostic-test "-L" path) (%hub-diagnostic-test "-e" path))
+          (unless loaded
+            (setf entries (remove-if-not
+                           (lambda (entry)
+                             (and (equal command (getf entry :command-base))
+                                  (equal (%hub-installed-path-key (getf entry :bin-dir) t)
+                                         (%hub-installed-path-key bin t))))
+                           (%hub-uninstall-installed-entries home))
+                  loaded t))
+          (unless (and (not (%hub-diagnostic-test "-L" path)) (%hub-diagnostic-test "-f" path)
+                       (%hub-repair-launcher-owned-p
+                        path name (if (equal name command) entries
+                                      (remove-if-not (lambda (entry) (equal artifact (getf entry :artifact-name)))
+                                                     entries))))
+            (%hub-error "unowned-bin-command" :path (han.path:->namestring path))))))))
+
 (defun %hub-uninstall-delete-entry (entry dry-run-p)
   ;; Re-read before applying a plan. In particular, never delete a directory
   ;; named only by an untrusted install_root field.
@@ -220,6 +267,11 @@
     (let ((schema (han.json:get-json (getf fresh :metadata) "schema_version" :missing)))
       (unless (or (eq schema :missing) (equal schema "taffish.install/v1"))
         (%hub-error "unsupported-install-schema" :path (getf entry :metadata-file)))))
+  (let ((home (getf entry :installation-home)))
+    (when (and (not (equal (%hub-json-string (getf entry :metadata) "scope") "system"))
+               (%hub-diagnostic-test "-L" (%taffish-home-dir home "bin")))
+      (%hub-check-linked-launchers home (getf entry :command-base)
+                                   (getf entry :artifact-name) (%hub-checked-user-bin home))))
   (let* ((install-root (getf entry :install-root))
          (launcher-file (getf entry :launcher-file))
          (command-launcher-file (getf entry :command-launcher-file))
@@ -339,14 +391,15 @@
             (progn
               (when (%hub-installed-path-problem entry)
                 (%hub-error "unsafe-installed-path" :path (getf entry :metadata-file)))
+              (setf locked-bin (%hub-installed-path-key locked-bin t))
               (%hub-call-with-write-locks
-               home (getf entry :bin-dir)
+               home locked-bin
                (lambda ()
                  ;; A cooperating writer may have changed this entry while the
                  ;; caller was planning. Resolve again before deleting anything.
                  (setf entry (%hub-uninstall-find-installed home query version-id force-p))
                  (when (and entry
-                            (not (equal (%hub-installed-path-key locked-bin t)
+                            (not (equal locked-bin
                                         (%hub-installed-path-key (getf entry :bin-dir) t))))
                    (%hub-error "unsafe-installed-path" :path (getf entry :metadata-file)))
                  (perform-uninstall))))))))))

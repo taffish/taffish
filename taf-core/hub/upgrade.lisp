@@ -55,7 +55,7 @@
 (defun %hub-upgrade-source-kind (source-dir)
   (and source-dir
        (handler-case
-           (let ((project (project-check source-dir nil nil)))
+           (let ((project (%read-checked-project source-dir nil)))
              (string-downcase (string (getf project :kind))))
          (error () nil))))
 
@@ -661,19 +661,20 @@
            (*operation-total* (count-if (lambda (item) (member (getf item :action) '(:install :upgrade))) plan-items))
            (items nil))
       (%hub-upgrade-check-plan plan-items normalized-scope)
-      (dolist (item plan-items)
-        (push (if (and (not effective-dry-run-p)
-                       (member (getf item :action) '(:install :upgrade)))
-                  (%hub-upgrade-install-item item
-                                             normalized-scope
-                                             user-home-path
-                                             system-home-path
-                                             system-bin-path
-                                             force-p
-                                             prompt-p
-                                             (and verbose (not json-p)))
-                  item)
-              items))
+      (%with-interface-catalog-cache ()
+        (dolist (item plan-items)
+          (push (if (and (not effective-dry-run-p)
+                         (member (getf item :action) '(:install :upgrade)))
+                    (%hub-upgrade-install-item item
+                                               normalized-scope
+                                               user-home-path
+                                               system-home-path
+                                               system-bin-path
+                                               force-p
+                                               prompt-p
+                                               (and verbose (not json-p)))
+                    item)
+                items)))
       (setf items (nreverse items))
       (let* ((prune-result
                (and prune-old-p
@@ -864,6 +865,46 @@
               :selection (if all-p :index-latest :explicit) :plans (nreverse plans)
               :skipped-not-installed not-installed)))))
 
+(defun %hub-repair-interface-probes (healthy)
+  (loop for plan in healthy for result = (getf plan :resolved-result)
+        append (%hub-interface-probe-files result) into files
+        collect (han.path:join-path (getf result :install-root) "interfaces/generations/") into directories
+        finally (return (%catalog-read-only-probes files directories))))
+
+(defun %hub-repair-check-interfaces (result)
+  ;; Only a verified app is eligible for a stand-alone data write. Rebuilds
+  ;; will inspect their newly verified stage, never the damaged source.
+  (let* ((healthy (remove-if-not (lambda (plan) (eq (getf plan :action) :skip))
+                                 (getf result :plans)))
+         (*catalog-path-probes*
+           (handler-case (%hub-repair-interface-probes healthy)
+             ;; An unavailable batch probe cannot make paths safe. Fall back
+             ;; to independent per-item checks and diagnostics.
+             (%catalog-error () nil) (file-error () nil) (stream-error () nil))))
+    (dolist (plan healthy result)
+      (setf (getf plan :interface)
+            (%hub-post-install (getf plan :resolved-result) :dry-run-p t)))))
+
+(defun %hub-repair-work (plan)
+  (case (getf plan :action)
+    (:repair :repair)
+    (:skip (when (eq (getf (getf plan :interface) :status) :would-adopt) :interface))))
+
+(defun %hub-repair-check-locked-work (preview locked)
+  ;; Replanning may eliminate work. It must not add another target, switch
+  ;; source or turn an offline data-only operation into a network rebuild.
+  (let ((authorized (make-hash-table :test #'equal)))
+    (flet ((identity-key (plan)
+             (list (getf plan :home) (getf plan :bin-dir) (getf plan :scope)
+                   (getf plan :package-name) (getf plan :version-id)
+                   (%hub-repair-work plan) (getf plan :preconditions))))
+      (dolist (plan (getf preview :plans))
+        (when (%hub-repair-work plan)
+          (setf (gethash (identity-key plan) authorized) t)))
+      (dolist (plan (getf locked :plans))
+        (when (and (%hub-repair-work plan) (not (gethash (identity-key plan) authorized)))
+          (%hub-repair-fail "plan-changed"))))))
+
 (defun %hub-repair-public-result (result)
   (let ((plans (getf result :plans)))
     (append
@@ -878,13 +919,30 @@
                           :skipped-not-installed (getf result :skipped-not-installed))
            :items (coerce (loop for plan in plans
                         for resolved = (getf plan :resolved-result)
-                        collect (list :package-name (or (getf resolved :package-name) (getf plan :query))
+                        collect (append
+                                 (list :package-name (or (getf resolved :package-name) (getf plan :query))
                                       :version-id (or (getf resolved :version-id) (getf plan :requested-version-id))
                                       :action (getf plan :action) :blocked-p (getf plan :blocked-p)
                                       :reason (getf plan :reason) :validation (getf plan :validation)
                                       :validations (coerce (getf plan :validations) 'vector)
-                                      :detail (getf plan :detail))) 'vector))
+                                      :detail (getf plan :detail))
+                                 (when (getf plan :interface)
+                                   (list :interface (getf plan :interface))))) 'vector))
      (when (getf result :applied) (list :applied (getf result :applied))))))
+
+(defun %hub-repair-print-interfaces (items)
+  (let ((groups (make-hash-table :test #'equal)))
+    (loop for item across items for report = (getf item :interface)
+          when report do
+            (push (format nil "~A ~A" (getf item :package-name) (getf item :version-id))
+                  (gethash report groups)))
+    (dolist (report (sort (loop for key being the hash-keys of groups collect key)
+                         #'string< :key #'prin1-to-string))
+      (let ((names (sort (gethash report groups) #'string<)))
+        (format t "  (~D) ~{~A~^, ~}~A~%" (length names)
+                (mapcar #'%hub-diagnostic-brief (subseq names 0 (min 3 (length names))))
+                (if (> (length names) 3) ", ..." ""))
+        (%hub-print-interface report)))))
 
 (defun %hub-repair-print-plan (result)
   (%operation-progress-yield)
@@ -909,6 +967,7 @@
                 (mapcar #'%hub-diagnostic-brief (subseq names 0 (min 3 (length names))))
                 (if (> (length names) 3) ", ..." "")
                 (%hub-message (concatenate 'string "repair.reason." (second key))))))
+    (%hub-repair-print-interfaces (getf public :items))
     (when (getf result :dry-run-p)
       (%hub-print-message "repair.preview")
       (cond
@@ -931,55 +990,77 @@
       (%hub-print-message "repair.blocked-hint" :scope (string-downcase (string (getf result :scope))))))
   nil)
 
+(defun %hub-repair-require-unblocked (result)
+  (when (some (lambda (plan) (getf plan :blocked-p)) (getf result :plans))
+    (%hub-error "repair-batch-blocked"
+                :details (with-output-to-string (*standard-output*) (%hub-repair-print-plan result)))))
+
+(defun %hub-repair-execute-locked (result prompt-p)
+  ;; APPLIED and the existing progress counter only describe app repairs.
+  (let ((applied nil)
+        (total (count :repair (getf result :plans) :key #'%hub-repair-work)))
+    (handler-case
+        (dolist (plan (getf result :plans))
+          (case (%hub-repair-work plan)
+            (:interface
+             (unless (%hub-repair-lock-covers-p (getf plan :home) (getf plan :bin-dir))
+               (%hub-repair-fail "write-lock-required"))
+             (%hub-repair-check-lock-owner)
+             (setf (getf plan :interface) (%hub-post-install (getf plan :resolved-result))))
+            (:repair
+             (setf (getf plan :prompt-p) prompt-p)
+             (let ((*operation-item* (1+ (length applied)))
+                   (*operation-total* total))
+               (%operation-stage "verify" :target (getf plan :artifact-name))
+               (push (%hub-repair-apply-one plan) applied)))))
+      (error (condition)
+        (%operation-progress-yield)
+        (when *hub-diagnostic-progress*
+          (funcall *hub-diagnostic-progress* (length applied) total :repair-failed))
+        (%hub-error "repair-partial" :count (length applied) :detail (princ-to-string condition)
+                    :records (%directory-namestring (han.path:join-path (getf result :home) ".repair/"))
+                    :bin (han.path:->namestring (getf result :bin-dir)))))
+    (%operation-progress-yield)
+    (when (and *hub-diagnostic-progress* (plusp total))
+      (funcall *hub-diagnostic-progress* (length applied) total :repair-done))
+    (setf (getf result :applied) (nreverse applied))
+    result))
+
 (defun %hub-repair-install (&key targets all-p all-installed-p (kind :all) (scope :user)
                                user-home system-home system-bin-dir dry-run-p prompt-p json-p (verbose t))
   (%with-operation-progress ((and verbose (not json-p)))
-  (let* ((*hub-diagnostic-progress* (%hub-make-diagnostic-progress (and verbose (not json-p))))
-         (bin (%taffish-system-bin-dir system-bin-dir))
-         (result (%hub-repair-plan targets all-p kind scope user-home system-home bin all-installed-p)))
-    (setf (getf result :dry-run-p) dry-run-p)
-    (unless dry-run-p
-      (when (some (lambda (p) (getf p :blocked-p)) (getf result :plans))
-        (%hub-error "repair-batch-blocked"
-                    :details (with-output-to-string (*standard-output*) (%hub-repair-print-plan result))))
-      (when (find :repair (getf result :plans) :key (lambda (p) (getf p :action)))
-        (%hub-call-with-write-locks
-         (getf result :home) (getf result :bin-dir)
-         (lambda ()
-           ;; Rebuild the complete plan under the lock. Never reuse read-only
-           ;; probe caches across a write, including between repaired targets.
-           (%operation-stage "locked-check")
-           (let ((*hub-diagnostic-progress* nil))
-             (setf result (%hub-repair-plan targets all-p kind scope user-home system-home bin all-installed-p)))
-           (when (some (lambda (p) (getf p :blocked-p)) (getf result :plans))
-             (%hub-error "repair-batch-blocked"
-                         :details (with-output-to-string (*standard-output*) (%hub-repair-print-plan result))))
-           (let ((applied nil)
-                 (total (count :repair (getf result :plans) :key (lambda (p) (getf p :action)))))
-             (handler-case
-                 (dolist (plan (getf result :plans))
-                   (when (eq (getf plan :action) :repair)
-                     (setf (getf plan :prompt-p) prompt-p)
-                     (let ((*operation-item* (1+ (length applied)))
-                           (*operation-total* total))
-                       (%operation-stage "verify" :target (getf plan :artifact-name))
-                       (push (%hub-repair-apply-one plan) applied))))
-               (error (condition)
-                 (%operation-progress-yield)
-                 (when *hub-diagnostic-progress*
-                   (funcall *hub-diagnostic-progress* (length applied) total :repair-failed))
-                 (%hub-error "repair-partial" :count (length applied) :detail (princ-to-string condition)
-                             :records (%directory-namestring (han.path:join-path (getf result :home) ".repair/"))
-                             :bin (han.path:->namestring (getf result :bin-dir)))))
-             (%operation-progress-yield)
-             (when *hub-diagnostic-progress*
-               (funcall *hub-diagnostic-progress* (length applied) total :repair-done))
-             (setf (getf result :applied) (nreverse applied)))))))
-    (when verbose
-      (if json-p
-          (format t "~A~%" (han.json:encode-json (%hub-diagnostic-json-value (%hub-repair-public-result result))))
-          (%hub-repair-print-plan result)))
-    (%hub-repair-public-result result))))
+    ;; Pin the operator-selected alias across both preview and locked apply.
+    ;; The planner checks the selected bin layout before using its physical path.
+    (case (%normalize-taffish-scope scope)
+      (:user (setf user-home (%hub-selected-root (%taffish-user-home user-home))))
+      (:system (setf system-home (%hub-selected-root (%taffish-system-home system-home)))))
+    (let ((*hub-diagnostic-progress* (%hub-make-diagnostic-progress (and verbose (not json-p))))
+          (bin (%taffish-system-bin-dir system-bin-dir)))
+      (flet ((inspect-batch ()
+               (%hub-repair-check-interfaces
+                (%hub-repair-plan targets all-p kind scope user-home system-home bin all-installed-p))))
+        (let ((result (%with-interface-catalog-cache () (inspect-batch))))
+          (setf (getf result :dry-run-p) dry-run-p)
+          (unless dry-run-p
+            (%hub-repair-require-unblocked result)
+            (when (some #'%hub-repair-work (getf result :plans))
+              (%hub-call-with-write-locks
+               (getf result :home) (getf result :bin-dir)
+               (lambda ()
+                 ;; The locked pass pins its own catalog state. No probe or
+                 ;; cache from the unlocked preview authorizes a write.
+                 (%operation-stage "locked-check")
+                 (%with-interface-catalog-cache ()
+                   (let ((fresh (let ((*hub-diagnostic-progress* nil)) (inspect-batch))))
+                     (%hub-repair-require-unblocked fresh)
+                     (%hub-repair-check-locked-work result fresh)
+                     (setf result (%hub-repair-execute-locked fresh prompt-p))))))))
+          (let ((public (%hub-repair-public-result result)))
+            (when verbose
+              (if json-p
+                  (format t "~A~%" (han.json:encode-json (%hub-diagnostic-json-value public)))
+                  (%hub-repair-print-plan result)))
+            public))))))
 
 (defun hub-upgrade (&key
                       targets
@@ -1014,19 +1095,20 @@
            (*operation-total* (count :install-latest plan-items :key (lambda (item) (getf item :action))))
            (items nil))
       (%hub-upgrade-check-plan plan-items normalized-scope)
-      (dolist (item plan-items)
-        (push (if (and (not effective-dry-run-p)
-                       (eql (getf item :action) :install-latest))
-                  (%hub-upgrade-install-item item
-                                             normalized-scope
-                                             user-home-path
-                                             system-home-path
-                                             system-bin-path
-                                             force-p
-                                             prompt-p
-                                             (and verbose (not json-p)))
-                  item)
-              items))
+      (%with-interface-catalog-cache ()
+        (dolist (item plan-items)
+          (push (if (and (not effective-dry-run-p)
+                         (eql (getf item :action) :install-latest))
+                    (%hub-upgrade-install-item item
+                                               normalized-scope
+                                               user-home-path
+                                               system-home-path
+                                               system-bin-path
+                                               force-p
+                                               prompt-p
+                                               (and verbose (not json-p)))
+                    item)
+                items)))
       (setf items (nreverse items))
       (let* ((upgrade-packages
                (remove nil

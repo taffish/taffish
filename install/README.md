@@ -41,18 +41,19 @@ Default Gitee/macOS downloads use the adjacent `.tar.xz.parts` manifest and `.pa
 Local installation consumes a complete archive, not a parts manifest. If you downloaded the Gitee parts manually, concatenate them in the order listed in `.parts` into the standard archive filename, keep the original archive checksum manifest, signature and public key beside it, then install locally.
 
 <details>
-<summary>Reassemble the two macOS parts for 0.12.0</summary>
+<summary>Reassemble the macOS archive from parts</summary>
 
-In a directory containing both parts, their `.parts` manifest and the offline installation files:
+Copy all parts for one release into an empty directory with the parts manifest, matching installer and verification files.
 
 ```sh
-shasum -a 256 -c taffish-0.12.0-darwin-arm64.tar.xz.parts &&
-cat taffish-0.12.0-darwin-arm64.tar.xz.part-aa \
-    taffish-0.12.0-darwin-arm64.tar.xz.part-ab > taffish-0.12.0-darwin-arm64.tar.xz &&
+export LC_ALL=C
+archive=taffish-0.13.0-darwin-arm64.tar.xz
+shasum -a 256 -c "$archive.parts" &&
+cat "$archive".part-?? > "$archive" &&
 sh install-taffish.sh --local --verify gpg
 ```
 
-The `.parts` checksums detect damaged parts; authenticity still depends on the original signed archive manifest and pinned release key. This example is for 0.12.0's two parts; later versions may have a different count. Normal online installation performs reassembly automatically.
+The installer checks the reassembled archive against the signed release manifest before extraction. Gitee online installation reassembles the parts automatically.
 
 </details>
 
@@ -88,7 +89,7 @@ against the package's `target/SHA256SUMS` before installation. `--verify gpg`
 requires both manifests to have a valid signature from the pinned release key.
 `--checksum-*` and `--signature-*` override the inner program verification
 materials. For the outer manifest, its signature and the public key, see the
-[0.12.0 package directory](../target/packages-0.12.0/). Maintainers can follow the
+`target/packages-0.13.0/` in the 0.13.0 release checkout. Maintainers can follow the
 [source build guide](../docs/dev/en/build-from-source.md).
 
 Bundle layout for the programs and share files:
@@ -148,13 +149,13 @@ To independently check both downloaded archives, start in their directory and di
 gpg --show-keys --fingerprint TAFFISH-RELEASE-KEY.asc
 ```
 
-Compare the primary fingerprint with a trusted copy of the TAFFISH release fingerprint, `F863 33E6 0BD6 74F1 59A5  651A B919 3F30 C424 7BB2`. Once they match, verify the signature and then both archive hashes. On Linux you can use `sha256sum -c ARCHIVE-SHA256SUMS` for the last step.
+Confirm that the file contains one primary key and that its fingerprint matches a trusted copy of the TAFFISH release fingerprint, `F863 33E6 0BD6 74F1 59A5  651A B919 3F30 C424 7BB2`. Then run the following block. It checks both archive hashes only after the manifest signature passes. On Linux you can use `sha256sum -c ARCHIVE-SHA256SUMS` for the last step.
 
 ```sh
-keydir=$(mktemp -d)
-gpg --batch --dearmor --output "$keydir/release.gpg" TAFFISH-RELEASE-KEY.asc
-gpgv --keyring "$keydir/release.gpg" ARCHIVE-SHA256SUMS.asc ARCHIVE-SHA256SUMS
-shasum -a 256 -c ARCHIVE-SHA256SUMS
+keydir=$(mktemp -d) &&
+  gpg --batch --dearmor --output "$keydir/release.gpg" TAFFISH-RELEASE-KEY.asc &&
+  gpgv --keyring "$keydir/release.gpg" ARCHIVE-SHA256SUMS.asc ARCHIVE-SHA256SUMS &&
+  shasum -a 256 -c ARCHIVE-SHA256SUMS
 ```
 
 ## Language after installation
@@ -192,7 +193,7 @@ sources require either `curl` or `wget`. In default `auto` mode, `gpg` and
 `gpgv` are optional and enable signed-manifest verification. Both are required
 for strict `--verify gpg`.
 
-The prebuilt commands include Han Lisp 0.3.0. The Apple Silicon build uses
+The 0.13.0 build includes Han Lisp 0.5.0 in all three commands. The Apple Silicon build uses
 SBCL 2.4.9 with core compression disabled and links only to macOS system libraries;
 it does not require Homebrew or `zstd`. The Linux build
 uses LispWorks. Neither platform requires users to install a Lisp implementation.
@@ -267,16 +268,16 @@ China/Gitee install:
 curl -fsSL https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh | sh -s -- --user
 ```
 
-To pin both the installer and the package, use the script from the 0.12.0 tag.
+To pin both the installer and the package, use the script from the same release tag as the package. The following commands select 0.13.0.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/taffish/taffish/v0.12.0/install/install-taffish.sh | sh -s -- --version 0.12.0 --user
+curl -fsSL https://raw.githubusercontent.com/taffish/taffish/v0.13.0/install/install-taffish.sh | sh -s -- --version 0.13.0 --user
 ```
 
 The corresponding pinned Gitee command uses the same tag.
 
 ```sh
-curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.12.0/install/install-taffish.gitee.sh | sh -s -- --version 0.12.0 --user
+curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.13.0/install/install-taffish.gitee.sh | sh -s -- --version 0.13.0 --user
 ```
 
 For an offline 0.11.0 install, use the original source tarball and installer from the same tag. On macOS, if Gitee requests a login for the large individual 0.11.0 binaries, use its tag archive. [0.11.0 offline instructions](https://github.com/taffish/taffish/blob/v0.11.0/README.md#local-or-offline-install)
@@ -476,13 +477,17 @@ Before release, also run the full delivered-binary suite without a filter.
 
 ## Upgrade and removal
 
+Before switching to 0.13.0 or rolling back, stop older processes and background jobs that write to the same TAFFISH home. Han Lisp 0.5.0 corrects how SBCL handles literal filenames when appending and locking. If a directory name contains brackets or backslashes, check the user home's `logs/history.jsonl` and `logs/history.jsonl.lock` for unexpected escaped counterparts. If you find two copies, keep both, back up the data and identify the active files before restarting writers. Do not delete locks or merge directories to clear a timeout. [Migration notes](../vendor/han/docs/upgrade-0.5.md)
+
 Re-run the installer with the same scope and installation paths to upgrade the
 three core commands. `taf upgrade` upgrades taf-apps only.
 
 When upgrading the macOS 0.11.0 SBCL build, keep Homebrew's `zstd` in place
 until the installer has identified the old commands and completed the upgrade.
 Check that `taf --version`, `taffish --version`, and `taffish-mcp --version`
-all report 0.12.0. The new SBCL commands start without Homebrew `zstd`.
+all report `0.13.0`.
+
+To refresh descriptions for existing Hub apps, run `taf update`, then preview with `taf install APP VERSION --repair --dry-run`. Omit `--dry-run` to apply. Use `--system` on both commands for system-installed apps. [App maintenance](../docs/dev/en/taf-core/hub-maintenance.md)
 
 There is currently no dedicated core uninstaller. Uninstall unwanted apps
 with the matching scope first, preserve any customized `config.toml`, then

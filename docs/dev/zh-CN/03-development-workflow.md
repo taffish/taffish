@@ -49,6 +49,12 @@ system/config.lisp
 
 再进入具体子系统，例如 `project/check.lisp` 或 `hub/info.lisp`。
 
+## 更新 Han
+
+`vendor/han` 应完整对应[核验过的同一提交](han/README.md)。核对两份 ASDF 系统声明的最低版本，用新 Lisp 进程重建，分别运行 [Han 自测](build-from-source.md)和 TAFFISH 测试。迁移到 0.5 时，加入包含方括号、反斜杠的路径。在 CLI、项目编译和 MCP 中核对实际选中的文件，另测历史追加、锁竞争及回调报错。即便退出码为零，也可能选错文件。
+
+升级和回退测试使用独立的 home。切换前停止旧写入进程，恢复写入前核对原有历史文件与锁的名称。见[升级检查](../../../install/README-CN.md#升级和移除)。
+
 ## 修改后的自查问题
 
 每次修改后至少自问：
@@ -66,7 +72,7 @@ Common Lisp 单元测试是实现变更的第一道检查：
 
 ```sh
 sbcl --load load-taffish.dev.lisp \
-  --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (declare (ignore passed)) (when (> failed 0) (sb-ext:exit :code 1)))' \
+  --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (han.host:quit (if (and (plusp passed) (zerop failed)) 0 1)))' \
   --quit
 ```
 
@@ -79,7 +85,7 @@ sbcl --load load-taffish.dev.lisp \
   --taffish-mcp ./target/taffish-mcp
 ```
 
-宿主、进程、路径或流的改动需要在 macOS/SBCL 和 Linux/LispWorks 上验证。0.12.0 的公开 CI 还会在 Apple Silicon macOS 上用 CCL 构建并测试三个命令。维护者在 Linux 上另行验证商业 LispWorks 构建。
+宿主、进程、路径或流的改动需要在 macOS/SBCL 和 Linux/LispWorks 上验证。公开 CI 还会在 Apple Silicon macOS 上用 CCL 构建并测试三个命令。维护者在 Linux 上另行验证商业 LispWorks 构建。
 
 运行器从 `taffish.asd` 推断版本并隔离宿主状态。修改入口或错误报告时，可以在同一条命令末尾加 `--filter cli-boundary/` 运行定向回归。[外部测试指南](../../../test/README.md)
 
@@ -89,7 +95,7 @@ sbcl --load load-taffish.dev.lisp \
 
 ## 发布证据
 
-从 0.12.0 起，按[构建指南](build-from-source.md)校验已签名的包外清单，用严格 GPG 模式安装本机平台包，再对安装所得的三个程序运行完整外测。在两个平台分别验证从 0.11.0 同前缀升级。记录测试平台、程序摘要、测试结果与安装收据，供本版本发布验收使用。
+为 0.13.0 验收正式载荷时，按[构建指南](build-from-source.md)校验已签名的包外清单，用严格 GPG 模式安装本机平台包，再对安装所得的三个程序运行完整外测。在两个平台分别验证从 0.12.0 同前缀升级。记录测试平台、程序摘要、测试结果与安装收据，供本版本发布验收使用。
 
 程序和压缩包的校验和随各自的签名清单分发。公开 Release 正文说明用户可见的变化和升级注意事项。打标签前核对候选提交的 CI，发布后再从 GitHub 和 Gitee 的实际标签入口验证安装。
 

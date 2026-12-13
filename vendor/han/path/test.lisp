@@ -5,7 +5,7 @@
     (check-true (stringp help-string))
     (check-true (search "han.path" help-string))
     (check-true (search "join-path" help-string)))
-  (check-equal "0.3.0" (han.path:version nil)))
+  (check-equal "0.5.0" (han.path:version nil)))
 
 (deftest test-->pathname ()
   (check-true (pathnamep (han.path:->pathname ".")))
@@ -200,3 +200,44 @@
            (check-error (simple-error)
              (han.path:delete-directory-tree root :if-does-not-exist :error)))
       (han.host:delete-directory-tree root :if-does-not-exist :ignore))))
+
+(deftest test-han-path-checked-delete ()
+  (let* ((root (uiop:ensure-directory-pathname
+                (uiop:run-program '("mktemp" "-d") :output :line)))
+         (file (merge-pathnames "keep" root)))
+    (unwind-protect
+         (progn
+           (han.host:append-utf8-line file "kept")
+           (check-error (file-error) (han.path:delete-directory-tree-checked file))
+           (check-true (probe-file file))
+           (check-true (han.path:delete-directory-tree-checked root))
+           (check-false (han.path:delete-directory-tree-checked root))
+           (check-error (file-error)
+             (han.path:delete-directory-tree-checked root :if-does-not-exist :error)))
+      (uiop:delete-directory-tree root :validate t :if-does-not-exist :ignore))))
+
+(deftest test-directory-pathname-keeps-literal-sibling-distinct ()
+  ;; The old deletion API takes a CL pathname. A component must not acquire
+  ;; namestring escapes when promoted from a filename to a directory.
+  (let* ((root (%make-path-test-directory))
+         (base (han.host:native-namestring root)))
+    (unwind-protect
+         (dolist (suffix '("" ".v2"))
+           (let* ((name (concatenate 'string base "events[1]" suffix))
+                  (neighbor (concatenate 'string base "events\\[1]" suffix))
+                  (file (han.host:append-utf8-line name "file"))
+                  (directory (han.path:directory-pathname file))
+                  (sentinel (concatenate 'string neighbor "/keep")))
+             (check-equal (concatenate 'string name "/")
+                          (han.host:native-namestring directory))
+             (delete-file file)
+             (han.host:append-utf8-line sentinel "sibling")
+             (han.host:append-utf8-line (concatenate 'string name "/data") "target")
+             (check-equal (han.host:native-namestring (truename directory))
+                          (han.host:native-namestring (han.host:directory-exists-p file)))
+             (check-true (han.path:delete-directory-tree file))
+             (check-false (probe-file directory))
+             (check-equal (format nil "sibling~%")
+                          (han.host:run-program-sync (list "/bin/cat" sentinel)
+                                                     :ignore-error-status nil))))
+      (han.host:delete-directory-tree-checked root))))

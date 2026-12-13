@@ -1,6 +1,6 @@
 # ASDF System And Module Map
 
-The main ASDF system for TAFFISH 0.12.0 is `taffish`. Its [system definition](../../../taffish.asd) requires Han Lisp 0.3.0 or later. This checkout includes [Han Lisp 0.3.0](han/README.md).
+The [main system](../../../taffish.asd) `taffish` and the [development system](../../../taffish.dev.asd) `taffish.dev` both require Han Lisp 0.5.0 or later. This checkout includes [Han Lisp 0.5.0](han/README.md).
 
 ## Main System Load Order
 
@@ -29,6 +29,7 @@ taffish-core
   emitter/builtins/taffish
   emitter/builtins/shell
   emitter/builtins/container
+  flow
   compiler
   main
 
@@ -40,6 +41,18 @@ taf-core
   project/i18n
   project/common
   project/digest
+  project/interface-reader
+  project/interface-metadata
+  project/interface-io
+  project/interface-form-rules
+  project/interface-form
+  project/interface-bind-values
+  project/interface-bind-conditions
+  project/interface-bind-plan
+  project/interface-profile
+  project/interface-v1
+  project/interface-v1-form
+  project/interface-bind
   project/new
   project/check
   project/compile
@@ -47,9 +60,16 @@ taf-core
   project/run
   project/publish
   hub/i18n
-  hub/update
+  hub/catalog-common
   hub/info
+  hub/catalog-manifest
+  hub/catalog-verify
+  hub/catalog-fetch
+  hub/catalog-cache
+  hub/update
   hub/search
+  hub/install-interface-store
+  hub/install-interface
   hub/install
   hub/uninstall
   hub/list
@@ -57,6 +77,9 @@ taf-core
   hub/diagnostics
   hub/repair
   hub/upgrade
+  hub/installed-view
+  hub/flow-help
+  hub/invocation
   system/home
   system/config
   system/history-i18n
@@ -76,27 +99,46 @@ taf-cli
   run
   main
 
+docs/standards/en
+  taf-language-spec.md
+  taffish-project-spec.md
+  argument-passing.md
+  generated-shell-contract.md
+  runtime-container-spec.md
+
 taffish-mcp
   package
+  mode
   protocol
+  reference
   i18n
   compiler
   app
   project
   tools
+  interface
+  runner-policy
+  runner-oci
+  runner
+  invocation
   resources
   prompts
   server
   main
 ```
 
+MCP embeds the five English specifications at compile time. Keep these inputs in source builds. The [MCP execution code](taffish-mcp/usage.md) builds into `taffish-mcp`. It uses [han.process](../../../vendor/han/docs/user/process.md) for process supervision and background launches. Execution stays disabled by default.
+
+For `help-v1`, start with `interface-v1` and `interface-v1-form` for static checks. They reuse the earlier `interface-bind-*` modules to assess examples. `interface-bind` exposes the invocation planner and checks wrapper transport separately.
+
 ## Development System
 
-`taffish.dev.asd` mirrors the production module and file order, then appends
-the corresponding `test.lisp` files to `taffish-i18n`, `taffish-core`, both
-CLI modules, each `taf-core` subsystem, and `taffish-mcp`. Development loads
-therefore test the same dependency order used by delivery while keeping test
-definitions out of release binaries.
+`taffish.dev.asd` preserves the production load order and adds tests alongside the modules they cover. In `taffish-mcp`, these include `reference-test`, `interface-test`, `invocation-test` and `runner-test`. Test definitions stay out of release binaries.
+
+The Hub tests include `catalog-verify-test`, `catalog-fetch-test`, `catalog-test`,
+`install-interface-store-test` and `install-interface-test`. Production loads the
+project interface checker before the Hub so that `taf check`, catalog verification
+and post-install checks use the same CWL rules.
 
 Shared `display` and `progress` helpers also have development-only test files.
 `progress` depends on the existing display-width helper and must load before
@@ -115,7 +157,7 @@ provides a narrow human-presentation API without depending on `taf-core`.
 from source to shell. `taffish-cli` only wraps a command-line entry point around
 it.
 
-`taf-core` loads after that because it needs to connect the compilation capability of `taffish-core` to the project, Hub, and runtime systems. `taf-cli` is the dispatch entry point for user commands. `taffish-mcp` loads after the CLI/core modules because it exposes a conservative AI-facing protocol layer over existing APIs rather than defining new business logic.
+`taf-core` integrates compilation with project, Hub and runtime services. `taffish-core/flow` reads inline calls and redirects from TAF source. `taf-core/hub/flow-help` uses the verified local installation to resolve child help one step at a time. `taf-cli` dispatches user commands. `taffish-mcp` uses the core APIs for queries and previews and keeps approval and isolated execution in the runner.
 
 ## han System
 
@@ -124,6 +166,10 @@ it.
 ```text
 test
 host
+process
+digest
+deflate
+zip
 source
 os
 path
@@ -140,10 +186,10 @@ TAFFISH package boundaries mostly align with system boundaries:
 | Package | Main directory | Meaning |
 | --- | --- | --- |
 | `taffish.i18n` | `taffish-i18n/` | Shared human-language resolution, catalogs, and safe fallback. |
-| `taffish-core` | `taffish-core/` | Core TAF compiler API. |
-| `taffish-cli` | `taffish-cli/` | `taffish` command implementation. |
-| `taf-core` | `taf-core/` | Core business API behind the `taf` command. |
-| `taf-cli` | `taf-cli/` | `taf` command implementation. |
+| `taffish.core` | `taffish-core/` | Core TAF compiler API. |
+| `taffish.cli` | `taffish-cli/` | `taffish` command implementation. |
+| `taf.core` | `taf-core/` | Core business API behind the `taf` command. |
+| `taf.cli` | `taf-cli/` | `taf` command implementation. |
 | `taffish.mcp` | `taffish-mcp/` | MCP stdio server for AI clients. |
 | `han.*` | `vendor/han/` | Base library subpackages. |
 

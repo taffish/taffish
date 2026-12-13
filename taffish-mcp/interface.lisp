@@ -1,0 +1,316 @@
+(in-package :taffish.mcp)
+
+;;;; Authoritative values come from the checked local document. Project just
+;;;; the selected part for the model. Do not drop predicates or invent flags.
+
+(defun %interface-tool ()
+  (let* ((schema
+           (%schema-object
+            (cons "target" (%schema-string "Required on each lookup. Installed name, command or exact artifact."))
+            (cons "version" (%schema-string "Full packaging version including -rN. Omit if unknown."))
+            (cons "scope" (%schema-string "user (default) or system."))
+            (cons "entry" (%schema-string "Copy entries[].id, with or without #."))
+            (cons "scenario" (%schema-string "Copy scenarios[].key for rules, examples and results."))
+            (cons "slot" (%schema-string "Look up one slot of the selected Flow scenario. Help only."))
+            (cons "trail" (%schema-string-array "For the next slot lookup, repeat the returned ancestor trail."))
+            (cons "parameter" (%schema-string "Copy parameters[].id for full help and omission behavior."))
+            (cons "query" (%schema-string "Optional substring filter on entries or selected inputs. Omit on first lookup."))
+            (cons "offset" (%schema-integer "Zero-based. Repeat nextOffset with the pinned digest."))
+            (cons "cursor" (%schema-string "For help-v1, repeat nextCursor and the same query within this session."))
+            (cons "queryId" (%schema-string "Same-page chain only. Omit queryId, cursor and offset on a new selection."))
+            (cons "limit" (%schema-integer "1 to 30, default 10."))
+            (cons "interfaceSha256" (%schema-string "Require this installed description digest."))))
+         (tool (%tool "taffish_get_app_interface" "Read Installed App Interface"
+                      "Start here for installed App options, defaults and rules. List entries by target, then send target and entry to list scenarios. Never guess IDs. Read only."
+                      schema)))
+    (setf (gethash "required" schema) #("target")
+          (gethash "additionalProperties" schema) nil
+          (gethash "outputSchema" tool) (%json-object (cons "type" "object"))
+          (gethash "annotations" tool) (%json-object (cons "readOnlyHint" t)
+                                                      (cons "openWorldHint" nil)))
+    tool))
+
+(defun %interface-check-arguments (args)
+  (when (%json-get args "appRef")
+    (error "Invalid interface field: appRef. Pass the artifact as target here. Use appRef in taffish_plan_invocation."))
+  (let ((fields (%json-get (%json-get (%interface-tool) "inputSchema") "properties")))
+    (maphash (lambda (key value)
+               (unless (and (gethash key fields)
+                            (cond ((equal key "trail")
+                                   (and (han.json:json-array-p value) (<= (length value) 32)
+                                        (every (lambda (s) (and (stringp s) (<= 1 (length s) 2048))) value)))
+                                  ((equal key "limit") (typep value '(integer 1 30)))
+                                  ((equal key "offset") (typep value '(integer 0 *)))
+                                  ((equal key "scope") (member value '("user" "system") :test #'equal))
+                                  (t (and (stringp value) (<= 1 (length value) 512)))))
+                 (error "Invalid interface field: ~A" key))) args))
+  (when (and (gethash "trail" args) (not (gethash "slot" args)))
+    (error "A trail is only valid for a slot lookup."))
+  (when (and (gethash "slot" args) (not (and (gethash "scenario" args)
+                                            (gethash "interfaceSha256" args))))
+    (error "Select a Flow scenario and its interfaceSha256 before slot lookup."))
+  (unless (gethash "target" args) (error "target is required."))
+  (when (and (plusp (gethash "offset" args 0)) (not (gethash "interfaceSha256" args)))
+    (error "Repeat the interfaceSha256 from the first page.")))
+
+(defun %interface-fields (data &rest keys)
+  (let ((out (%json-object)))
+    (dolist (k keys out)
+      (multiple-value-bind (value found) (%json-get data k)
+        (when found (setf (gethash k out) value))))))
+
+(defun %interface-base-text (object)
+  ;; Large scenes repeat translations of many rule and result cards. Use
+  ;; the authoritative English text, preserving values and their bindings.
+  (apply #'%interface-fields object
+         (remove "taffish:i18n" (han.json:json-keys object) :test #'equal)))
+
+(defun %interface-match-p (query name item)
+  (or (null query)
+      (some (lambda (s) (and (stringp s) (search query s :test #'char-equal)))
+            (list name (%json-get item "label") (%json-get item "doc")))))
+
+(defun %interface-inputs (process)
+  ;; Map-shorthand keys are complete identifiers, including literal dots.
+  (let ((inputs (gethash "inputs" process)))
+    (if (hash-table-p inputs)
+        (loop for id in (han.json:json-keys inputs) collect (cons id (gethash id inputs)))
+        (loop for param across inputs collect (cons (gethash "id" param) param)))))
+
+(defun %interface-entry-summary (process)
+  (let* ((form (gethash "taffish:form" process))
+         (summary (%interface-fields process "id" "label" "baseCommand")))
+    (when form
+      (setf (gethash "aliases" summary) (gethash "aliases" form #())
+            (gethash "kind" summary) (%json-get (gethash "entry" form) "kind" :null)
+            (gethash "entryInfo" summary) (gethash "entry" form :null)))
+    summary))
+
+(defun %interface-selection (entries args &optional v1)
+  (let ((id (gethash "entry" args)))
+    (cond
+      (id (or (find (if (char= (char id 0) #\#) id (concatenate 'string "#" id))
+                    entries :key (lambda (item) (gethash "id" item)) :test #'equal)
+              (error "Unknown interface entry. Call taffish_get_app_interface with target and copy entries[].id into entry.")))
+      ((or (gethash "scenario" args) (gethash "parameter" args))
+       (or (if v1
+               (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal)
+               (and (= 1 (length entries)) (aref entries 0)))
+           (error "Select an entry first."))))))
+
+(defun %interface-entry-data (data process args)
+  (let* ((form (gethash "taffish:form" process))
+         (scenes (%json-get form "scenarios" #()))
+         (key (gethash "scenario" args))
+         (scene (and key (find key scenes :key (lambda (s) (gethash "key" s)) :test #'equal)))
+         (field (gethash "parameter" args))
+         (inputs (%interface-inputs process))
+         (query (gethash "query" args)))
+    (when (and key (not scene))
+      (error "Unknown scenario. Query target and entry, then copy scenarios[].key into scenario."))
+    (setf (gethash "entry" data) (gethash "id" process)
+          (gethash "baseCommand" data) (gethash "baseCommand" process)
+          (gethash "coverage" data) (gethash "taffish:coverage" process)
+          (gethash "formCoverage" data) (%json-get form "coverage" :null)
+          (gethash "entryInfo" data) (%json-get form "entry" :null)
+          (gethash "verification" data) (gethash "taffish:verification" process #())
+          (gethash "rules" data) (map 'vector #'%interface-base-text (%json-get form "rules" #()))
+          (gethash "streams" data) (gethash "taffish:streams" process :null)
+          (gethash "outputs" data) (gethash "outputs" process))
+    (when (equal "help-v1" (gethash "profile" data))
+      (dolist (k '("effects" "groups" "slots" "aliases"))
+        (setf (gethash k data) (gethash k form #())))
+      (setf (gethash "streamBindings" data) (%interface-fields process "stdin" "stdout" "stderr")
+            (gethash "defaultLexemes" data) (taf.core:interface-default-lexemes process)))
+    (when field
+      (let ((param (cdr (assoc field inputs :test #'equal))))
+        (unless param (error "Unknown input. Query target and entry, then copy parameters[].id into parameter."))
+        (setf (gethash "parameterId" data) field (gethash "parameter" data) param)))
+    (cond
+      (scene
+       (setf (gethash "scenario" data) (%interface-base-text scene)
+             (gethash "results" data)
+             (map 'vector (lambda (key)
+                            (%interface-base-text
+                             (find key (gethash "results" form)
+                                   :key (lambda (card) (gethash "key" card)) :test #'equal)))
+                  (gethash "results" scene #()))))
+      ((not field)
+       (setf (gethash "doc" data) (gethash "doc" process :null)
+             (gethash "scenarios" data)
+             (map 'vector (lambda (s) (%interface-fields s "key" "kind" "label" "level")) scenes))))
+    (unless field
+      (loop for (id . item) in inputs
+            when (and (%interface-match-p query id item)
+                      (or (not scene) (find id (gethash "inputs" scene)
+                                            :key (lambda (ref) (gethash "input" ref)) :test #'equal)))
+              collect (let ((p (%interface-fields item "label" "type" "default" "taffish:inputRole"
+                                                  "taffish:cli" "taffish:role")))
+                        (setf (gethash "id" p) id)
+                        p)))))
+
+;; Cursors are short-lived read handles, never execution capabilities. Retain
+;; only the binding digest, issuance id and part index.
+(defvar *interface-cursors* nil)
+
+(defun %interface-snapshot (data field args)
+  (han.digest:sha256-string
+   (%compact-json
+    (vector field
+            (map 'vector (lambda (k) (gethash k data :null))
+                 '("profile" "revision" "appRef" "scope" "source" "commit" "review"
+                   "interfaceSha256" "provenanceSha256" "slotResolution" "queryId"))
+            (map 'vector (lambda (k) (gethash k args :null))
+                 '("target" "version" "scope" "entry" "scenario" "parameter" "slot" "trail" "query" "limit"))))))
+
+(defun %interface-page-key (snapshot row part)
+  (han.digest:sha256-string (format nil "~A/~D/~D" snapshot row part)))
+
+(defun %interface-resume (data field args offset)
+  ;; Even identical first-page requests start independent chains. Old clients
+  ;; can still follow a cursor alone. Return its original id on every page.
+  (let* ((cursor (gethash "cursor" args))
+         (id (gethash "queryId" args))
+         (record (and cursor (assoc cursor *interface-cursors* :test #'equal))))
+    (if cursor
+        (unless (and record (or (null id) (equal id (second record))))
+          (error "Interface cursor expired or belongs to another query. Restart without queryId, cursor or offset."))
+        (when (or id (plusp offset))
+          (error "For a new selection omit queryId, cursor and offset. To continue the same query, pass nextCursor as cursor and nextOffset as offset.")))
+    (setf (gethash "queryId" data)
+          (if record (second record) (han.digest:octets-to-hex (han.host:secure-random-bytes 16))))
+    (let ((snapshot (%interface-snapshot data field args))
+          (part (if record (third record) 0)))
+      (when (and cursor (not (equal cursor (%interface-page-key snapshot offset part))))
+        (error "Interface selection changed. Restart without queryId, cursor or offset."))
+      (values snapshot part))))
+
+(defun %interface-issue (page)
+  (let ((cursor (gethash "nextCursor" page)))
+    (when (stringp cursor)
+      (push (list cursor (gethash "queryId" page) (gethash "nextPart" page 0)) *interface-cursors*)
+      (when (> (length *interface-cursors*) 64) (setf *interface-cursors* (subseq *interface-cursors* 0 64)))))
+  page)
+
+(defun %interface-fragment (data text snapshot offset part)
+  ;; Even a single parameter, its evidence or a required warning may be
+  ;; larger than a page. Slice only the serialized projection, never the CWL.
+  (let* ((length (length text))
+         (end (min length (+ part 7600)))
+         (more (< end length))
+         (next (if more offset (gethash "nextOffset" data))))
+    (unless (< part length) (error "Invalid interface continuation."))
+    (%interface-issue
+     (%json-object
+      (cons "status" "fragment") (cons "interfaceSha256" (gethash "interfaceSha256" data))
+      (cons "queryId" (gethash "queryId" data))
+      (cons "frameSha256" (han.digest:sha256-string text))
+      (cons "frameBytes" length) (cons "part" part) (cons "fragment" (subseq text part end))
+      (cons "notice" "Join fragments in order and verify frameSha256 before reading this JSON page.")
+      (cons "nextOffset" next) (cons "nextPart" (if more end 0))
+      (cons "nextCursor" (if (integerp next) (%interface-page-key snapshot next (if more end 0)) :null))))))
+
+(defun %interface-page (data field rows args)
+  (let* ((offset (gethash "offset" args 0)) (total (length rows))
+         (end (min total (+ offset (gethash "limit" args 10))))
+         (v1 (equal (gethash "profile" data) "help-v1"))
+         (snapshot nil) (part nil))
+    (when (and (not v1) (or (gethash "cursor" args) (gethash "queryId" args)))
+      (error "Cursor and queryId require help-v1."))
+    (when (> offset total) (error "Interface offset is beyond the end."))
+    (when v1 (multiple-value-setq (snapshot part) (%interface-resume data field args offset)))
+    (setf (gethash "total" data) total (gethash "offset" data) offset)
+    (loop
+      (setf (gethash field data) (coerce (subseq rows offset end) 'vector)
+            (gethash "nextOffset" data) (if (< end total) end :null))
+      (when v1
+        (setf (gethash "nextCursor" data)
+              (if (< end total) (%interface-page-key snapshot end 0) :null)))
+      ;; Han JSON escapes every non-ASCII character in its wire format.
+      (let ((text (%compact-json data)))
+        (when (<= (length text) 16384)
+          (when (and part (plusp part)) (error "Interface page changed."))
+          (return (%interface-issue data)))
+        ;; When even the metadata with [] would overflow, fragment this
+        ;; whole selection once instead of repeating all rules for each row.
+        (when (or (<= end (1+ offset))
+                  (and v1 (> (- (length text) (length (%compact-json (gethash field data))))
+                             (- 16384 2))))
+          (if v1
+              (return (%interface-fragment data text snapshot offset part))
+              (error "Selection exceeds the interface page budget. Narrow the query or inspect the original locally."))))
+      (setf end (+ offset (floor (- end offset) 2))))))
+
+(defun %interface-data (view args)
+  (let* ((doc (getf view :document))
+         (entries (gethash "$graph" doc (vector doc)))
+         (process (%interface-selection entries args (equal "help-v1" (getf view :profile))))
+         (query (gethash "query" args))
+         (data (%json-object
+                (cons "ok" t) (cons "status" "ready")
+                (cons "appRef" (getf view :artifact)) (cons "app" (gethash "taffish:app" doc))
+                (cons "scope" (string-downcase (getf view :scope)))
+                (cons "source" (getf view :source)) (cons "commit" (or (getf view :commit) :null))
+                (cons "interfaceSha256" (getf view :sha256)) (cons "revision" (getf view :revision))
+                (cons "profile" (getf view :profile)) (cons "entryCoverage" (gethash "taffish:entryCoverage" doc))
+                (cons "notice" "Description only. Inputs/common organize display. Empty CWL outputs do not exclude files or streams."))))
+    (when (equal "help-v1" (getf view :profile))
+      (unless (or (gethash "scenario" args) (gethash "parameter" args))
+        (setf (gethash "notice" data)
+              (if process
+                  "Description only. Select scenario by scenarios[].key or parameter by parameters[].id. Empty outputs can still produce files or streams."
+                  "Description only. Query taffish_get_app_interface again with target and entry from entries[].id. Keep scope and interfaceSha256. Drop pagination fields.")))
+      (setf (gethash "provenanceSha256" data) (getf view :provenance-sha256)
+            (gethash "review" data) (getf view :review)
+            (gethash "baseLanguage" data) (gethash "taffish:baseLanguage" doc)
+            (gethash "entryBasis" data) (gethash "taffish:entryBasis" doc))
+      (if process
+          (setf (gethash "evidence" data) (gethash "taffish:evidence" doc))
+          (setf (gethash "navigation" data) (gethash "taffish:navigation" doc #())
+                (gethash "explicitEntryRequired" data)
+                (not (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal)))))
+    (when (gethash "slot" args)
+      (unless (and process (equal "help-v1" (getf view :profile))) (error "Slot lookup requires a help-v1 Flow."))
+      (setf (gethash "slotResolution" data)
+            (taf.core:flow-slot-help view process (gethash "scenario" args)
+                                     (gethash "slot" args) (gethash "trail" args #()))))
+    (if process
+        (%interface-page data "parameters" (%interface-entry-data data process args) args)
+        (%interface-page data "entries"
+                         (loop for p across entries
+                               when (or (%interface-match-p query (gethash "id" p) p)
+                                        (some (lambda (a) (search query a :test #'char-equal))
+                                              (%json-get (gethash "taffish:form" p) "aliases" #())))
+                                 collect (%interface-entry-summary p)) args))))
+
+(defun %call-get-app-interface (arguments)
+  (%interface-check-arguments arguments)
+  (let* ((view (taf.core:installed-interface-view
+                (gethash "target" arguments) :version (gethash "version" arguments)
+                :scope (if (equal "system" (gethash "scope" arguments)) :system :user)))
+         (digest (gethash "interfaceSha256" arguments)))
+    (cond
+      ((not (eq (getf view :status) :ready))
+       (let* ((reason (getf view :reason)) (issue (getf view :issue))
+              (next (cond ((equal issue "unsupported")
+                           "Use a consumer supporting the declared profile or feature. Do not guess bindings.")
+                          ((equal issue "invalid")
+                           "Check the indicated field against the exact App release. Do not infer a command.")
+                          ((member reason '("missing" "private" "template") :test #'equal)
+                           (format nil "~A No typed plan. Read same-version help. With exact user argv, local Index and source, taffish_compile_app_invocation can preview the wrapper only."
+                                   (cond ((equal reason "missing") "Review taf update and CLI repair for this version.")
+                                         ((equal reason "private") "Check the private project's bundled interface.")
+                                         (t "A template has no verified usage."))))
+                          ((equal reason "not-installed") "Check installed versions and scope.")
+                          ((equal reason "ambiguous") "Select an exact installed artifact.")
+                          (t "Inspect local installation and interface provenance. Do not infer bindings."))))
+         (%tool-error (format nil "Interface unavailable (~A). ~A" reason next)
+                      (append (list :ok nil :status (getf view :status) :reason reason :next next
+                                    :candidates (coerce (getf view :candidates) 'vector))
+                              (when issue
+                                (list :issue issue :location (getf view :location)
+                                      :detail (getf view :detail)))))))
+      ((and digest (not (equal digest (getf view :sha256))))
+       (%tool-error "Interface changed. Restart the query." '(:ok nil :reason "interface-changed")))
+      (t (let ((data (%interface-data view arguments)))
+           (%tool-success (%compact-json data) data))))))

@@ -27,6 +27,12 @@ Common Lisp pathname 很强，但在跨实现、跨平台、字符串输入和�
 | `delete-directory-tree` | 递归删除目录。 |
 | `temporary-directory` | 临时目录。 |
 
+## 字面路径
+
+`->namestring` 产生 Common Lisp namestring，可能含转义字符。需要一个 Unix 路径参数时，把物理 pathname 直接传给 `han.host:native-namestring`。该函数把字符串视为字面名称。含方括号或反斜杠的目录在 CL 中可能有不同写法，请勿把转义后的写法直接当作系统路径。模板作者仍需按 shell 语义引用占位符。
+
+JSON、摘要及 ZIP 文件读取器使用 CL 路径语法。可传入已核实的物理 pathname，也可通过宿主字节接口读取字面文件名后解码。删除受控父目录下的目录树时，`delete-directory-tree-checked` 会拒绝末段为符号链接的路径。调用方仍要防止路径分量被并发替换。[Han 迁移说明](../../../../vendor/han/docs/upgrade-0.5.zh-CN.md)
+
 ## directory-pathname
 
 `directory-pathname` 会把：

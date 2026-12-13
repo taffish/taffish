@@ -41,14 +41,15 @@
     schema))
 
 (defun %tool-schema (&key properties required)
-  (let ((schema (%schema-object
-                 (cons "scope" (%schema-string "TAFFISH scope: user or system."))
-                 (cons "userHome" (%schema-string "Override TAFFISH user home."))
-                 (cons "systemHome" (%schema-string "Override TAFFISH system home.")))))
+  (let* ((schema (%schema-object
+                  (cons "scope" (%schema-string "TAFFISH scope: user or system."))))
+         (fields (%json-get schema "properties")))
+    ;; Match the mode check in call-tool. Keep the classic schema intact.
+    (when (%mcp-management-p)
+      (setf (gethash "userHome" fields) (%schema-string "Override TAFFISH user home.")
+            (gethash "systemHome" fields) (%schema-string "Override TAFFISH system home.")))
     (dolist (pair properties)
-      (han.json:set-json (han.json:get-json schema "properties")
-                         (car pair)
-                         (cdr pair)))
+      (han.json:set-json fields (car pair) (cdr pair)))
     (when required
       (han.json:set-json schema "required" (coerce required 'vector)))
     schema))
@@ -60,7 +61,7 @@
    (cons "description" description)
    (cons "inputSchema" input-schema)))
 
-(defun tools-list ()
+(defun %classic-tools-list ()
   (%json-object
    (cons "tools"
          (%json-array
@@ -70,14 +71,17 @@
                  (%tool-schema))
           (%tool "taffish_get_help"
                  "Get TAFFISH MCP Help"
-                 "Return concise MCP help text for a topic and the backing resource URI. Read-only."
+                 "Offline TAFFISH reference. Use topic=reference for syntax. For a specific installed App use taffish_get_app_interface."
                  (%tool-schema
-                  :properties (list (cons "topic" (%schema-string "Help topic: mcp, tools, compiler, hub, app, project, or safety.")))))
+                  :properties (list (cons "topic" (%schema-string "Topic: reference, language, arguments, flow, project-spec, shell, containers, mcp, tools, compiler, hub, app, project or safety."))
+                                    (cons "section" (%schema-string "Reference heading substring."))
+                                    (cons "offset" (%schema-integer "Character offset."))
+                                    (cons "limit" (%schema-integer "Reference page length, 1..8192.")))))
           (%tool "taffish_validate_source"
                  "Validate TAF Source"
                  "Validate a TAF source string by parsing, binding, and compiling it. Read-only; does not execute shell code."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "TAF source string."))
+                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
                                     (cons "args" (%schema-string-array "Optional runtime arguments for argument binding."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("source")))
@@ -85,15 +89,19 @@
                  "Compile TAF Source"
                  "Compile a TAF source string into shell code. Read-only; does not execute shell code."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "TAF source string."))
+                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
                                     (cons "args" (%schema-string-array "Optional runtime arguments for argument binding."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("source")))
           (%tool "taffish_summarize_source"
                  "Summarize TAF Source"
-                 "Summarize tags, arguments, container blocks, and taf-app calls from a TAF source string. Read-only."
+                 "Inspect inline TAF steps, argument sources and redirects. Use step for child help. Static observations only. No execution."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "TAF source string.")))
+                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
+                                    (cons "step" (%schema-integer "One-based source occurrence. Optional."))
+                                    (cons "scope" (%schema-string "Child installation scope for step: user or system."))
+                                    (cons "entry" (%schema-string "Exact child #entry for this step."))
+                                    (cons "scenario" (%schema-string "Optional child use for this step.")))
                   :required '("source")))
           (%tool "taffish_validate_file"
                  "Validate TAF File"
@@ -113,9 +121,13 @@
                   :required '("path")))
           (%tool "taffish_summarize_file"
                  "Summarize TAF File"
-                 "Summarize tags, arguments, container blocks, and taf-app calls from a local .taf file. Read-only."
+                 "Read static TAF steps, parameter sources and shell connections. Select a step for offline local child help. No execution."
                  (%tool-schema
-                  :properties (list (cons "path" (%schema-string "Path to a local .taf file.")))
+                  :properties (list (cons "path" (%schema-string "TAF file."))
+                                    (cons "step" (%schema-integer "One-based source occurrence. Optional."))
+                                    (cons "scope" (%schema-string "Child installation scope for step: user or system."))
+                                    (cons "entry" (%schema-string "Exact child #entry for this step."))
+                                    (cons "scenario" (%schema-string "Optional child use for this step.")))
                   :required '("path")))
           (%tool "taffish_check_environment"
                  "Check TAFFISH Environment"
@@ -136,7 +148,8 @@
                  "Update TAFFISH Index"
                  "Download and update the local TAFFISH index. Writes index files under TAFFISH home."
                  (%tool-schema
-                  :properties (list (cons "url" (%schema-string "Override index URL.")))))
+                  :properties (list (cons "url" (%schema-string "Override index URL."))
+                                    (cons "syncInterfaceCatalog" (%schema-boolean "Also sync the approved interface catalog. Default false.")))))
           (%tool "taffish_search_apps"
                  "Search TAFFISH Apps"
                  "Search apps from the local TAFFISH index."
@@ -170,7 +183,7 @@
                   :required '("target")))
           (%tool "taffish_summarize_app_usage"
                  "Summarize TAFFISH App Usage"
-                 "Return AI-oriented usage data for an indexed/installed taf-app: command, args, help, containers, smoke, trust, and dependencies. Read-only."
+                 "Read wrapper arguments, local help and dependencies, including when an installed App lacks an interface. Use taffish_get_app_interface for version-specific option rules."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
                                     (cons "version" (%schema-string "Optional version id."))
@@ -179,11 +192,11 @@
                   :required '("target")))
           (%tool "taffish_compile_app_invocation"
                  "Compile TAFFISH App Invocation"
-                 "Validate candidate taf-app arguments and compile the installed app's main.taf to shell code without running it."
+                 "Preview an installed App's main.taf as shell from exact raw argv, even without an interface. Needs local index and source. Checks TAF binding only. No App option validation or execution."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
                                     (cons "version" (%schema-string "Optional version id."))
-                                    (cons "args" (%schema-string-array "Runtime arguments as if passed after taf-xxx --compile."))
+                                    (cons "args" (%schema-string-array "Exact argument strings, excluding the command name and --compile. Preserve argument boundaries."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("target")))
           (%tool "taffish_list_apps"
@@ -303,6 +316,15 @@
                  (%tool-schema
                   :properties (list (cons "startDir" (%schema-string "Directory inside the project.")))))))))
 
+(defun tools-list ()
+  (let ((available (concatenate 'vector
+                                (%json-get (%classic-tools-list) "tools")
+                                (vector (%interface-tool))
+                                (%invocation-tools))))
+    (%json-object
+     (cons "tools" (remove-if-not (lambda (tool) (%mcp-tool-allowed-p (%json-get tool "name")))
+                                  available)))))
+
 (defun %mcp-scope (arguments)
   (let ((scope (%json-string arguments "scope" "user")))
     (cond
@@ -339,14 +361,21 @@
          :taf taf.cli:*taf-version*
          :taffish taffish.cli:*taffish-version*
          :mcp-protocol *mcp-default-protocol-version*
-         :features '("compiler_source"
+         :supported-protocols (%protocol-versions)
+         :mode (%mcp-mode)
+         :execution-enabled (%mcp-execution-enabled-p)
+         :features (append (when (%mcp-management-p)
+                             '("hub_safe_install_dry_run" "project_build_no_image"))
+                           (when (%mcp-execution-enabled-p)
+                             '("reviewed_invocation" "run_receipt"))
+                           '("offline_reference" "app_interface" "invocation_plan"
+                     "compiler_source"
                      "compiler_file"
                      "app_resolve"
                      "app_inspect"
                      "app_usage"
                      "app_invocation_compile"
                      "hub_read"
-                     "hub_safe_install_dry_run"
                      "hub_outdated"
                      "hub_upgrade_plan"
                      "hub_install_all_plan"
@@ -355,11 +384,10 @@
                      "project_inspect"
                      "project_usage"
                      "project_compile"
-                     "project_build_no_image"
                      "smoke_metadata"
                      "trust_metadata"
                      "resources"
-                     "prompts")
+                     "prompts"))
          :not-exposed '("taf_run"
                         "taf_publish"
                         "container_image_build"))))
@@ -381,7 +409,7 @@
     ((string-equal topic "safety")
      "taffish://mcp/safety")
     (t
-     (error "Unknown help topic: ~A. Expected mcp, tools, compiler, hub, app, project, or safety."
+     (error "Unknown help topic: ~A. Use mcp, tools, compiler, hub, app, project, safety or reference for more topics."
             topic))))
 
 (defun %resource-first-text (resource-result)
@@ -394,10 +422,12 @@
 
 (defun %call-get-help (arguments)
   (let* ((topic (%json-string arguments "topic" "mcp"))
-         (uri (%help-topic-uri topic))
+         (uri (if (%reference-topic-p topic)
+                  (return-from %call-get-help (%call-reference-help arguments))
+                  (%help-topic-uri topic)))
          (text (%resource-first-text (read-resource uri))))
     (%tool-success
-     (format nil "TAFFISH MCP help topic: ~A" topic)
+     text
      (list :topic topic
            :uri uri
            :text text))))
@@ -431,14 +461,18 @@
     (%tool-success "TAFFISH config paths." result)))
 
 (defun %call-update-index (arguments)
-  (let ((result (taf.core:hub-update :scope (%mcp-scope arguments)
+  (let ((sync (%json-get arguments "syncInterfaceCatalog" nil)))
+    (unless (typep sync 'boolean)
+      (error "syncInterfaceCatalog must be a boolean."))
+    (let ((result (taf.core:hub-update :scope (%mcp-scope arguments)
+                                     :sync-interface-catalog sync
                                      :user-home (%json-string arguments "userHome")
                                      :system-home (%json-string arguments "systemHome")
                                      :index-url (%json-string arguments "url")
                                      :verbose nil)))
     (%tool-success (format nil "Updated TAFFISH index from ~A."
                            (getf result :source))
-                   result)))
+                   result))))
 
 (defun %call-search-apps (arguments)
   (let ((result (taf.core:hub-search :query (%json-string arguments "query")
@@ -673,7 +707,7 @@
                          (if backend
                              (list :container-backend backend)
                              nil)))))
-    (%tool-success "Compiled TAFFISH project to shell code."
+    (%tool-success "Project compiled to shell. Preview only. No steps ran."
                    (list :ok t
                          :shell shell
                          :bytes (length shell)))))
@@ -689,11 +723,21 @@
                    result)))
 
 (defun call-tool (name arguments)
+  (unless (%mcp-tool-allowed-p name)
+    (return-from call-tool (%tool-error "Tool unavailable in this MCP mode.")))
+  (when (and (not (%mcp-management-p)) (han.json:json-object-p arguments)
+             (or (nth-value 1 (%json-get arguments "userHome"))
+                 (nth-value 1 (%json-get arguments "systemHome"))))
+    (return-from call-tool (%tool-error "Home overrides require classic mode.")))
   (let ((args (if (han.json:json-object-p arguments)
                   arguments
                   (han.json:make-json-object))))
     (handler-case
         (cond
+          ((string= name "taffish_get_app_interface") (%call-get-app-interface args))
+          ((string= name "taffish_plan_invocation") (%call-plan-invocation args))
+          ((string= name "taffish_run_plan") (%call-run-plan args))
+          ((string= name "taffish_get_run_result") (%call-run-result args))
           ((string= name "taffish_get_version") (%call-get-version args))
           ((string= name "taffish_get_help") (%call-get-help args))
           ((string= name "taffish_validate_source") (%call-taffish-validate-source args))

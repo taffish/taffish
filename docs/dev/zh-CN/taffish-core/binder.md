@@ -36,6 +36,8 @@ list 类型的 context 值会被空格连接成字符串，其他非字符串值
 的字符串，不等于逐参数转发，其中的 shell 展开仍然有效。它与 block token 编码的
 区别见[参数替换、转发与展示](../../../standards/zh-CN/argument-passing.md)。
 
+路径内置变量按字面路径替换。写 shell 模板时应按上下文引用路径。例如，已知目录名只含空格、方括号或反斜杠等字符时，可写 `cat "::*HOMEDIR*::/identity.txt"`。裸写会保留 shell 分词与通配符展开。若路径含引号、美元符号或反引号，还须考虑相应的 shell 转义。
+
 ## taf-app 命令模式
 
 binder 中有一段特殊逻辑用于 `taf-app`：

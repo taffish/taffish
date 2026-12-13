@@ -83,14 +83,19 @@ my-tool/
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
+  .gitignore
   release.md
+  target/.gitkeep
   docker/Dockerfile
   .github/workflows/build-image.yml
 ```
 
 `release.md` is a local release draft and is ignored by `.gitignore`. It is not app source, but `taf publish --release` reads it.
+
+Complete the generated `docs/interface.cwl` template in English using the [`help-v1` example](../../../test/taf-project/interface-v1.cwl) as a guide. Keep `docs/help.md` for short terminal help. New projects keep `target/.gitkeep` in Git. The wrapper and its frozen source snapshot stay available for local tests, and `taf install` builds them from the published source.
 
 Check immediately:
 
@@ -140,7 +145,7 @@ taf check
 `taf check` is not a scientific-result test. It verifies the TAFFISH ecosystem contract:
 
 1. Required `taffish.toml` fields exist and have valid types.
-2. `[repository].url` is a canonical GitHub URL.
+2. `[repository].url` identifies the project repository. Publishing requires a canonical GitHub URL.
 3. `[package].version` and `[package].release` form a valid version id.
 4. `[package].main` points to an existing `.taf` file.
 5. `docs/help.md` exists.
@@ -149,6 +154,7 @@ taf check
 8. The main `.taf` file references the same container image.
 9. A containerized app declares valid `[smoke]` metadata.
 10. Flow dependencies match actual references.
+11. Any parameter description present matches the project and its declared profile. A local pass with a missing file, a template or a legacy draft still requires author work before publication.
 
 Maintainers should also run a minimal local smoke test:
 
@@ -191,11 +197,14 @@ or build command and image together:
 taf build --all --backend docker
 ```
 
-Important: `taf publish --release --yes --build` idempotently ensures the command
-wrapper before the release commit. Rerunning the same interrupted publish after
-the release identity is established verifies that identity and skips rebuilding.
-It does not build or push the GHCR image. Remote image publishing is handed off
-to the app repository's GitHub Actions workflow.
+Publish the App source. A plain `taf publish` works without a prebuilt wrapper or
+even a `target/` directory. Keep the template’s `target/.gitkeep` and leave generated
+files out of Git. For older Apps, [check what Git will include](../../dev/en/taf-core/project-publish.md#role).
+
+If you also want a local command build before the release commit, add `--build`.
+Keep that option on retries. Once the release identity is established, TAFFISH
+checks it and skips rebuilding. The App’s GitHub Actions workflow builds and
+publishes the GHCR image separately.
 
 ## Phase 5: Pre-Publish Dry Run
 
@@ -219,7 +228,7 @@ The dry run should confirm:
 If the remote repository does not exist, create it manually first or publish with:
 
 ```sh
-taf publish --release --yes --build --create-repo --public
+taf publish --release --yes --create-repo --public
 ```
 
 Early official Hub apps should be public. Private apps may be useful for internal tests but should not enter the public index.
@@ -229,23 +238,16 @@ Early official Hub apps should be public. Private apps may be useful for interna
 Publish:
 
 ```sh
-taf publish --release --yes --build
+taf publish --release --yes
 ```
 
 The publish flow is an ordered inspect/ensure state machine:
 
-1. Runs `taf check`.
-2. Checks `LICENSE`, rejecting empty or placeholder license files.
-3. Reads `[repository].url`.
-4. Checks repository, policy, commit, branch, local tag, remote tag, and Release state.
-5. Checks latest/pre policy.
-6. Reads `release.md` for commit message and GitHub Release notes.
-7. Builds command wrapper when requested.
-8. Reuses every existing object whose immutable identity matches.
-9. Runs `git add -A` and removes `release.md` from the git index when needed.
-10. Creates a commit only when project changes remain.
-11. Ensures tag `v<version>-r<release>`, branch push, remote tag, and optional Release.
-12. Records intent and progress in the local publish journal.
+1. Check the project identity, ready interface, license and requested Release notes. Preview the two identity and interface files as Git would stage them.
+2. Inspect the remote repository and existing release identity. Build the wrapper locally if requested.
+3. Reuse the matching local commit or stage the project and create one. Read `taffish.toml` and `docs/interface.cwl` from that commit and verify their identity and readiness.
+4. Apply the requested repository and policy settings, push the verified commit, ensure its local and remote tags, and create the optional GitHub Release in the selected channel.
+5. Record progress in the local publish journal so a retry can inspect and resume matching phases.
 
 If any phase is interrupted, restore connectivity and run the same command
 again. TAFFISH re-inspects Git/GitHub and continues only the missing phases.
@@ -466,6 +468,7 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 - [ ] `command.name` starts with `taf-`.
 - [ ] `src/main.taf` can be parsed by `taf check`.
 - [ ] `docs/help.md` is updated.
+- [ ] For tools and flows, the commit to publish contains a valid `docs/interface.cwl` with profile `help-v1` and status `ready` matching the package, command, repository and full version, including `-rN`. Partial coverage is allowed. [App parameter description](../../standards/en/taffish-project-spec.md#app-parameter-description)
 - [ ] `LICENSE` is neither empty nor a placeholder template.
 - [ ] `[meta]` is present for public Hub discovery if this app is intended for the official index.
 - [ ] `[upstream]` is present if wrapping third-party bioinformatics software, including upstream license and citation/DOI/PMID when known.

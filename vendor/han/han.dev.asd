@@ -2,69 +2,19 @@
   :description "Han foundational Common Lisp utilities"
   :author "Kaiyuan Han"
   :license "MIT"
-  :version "0.3.0"
-  :depends-on ("uiop")
+  :version "0.5.0"
+  :depends-on ("han" "uiop")
   :serial t
   :components
-  ((:module "test"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "core")
-     (:file "test")))
-   (:module "host"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "characters")
-     (:file "common")
-     (:file "parameters")
-     #+lispworks
-     (:file "lispworks")
-     #+sbcl
-     (:file "sbcl")
-     #+(and ecl unicode (or darwin linux))
-     (:file "ecl")
-     #+(and ccl 64-bit-target (or darwin linux))
-     (:file "ccl")
-     #-(or lispworks sbcl (and ecl unicode (or darwin linux))
-           (and ccl 64-bit-target (or darwin linux)))
-     (:file "unsupported")
-     (:file "test")))
-   (:module "source"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "char-source")
-     (:file "test")))
-   (:module "os"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "io")
-     (:file "env")
-     (:file "run-shell")
-     (:file "test")))
-   (:module "path"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "core")
-     (:file "test")))
-   (:module "json"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "core")
-     (:file "test")))
-   (:module "args"
-    :serial t
-    :components
-    ((:file "package")
-     (:file "lexer")
-     (:file "spec")
-     (:file "bind")
-     (:file "query")
-     (:file "test")))
-   (:module "tests"
-    :components ((:file "cli")))))
+  ((:module "test" :components ((:file "test")))
+   (:module "host" :components ((:file "test")))
+   (:module "process" :components ((:file "test")))
+   (:module "digest" :components ((:file "test")))
+   (:module "deflate" :components ((:file "test")))
+   (:module "zip" :components ((:file "test")))
+   (:module "source" :components ((:file "test")))
+   (:module "os" :components ((:file "test")))
+   (:module "path" :components ((:file "test")))
+   (:module "json" :components ((:file "test")))
+   (:module "args" :components ((:file "test")))
+   (:module "tests" :components ((:file "cli") (:file "files")))))

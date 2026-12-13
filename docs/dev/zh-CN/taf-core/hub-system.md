@@ -15,6 +15,8 @@ Hub 系统把 taf-app 从“本地项目”提升为“可发现、可安装、�
 | `info.lisp` | 加载 index，解析 package、command、artifact、version。 |
 | `search.lisp` | 搜索 index。 |
 | `install.lisp` | 安装 hub package。 |
+| `install-interface.lisp` | 新装后或修复时选择并核验随包文件或本地库资料。 |
+| `install-interface-store.lisp` | 成对读取和发布当前安装版本的参数原文及来源记录。 |
 | `uninstall.lisp` | 卸载 package。 |
 | `list.lisp` | 列出本地安装内容。 |
 | `which.lisp` | 定位命令或安装路径。 |

@@ -111,7 +111,7 @@ under `<test-root>/logs/`. Preserve a successful run for inspection with either:
 
 ```sh
 ./test/run-tests.sh --target-dir "$scratch/release/target" --keep-tmp
-TAFFISH_TEST_KEEP_TMP=1 ./test/run-tests.sh --version 0.12.0
+TAFFISH_TEST_KEEP_TMP=1 ./test/run-tests.sh --version 0.13.0
 ```
 
 Current suites:
@@ -241,6 +241,10 @@ The `version-order-kind-tools` and `version-order-kind-flows` cases check that
 excluded app kinds cannot block CLI/MCP plans with unrelated ordering errors,
 while selected kinds still fail safely and planning does not change installed files.
 
+### Interface catalog and old-version upgrades
+
+The offline Hub cases run against local Git repositories and isolated homes. They exercise catalog refresh, cache recovery, bundled and catalog descriptions, and version selection when old receipts spell the same directory differently. To test an actual upgrade, set `TAFFISH_TEST_V012_BIN` to a directory containing the published 0.12.0 `taf` and `taffish`, and select the candidate binaries as usual. The case `taf-hub/catalog-boundary-upgrade-paths` installs with the old programs and then uses the candidate to upgrade or install alongside it, execute the default command, and uninstall. Without that directory the case constructs an equivalent old-style receipt.
+
 ### Hub Scale Tests
 
 `taf-hub/performance.py` adds two offline cases with 300 and 1000 small installed
@@ -314,8 +318,15 @@ python3 -I test/installer/platform-packages.py
 
 The first test runs the [unified signing and packaging script](../target/make-sha-asc.sh) against temporary payloads and disposable GPG keys. It covers the default sign-then-package path, separate-stage retries, signature reuse, UTF-8 settings passed to GPG, input locking, existing-output protection, and signing or compression failure recovery. The generated archive signer is tested separately; no maintainer key is used. macOS transport-part tests cover ordered reassembly, size boundaries, existing-output protection and split-only operation without modifying the original archive. Linux archives remain unsplit.
 The second test uses a temporary GPG key and two installer copies pinned to its fingerprint.
-It covers Gitee/macOS part downloads and rejection of missing, damaged, reordered or mismatched parts before installation, both archive formats, a 0.11.0 to 0.12.0 upgrade, dry-run, local package selection
-and renamed package verification. Failure at either verification layer must preserve an existing installation. The tests also check platform-specific notices, runtime text display before any program execution, explicit Linux acceptance, terminal refusal/EOF, recorded terms, and rollback of installed licenses with the binaries and receipt.
+For each provider and platform, it installs the 0.11.0 fixture and upgrades the same prefix
+to 0.12.0 and then to the default 0.13.0. It checks that user files survive both upgrades.
+The suite covers GitHub Release downloads and raw fallback, Gitee/macOS part reassembly,
+both archive formats, dry runs, local package selection and renamed archives.
+Missing, damaged, reordered or mismatched parts must be rejected before installation.
+Failure at either verification layer must preserve the existing installation.
+The tests also cover platform notices, runtime terms displayed before running any program,
+explicit Linux acceptance, terminal refusal or EOF, recorded terms and license rollback.
+Repeat the 0.12.0 to 0.13.0 upgrade with the signed release packages on both platforms.
 
 To run the full external suite on the files prepared above:
 

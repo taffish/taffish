@@ -153,8 +153,12 @@ github.com/taffish/bio/tools/<app>
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
+  .gitignore
+  release.md
+  target/.gitkeep
   docker/Dockerfile
   .github/workflows/build-image.yml
 ```
@@ -162,10 +166,10 @@ github.com/taffish/bio/tools/<app>
 维护者在这里完成：
 
 1. `taf new` 或迁移旧 app。
-2. 编辑 `taffish.toml`、`.taf`、Dockerfile、帮助文档和 meta/upstream 元数据。
+2. 更新源码、元数据、帮助和发布说明。按完整包装版本核对英文 `help-v1` 描述，确认后标记为 `ready`。
 3. `taf check`、`taf run`、`taf build`、必要的科学 smoke test。
-4. `taf publish --release --dry-run`。
-5. `taf publish --release --yes --build`。
+4. 运行 `taf publish --release --dry-run`。交接前确认 Hub 工作树的 `target/` 下只留 `.gitkeep`。
+5. `taf publish --release --yes`。
 6. 发布后复制快照到 `apps-archive/`。
 
 `hubctl check --all` 会递归扫描这个目录下的 `taffish.toml`。
@@ -373,13 +377,16 @@ flowchart TD
     C --> D["GHCR image<br/>app workflow"]
     C --> E["taffish-index<br/>scan organization"]
     E --> F["index JSON<br/>taf update"]
+    E -.->|interface_catalog.manifest_url| K["taffish/interface-catalog<br/>固定提交清单"]
+    K --> L["taf update<br/>已校验的本地参数库"]
+    L --> M["taf install / taf install --repair<br/>补齐缺少的 docs/interface.cwl"]
     E --> G["taffish.github.io<br/>Web Hub"]
     H["hubctl check --all"] --> I["update/updates.md<br/>review queue"]
     I --> A
     B --> J["apps-archive<br/>published snapshots"]
 ```
 
-这个流程中，只有 `taffish/<app>`、GHCR、`taffish-index` 和 Web Hub 是用户可见路径。`repos/apps`、`update/` 和 `apps-archive/` 是维护者侧路径。
+虚线分支在索引声明参数库时启用。其他公开资源包括 App 仓库、适用时的容器镜像、索引和 Web Hub。维护者在工作区使用 `repos/apps`、`update/` 和 `apps-archive/`。
 
 ## 当前自动化边界
 
@@ -411,9 +418,9 @@ flowchart TD
 
 用户侧 `taf` 不读取 `taffish-hub/` 工作区。用户只关心：
 
-1. `taf update` 能下载 index。
+1. `taf update` 读取索引，对其中声明的参数库先校验再在本地启用。同步失败时保留上一次通过校验的参数库。
 2. `taf search` / `taf info` 能查询本地 index。
-3. `taf install` 能 clone app source ref。
+3. `taf install` 获取指定版本的源码，优先采用有效的随包 `docs/interface.cwl`。新描述采用英文 [`help-v1`](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)。遇到模板、无效文件或未知 profile 时给出诊断，不自动替换。缺少文件时，若本地参数库中的仓库、App 名称、命令、完整包装版本及来源提交匹配，即可在安装时补齐。已安装版本通过 `taf install --repair` 使用同一查找方式。[修复已安装的 App](../../dev/zh-CN/taf-core/hub-maintenance.md#显式修复)
 4. 安装后的 command 能构建并运行。
 5. 容器化 app 的 image 能被本机 runtime 拉取。
 

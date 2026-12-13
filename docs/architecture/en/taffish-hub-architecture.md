@@ -153,8 +153,12 @@ Each app worktree should keep normal TAFFISH app structure:
   taffish.toml
   src/main.taf
   docs/help.md
+  docs/interface.cwl
   README.md
   LICENSE
+  .gitignore
+  release.md
+  target/.gitkeep
   docker/Dockerfile
   .github/workflows/build-image.yml
 ```
@@ -162,10 +166,10 @@ Each app worktree should keep normal TAFFISH app structure:
 Maintainers do the following here:
 
 1. Run `taf new` or migrate an old app.
-2. Edit `taffish.toml`, `.taf`, Dockerfile, help docs, and meta/upstream metadata.
+2. Update the source, metadata, help and release notes. Verify the English `help-v1` description for the full package version and mark it `ready`.
 3. Run `taf check`, `taf run`, `taf build`, and required scientific smoke tests.
-4. Run `taf publish --release --dry-run`.
-5. Run `taf publish --release --yes --build`.
+4. Run `taf publish --release --dry-run`. Before handoff, check that the Hub worktree contains only `target/.gitkeep` under `target/`.
+5. Run `taf publish --release --yes`.
 6. Copy the published snapshot to `apps-archive/`.
 
 `hubctl check --all` recursively scans `taffish.toml` files under this directory.
@@ -373,13 +377,16 @@ flowchart TD
     C --> D["GHCR image<br/>app workflow"]
     C --> E["taffish-index<br/>scan organization"]
     E --> F["index JSON<br/>taf update"]
+    E -.->|interface_catalog.manifest_url| K["taffish/interface-catalog<br/>pinned manifest"]
+    K --> L["taf update<br/>verified local catalog"]
+    L --> M["taf install / taf install --repair<br/>missing docs/interface.cwl"]
     E --> G["taffish.github.io<br/>Web Hub"]
     H["hubctl check --all"] --> I["update/updates.md<br/>review queue"]
     I --> A
     B --> J["apps-archive<br/>published snapshots"]
 ```
 
-Only `taffish/<app>`, GHCR, `taffish-index`, and Web Hub are user-visible paths. `repos/apps`, `update/`, and `apps-archive/` are maintainer-side paths.
+The dotted branch applies when the index advertises an interface catalog. The other public resources are the App repository, its container image when applicable, the index and Web Hub. Maintainers use `repos/apps`, `update/` and `apps-archive/` in their workspace.
 
 ## Current Automation Boundary
 
@@ -411,9 +418,9 @@ This is a good boundary for early TAFFISH Hub. The goal is not to make all bioin
 
 User-side `taf` does not read the `taffish-hub/` workspace. Users care that:
 
-1. `taf update` downloads the index.
+1. `taf update` reads the index and verifies any advertised catalog before activating it locally. If synchronization fails, the previous verified catalog stays active.
 2. `taf search` / `taf info` query the local index.
-3. `taf install` clones app source refs.
+3. `taf install` obtains the selected source ref and prefers a valid bundled `docs/interface.cwl`. New descriptions use English [`help-v1`](../../standards/en/taffish-project-spec.md#app-parameter-description). A template, invalid file or unknown profile triggers a diagnostic and prevents automatic replacement. If the file is missing, installation can fill it from the local catalog when the repository, App name, command, full package version and source commit match. An installed version uses the same lookup with `taf install --repair`. [Repair installed Apps](../../dev/en/taf-core/hub-maintenance.md#explicit-repair)
 4. Installed commands build and run.
 5. Containerized app images can be pulled by the local runtime.
 

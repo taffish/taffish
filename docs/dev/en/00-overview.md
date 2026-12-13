@@ -11,13 +11,13 @@ general-purpose workflow engine.
 
 The current repository has two main command entry points and one AI protocol entry point:
 
-| Entrypoint | System | Audience | Core responsibility |
+| Entrypoint | Lisp package | Audience | Core responsibility |
 | --- | --- | --- | --- |
-| `taffish` | `taffish-cli` | TAF compiler users and low-level debuggers | Read `.taf`, run lexing, parsing, binding, emitting, and output shell. |
-| `taf` | `taf-cli` | General users, taf-app authors, Hub users | Create projects, check projects, build, run, publish, install, search, and diagnose. |
-| `taffish-mcp` | `taffish.mcp` | MCP-compatible AI clients | Expose conservative structured tools/resources/prompts for inspection, validation, safe compilation, and project/app understanding. |
+| `taffish` | `taffish.cli` | TAF compiler users and low-level debuggers | Read `.taf`, run lexing, parsing, binding, emitting, and output shell. |
+| `taf` | `taf.cli` | General users, taf-app authors, Hub users | Create projects, check projects, build, run, publish, install, search, and diagnose. |
+| `taffish-mcp` | `taffish.mcp` | MCP-compatible AI clients | Inspect installed App interfaces and Flow steps, validate and compile TAF, preview invocations and review run results. |
 
-You can think of `taffish` as the language compiler, `taf` as the application management tool built around that language and ecosystem, and `taffish-mcp` as the structured AI-facing interface over safe parts of both.
+MCP execution is off by default. With a [configured runner](taffish-mcp/usage.md), each eligible plan requires separate human approval before it can run in an isolated container.
 
 ## Core Path
 
@@ -52,27 +52,32 @@ This path is owned by `taffish-core`. Each step should remain as one-way, explic
 
 ```text
 taf new
-  -> generate taf-app project skeleton
+  -> create a project with an English help-v1 template in docs/interface.cwl
 
-taf check
-  -> read taffish.toml
-  -> check project metadata, entry point, dependencies, and release state
+taf check / publish
+  -> check project metadata, entry point, dependencies and any interface locally
+  -> publish requires a ready help-v1 description in the release commit
 
 taf compile / build / run
-  -> call taffish-core
-  -> generate target scripts or distributable artifacts
+  -> compile TAF, build a wrapper or run the project
 
-taf hub/info/search/install/outdated/upgrade/prune/list/which
-  -> read local Hub index
-  -> locate, install, maintain, and prune packages, commands, artifacts, versions, and sources
+taf update
+  -> refresh the local Hub index and sync its optional interface catalog
 
-taf system/config/history/doctor
-  -> manage system directories, config, history, and diagnostics
+taf install / taf install --repair
+  -> prefer the bundled description
+  -> if missing, look for an exact match in the local catalog
+
+taf info / search / outdated / upgrade / prune / list / which / uninstall
+  -> query the Hub index or manage installed Apps and versions
+
+taf config / history / doctor
+  -> manage configuration, inspect history and diagnose the installation
 
 taffish-mcp
-  -> expose safe MCP tools/resources/prompts
-  -> inspect installed apps and current projects
-  -> validate or compile source/project/app invocations without running workflows
+  -> inspect installed options and trace static Flow steps
+  -> validate, compile or preview a call without running it
+  -> in execute mode, submit eligible plans for approval and retrieve receipts
 ```
 
 ## Directory Overview

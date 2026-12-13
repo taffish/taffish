@@ -1,0 +1,96 @@
+# 用 AI 查询、编写和运行 TAFFISH
+
+## 先以只读模式连接
+
+在支持本地 stdio 的 MCP 客户端中，把启动程序设为已安装的 `taffish-mcp` 的绝对路径，参数留空，工作目录选本次项目。配置项名称以客户端为准。例如使用 `mcpServers` 的客户端可以这样配置，替换示例路径后重连。
+
+```json
+{
+  "mcpServers": {
+    "taffish": {
+      "command": "/absolute/path/to/taffish-mcp",
+      "args": [],
+      "env": {"TAFFISH_MCP_MODE": "readonly"}
+    }
+  }
+}
+```
+
+请 AI 调用 `taffish_get_version`、`taffish_check_environment` 和 `taffish_get_config_paths`，确认它实际看到的模式、安装范围和后端。请勿把密钥或密码写进参数。只读模式仍能读取本地资料，须在合适的系统账户下使用。首次安装、本体升级和运行时条款见[安装说明](../../../../install/README-CN.md)。
+
+| 模式 | 能做什么 |
+| --- | --- |
+| `readonly` | 检查、查资料、编译和预览。禁用管理写入和运行。 |
+| `classic`（不设置时的默认值） | 另可创建和构建项目、更新索引、按既有授权管理安装。安装、卸载默认预演。不开运行。 |
+| `execute` | 禁用上述管理写入。配置内置执行器后可送审和查询回执。只为受支持的计划提供执行。 |
+
+模式由启动环境决定。无法识别的值按只读处理。切回 `readonly` 并重连即可关闭运行。工作目录由 MCP 进程启动时确定，普通文件读取工具仍沿用自己的权限边界。
+
+## 三种用法
+
+1. **已安装 App**。可以问“只查我安装的这个版本，说明这个用法需要什么输入、会输出到哪里，先不运行”。根据任务选择工具。
+
+   | 任务 | 工具与输入 |
+   | --- | --- |
+   | 查询选项、默认值和限制 | 调用 `taffish_get_app_interface`，传入 `target`，核对 `scope` 和含 `-rN` 的完整版本。后续查询保留 `target`，从返回值中选 `entry` ID，再选 `scenario` 键或 `parameter` ID。 |
+   | 检查参数组合 | 调用 `taffish_plan_invocation`，传入 `kind=app`、`appRef`、`scope`、`interfaceSha256`、`entry`、`scenario` 和以输入 ID 为键的 `values`。保留 `0`、`false` 等值的 JSON 类型，省略用户未提供的参数。 |
+   | 缺少 interface 时查封装帮助 | 尝试 `taffish_summarize_app_usage`。说明证据缺口，不能编造 ID、摘要或选项。 |
+   | 已有确切参数，只想预览封装展开结果 | 调用 `taffish_compile_app_invocation`，传入 `target` 和原始字符串数组 `args`。需要能在本地 Index 解析目标，并有已安装的源码。编译只检查 TAF 绑定，底层工具是否接受这些选项仍未知。 |
+
+   描述较长时按[分页规则](README.md#已安装-app-的-interface)继续查询。仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
+
+2. **一次性脚本**。通过 `taffish_get_help` 查询 `reference` 目录，再按需查 `language`、`arguments`、`shell`。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
+3. **可共享 Flow**。用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。宿主编辑器修改源文件，MCP 用返回的项目目录作为 `startDir` 检查、构建命令并再检查。固定依赖，补齐帮助和 interface。需要运行时切换到单独的 `execute` 会话，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
+
+```text
+<taffish>
+cat 'demo reads.txt' > summary.txt
+```
+
+```json
+{"kind":"file","path":"demo.taf","inputs":["demo reads.txt"],"outputs":["summary.txt"]}
+```
+
+文件和项目的 `args` 是字符串数组。`stdin` 可指定一个已列入 `inputs` 的文件，省略时为 EOF。不会读取协议输入。缺少旧 App 描述时，在授权后运行 `taf update`，再对准确版本执行 `taf install APP VERSION --repair`。`classic` 的 `taffish_update_index` 默认只更新索引，主动传 `syncInterfaceCatalog: true` 才同步参数库，须另查 `interface_catalog.status`。修复和发布仍由 CLI 负责。
+
+## 只读检查 Flow
+
+可以问“哪一步从管道读数据，哪个文件可能被截断，父流程已经传了哪些参数？”
+先把保存的 `.taf` 路径交给 `taffish_summarize_file`，再带上 `step=1` 查第一个
+内联调用。核对本地版本后，若返回了 `flow.child.help_query`，将其交给
+`taffish_get_app_interface`。按顺序检查重定向。在 `a | b < file` 中，`b` 的标准输入
+来自文件。看到管道符不能证明数据实际传过。另查已声明的
+`slot`。父级预览无法证明子参数能否覆盖或转交。详见[子步骤返回字段](../../../standards/zh-CN/mcp-interface-spec.md#查看-flow-子步骤)。
+
+## 仅在需要时启用本地执行
+
+执行器已内置于 `taffish-mcp`。`TAFFISH_MCP_RUNNER` 必须指向启动 MCP 服务的同一个可执行文件，使用绝对路径。无需额外脚本、Python 或 Lisp 环境。需准备本机 Docker 或 Linux Podman 和已核对的本地镜像。仅适用于可信的本机单用户环境。若 AI 同时拥有同一账户下的任意命令、终端或状态目录写入权限，就无法保证审批独立，请保持只读或用系统权限隔离。
+
+确认程序可执行（用 `test -x "$TAFFISH_MCP_RUNNER"` 检查）。确认默认引擎连接的是本机，Docker 须使用本地 Unix 套接字。MCP 进程环境中的 `DOCKER_HOST`、`DOCKER_CONTEXT`、`CONTAINER_HOST` 和 `CONTAINER_CONNECTION` 必须未设置或为空，即使它们指向本机。
+
+先在工作区以外新建仅本人可访问的状态目录。将以下变量配置到客户端启动环境。路径为示意，状态目录须用真实绝对路径，镜像使用本机检查得到的完整镜像 ID。选择一个有 `/bin/sh`、`ln`、`wc`、`cat` 的本地镜像。镜像、引擎和 PATH 由维护者控制，不能由项目提供。
+
+```sh
+export TAFFISH_MCP_MODE=execute
+export TAFFISH_MCP_RUNNER=/absolute/trusted/taffish-mcp
+export TAFFISH_MCP_STATE=/absolute/private/taffish-review
+export TAFFISH_MCP_ENGINE=/absolute/path/to/docker
+export TAFFISH_MCP_IMAGE=REPLACE_WITH_64_HEX_IMAGE_ID
+mkdir -m 700 "$TAFFISH_MCP_STATE"
+```
+
+通过 App 接口送审需要 `help-v1` 且入口为 `dispatch=program`。`host` 和 `flow` 入口仅供预览。默认只允许来源提交确定、声明单一匹配镜像的已安装工具送审。自编文件（包括上面的 `demo.taf`）、本地项目（`kind=project`）、已安装 Flow 包中的合格程序入口，以及无来源提交或无镜像声明的 App 还需在启动时设置 `TAFFISH_MCP_ALLOW_CODE=1`。这个开关不解除入口、绑定或审批限制。计划受限时先读 `restriction` 或 `diagnostics`，不要改用宿主 shell 绕过。
+
+1. 检查计划和输入。`executionEligible=true` 才可申请。首次 `taffish_run_plan` 只传服务签发的 `planId`、`requestKey`，得到 `awaiting_approval`。保留会话，最多保留最近 16 个计划，每个自签发起有效 10 分钟。
+2. **由用户本人**在同一工作目录的独立终端设置同一 `TAFFISH_MCP_STATE` 和 `TAFFISH_MCP_RUNNER`，核对 ID 后运行以下命令。检查完整程序、输入摘要、镜像、输出和权限，确认无误才按提示键入摘要前缀。拒绝时输入其他内容并回车。禁止将此步骤交给模型或放进自动化。
+
+```sh
+"$TAFFISH_MCP_RUNNER" approve REPLACE_WITH_PLAN_ID
+```
+
+3. 通过后再次提交相同两项标识。输入、源码或策略变化时重新规划。用 `taffish_get_run_result` 按 `runId` 或 `requestKey` 查回执。执行中保持连接，断开时服务会尝试取消，重连先查回执。`unknown` 时核实容器和进程已停止再由维护者处理状态，禁止自动重跑。
+4. 分别核对 `executionStatus`、`exitCode`、`artifactStatus`。`resultDirectory` 中的 `.stdout` 与显式输出有长度和 SHA-256，`stderrPath` 指向诊断文件。退出零仍可能缺文件。空文件可以是有效结果。产物收集仅验证已声明的文件，不判断结果的业务正确性。状态目录留有源码、参数、日志和结果，由用户在确认结束、导出和留证后清理。
+
+首版每个状态目录同时运行一项。只支持独立的 `/work`、单镜像或简单 shell 片段，无网络、不拉镜像、不挂载宿主项目或 home。输入副本只读。限时 60 秒、1 CPU、512 MiB 内存、64 个进程，工作区 64 MiB。输入输出合计最多 32 个简单的非隐藏 ASCII 文件名，忽略大小写后也不能重复；单个输入最多 8 MiB，总输入 32 MiB，回传的输出和诊断共用 8 MiB 预算（含封装）。不支持依赖目录树、任意挂载、嵌套容器、动态多文件收集或 Apptainer 执行。CLI 原有语义不变。
+
+参见[接口契约](../../../standards/zh-CN/mcp-interface-spec.md)、[开发说明](README.md)和[可选 AI 使用指引](../../../../skills/taffish/SKILL.md)。

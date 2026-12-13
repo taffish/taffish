@@ -8,14 +8,9 @@ Hub index 是 TAFFISH 生态的目录。`hub/update` 把远程或本地 index �
 
 ## hub/update
 
-`hub-update` 的职责：
-
-1. 解析 scope 和 home。
-2. 解析 index URL。
-3. 从本地文件、`file://`、HTTP(S) URL 读取 index。
-4. 轻量校验 index 字符串。
-5. 写入 `index/current.json`。
-6. 写入 `index/snapshots/index-<timestamp>.json`。
+`hub-update` 选定 home，从本地路径、`file://` 或 HTTP(S) 读取索引。
+先检查原始字节的 UTF-8 编码、JSON 重复键和顶层 schema，再保存快照并原子替换 `index/current.json`。
+字节数按原始 UTF-8 输入计算。写入前在同一把锁内复核旧索引摘要和来源记录。即使索引字节相同，较早的请求也不能覆盖已完成的本地与官方来源切换。
 
 index URL 来源优先级：
 
@@ -25,7 +20,37 @@ index URL 来源优先级：
 4. system config 中的 `index-url`。
 5. `%default-index-url`。
 
-下载使用 `curl`，并设置 fail、retry、timeout 等参数。
+下载使用 `curl`。实际选中的索引 URL 决定走官方 GitHub 还是 Gitee。
+本地索引全程离线，自定义 HTTP(S) 索引不能引导参数库请求。取件位置、镜像和离线规则见[索引规范](../../../standards/zh-CN/hub-index-spec.md)。
+
+CLI 在同一索引写锁内保存来源记录与索引。两者不匹配时暂停采用新资料。批量安装复用已验证的库前也会复查来源。第 5 代检查器支持已冻结的 `help-v1` 与已有的 `help-v1-draft5` 库条目。第 1 至 4 代收据的摘要历史仍可读取，下次同步时须完整复核。缺少 `nested_bindings_checked` 的收据也须复核。大小与 SHA-256 匹配的 ZIP 仍可复用。
+
+自定义 HTTP(S) 索引沿用用户的 curl 客户端配置，包括镜像要求的 User-Agent。代理可通过 HTTP 203 返回完整索引，正文和大小按 HTTP 200 的相同规则检查。官方 GitHub 和 Gitee 取件使用内置传输配置。
+
+## interface 参数库
+
+`taf update` 显式传入 `:sync-interface-catalog t`。其他调用方默认只更新索引，包括 MCP 工具 `taffish_update_index`。
+`:verbose` 只控制是否展示进度和摘要。
+
+| 模块 | 职责 |
+| --- | --- |
+| `catalog-common` | 提供索引路径、有大小限制的读写、严格 JSON 解码和写锁。 |
+| `catalog-manifest` | 校验固定提交的 URL、文件位置、数量与分片表顺序。 |
+| `catalog-fetch` | 获取整包或分片，核对长度和 SHA-256。 |
+| `catalog-verify` | 逐版对照索引与来源表，核对 ZIP 精确成员集合、审核记录，并复用项目检查器校验 CWL。 |
+| `catalog-cache` | 核对收据、复用已校验对象、切换参数库指针。 |
+
+首次同步可能需要下载整套参数库，2026 年 12 月的样本约为 20 MB。
+已核对大小和 SHA-256 的相同 ZIP 可以复用。重复同步同一份已批准快照时，重新核对元数据与索引身份，无须逐份重解析 CWL。
+更新过程不改动已安装的 App。
+
+仅显式启用同步时，返回值增加 `:interface-catalog`，其中 `:status` 为 `:not-advertised`、`:updated`、`:unchanged`、`:failed` 或 `:superseded`。
+索引更新失败时 CLI 退出码为 1。保存索引后参数库更新失败，CLI 向 stderr 发出警告，退出码为 0。
+使用新库前应核对实际启用的快照代号。
+
+每次激活的快照携带累积摘要表 `history.json`，收据绑定其 SHA-256，`current.json` 指向该收据。表中按官方、本地来源分别保留清单地址及其 SHA-256、每个完整发布身份加描述修订的 CWL 原文 SHA-256。当前 ZIP 缺失仍须核对这些记录，历史摘要受损时停止激活。
+
+升级早于摘要表的开发版缓存时，从当前指针选定的收据和已验证的归档目录建立起始记录。如果旧 ZIP 缺失，可用原快照或经过同一摘要认证的 `catalog.json` 恢复依据。未被指针选定的快照目录不能证明当时完成过激活。
 
 ## index 文件位置
 
@@ -36,17 +61,18 @@ index/current.json
 index/snapshots/index-<timestamp>.json
 ```
 
-`current.json` 是 hub 查询命令的默认读取对象。snapshots 用于保留历史 index。
+`current.json` 是 Hub 查询命令的默认读取对象，快照用于保留历史索引。
+参数库的独立指针与 ZIP 存储位置见 [home 布局](../../../standards/zh-CN/system-home-spec.md)。
 
 ## index schema
 
-`hub/info` 会严格要求：
+`hub/update` 和 `hub/info` 要求相同的索引 schema。
 
 ```text
 schema_version = "taffish.index/v1"
 ```
 
-并要求 index 是 JSON object，且包含 object 类型的 `packages` 和 `commands`。
+索引应为 JSON 对象，且包含对象类型的 `packages` 和 `commands`。
 
 ## hub/info 目标解析
 

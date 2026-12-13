@@ -2,6 +2,8 @@
 
 `han.json` 是一个最小可移植 JSON parser/writer。TAFFISH 用它读取 hub index、install metadata，并输出 list/which 等 JSON 结果。
 
+读取 `help-v1` 时使用 [Core 的 interface 读取器](../../../../taf-core/project/interface-reader.lisp)。它拒绝重复键，并可为绑定保留原始数字写法。仅看解析后的浮点值无法区分 `1.25` 与 `1.250`。
+
 ## 数据模型
 
 | JSON | Lisp 表示 |
@@ -28,7 +30,8 @@
 | `json-keys` | 返回排序 key。 |
 | `get-json` | 读取字段，第二值表示存在性。 |
 | `set-json` | 设置字段。 |
-| `parse-json` | 字符串解析。 |
+| `parse-json` | 解析 JSON，重复键保留最后一个值。 |
+| `parse-json-unique-keys` | 拒绝解码后重复的键，嵌套对象也会检查。 |
 | `read-json-file` | 读文件解析。 |
 | `encode-json` | 编码为字符串。 |
 | `write-json-file` | 写文件。 |

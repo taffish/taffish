@@ -1,0 +1,81 @@
+(in-package :taffish.mcp)
+
+(han.test:deftest test-mcp-offline-reference-pages ()
+  (dolist (record *reference-records*)
+    (destructuring-bind (topic uri contents) record
+      (let* ((resource (read-resource uri))
+             (resource-text (%json-get (aref (%json-get resource "contents") 0) "text"))
+             (pages
+               (han.host:with-character-output-to-string (out)
+                 (loop with offset = 0
+                       for page = (%json-get
+                                   (call-tool "taffish_get_help"
+                                              (%json-object (cons "topic" topic)
+                                                            (cons "offset" offset)
+                                                            (cons "limit" 1031)))
+                                   "structuredContent")
+                       for next = (%json-get page "nextOffset")
+                       do (han.test:check-equal "embedded" (%json-get page "source"))
+                          (han.test:check-equal uri (%json-get page "uri"))
+                          (han.test:check-equal offset (%json-get page "offset"))
+                          (write-string (%json-get page "text") out)
+                       until (eq next :null)
+                       do (han.test:check-true (> next offset)) (setf offset next)))))
+        (han.test:check-equal contents resource-text)
+        (han.test:check-equal contents pages)))))
+
+(han.test:deftest test-mcp-offline-section-lookup ()
+  (flet ((query (key value)
+           (call-tool "taffish_get_help"
+                      (%json-object (cons "topic" "language") (cons key value)))))
+    (let* ((result (query "section" "args block"))
+           (text (%json-get (%json-get result "structuredContent") "text")))
+      (han.test:check-true (search "## ARGS Block" text))
+      (han.test:check-false (search "## RUN Block" text)))
+    (dolist (pair '(("offset" -1) ("limit" 8193) ("limit" 0) ("offset" "0")
+                    ("offset" 999999) ("section" "block") ("section" "not-a-heading")))
+      (han.test:check-true (%json-get (apply #'query pair) "isError")))))
+
+(han.test:deftest test-mcp-protocol-per-request ()
+  (flet ((request (version)
+           (handle-json-rpc-message
+            (%json-object
+             (cons "jsonrpc" "2.0") (cons "id" "trial") (cons "method" "server/discover")
+             (cons "params"
+                   (%json-object
+                    (cons "_meta"
+                          (%json-object
+                           (cons "io.modelcontextprotocol/protocolVersion" version)
+                           (cons "io.modelcontextprotocol/clientCapabilities" (%json-object))))))))))
+    (let ((reply (%json-get (request "2026-07-28") "result")))
+      (han.test:check-equal "complete" (%json-get reply "resultType"))
+      (han.test:check-equal 0 (%json-get reply "ttlMs"))
+      (han.test:check-equal "private" (%json-get reply "cacheScope"))
+      (han.test:check-true (find "2026-07-28" (%json-get reply "supportedVersions") :test #'equal))
+      (han.test:check-true (%json-get (%json-get reply "_meta") "io.modelcontextprotocol/serverInfo")))
+    (let ((error (%json-get (request "2099-01-01") "error")))
+      (han.test:check-equal -32022 (%json-get error "code"))
+      (han.test:check-equal "2099-01-01" (%json-get (%json-get error "data") "requested"))))
+  (han.test:check-equal
+   "2025-11-25"
+   (%json-get (%initialize-result (%json-object (cons "protocolVersion" "2099-01-01")))
+              "protocolVersion")))
+
+(han.test:deftest test-mcp-cancel-and-json-ambiguity ()
+  (han.test:check-false
+   (handle-json-rpc-string
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3}}"))
+  (let ((result (handle-json-rpc-string
+                 "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\",\"params\":{\"k\":1,\"\\u006b\":2}}")))
+    (han.test:check-equal -32700 (%json-get (%json-get (han.json:parse-json result) "error") "code"))))
+
+(han.test:deftest test-mcp-app-help-text-and-structured-routing ()
+  (let* ((reply (call-tool "taffish_get_help" (%json-object (cons "topic" "app"))))
+         (text (%json-get (aref (%json-get reply "content") 0) "text")))
+    (han.test:check-equal (%json-get (%json-get reply "structuredContent") "text") text)
+    (dolist (name '("taffish_get_app_interface" "taffish_plan_invocation"
+                    "taffish_compile_app_invocation"))
+      (han.test:check-true (search name text))
+      (han.test:check-true (search name (%mode-instructions))))
+    (han.test:check-true (search "kind=app" text))
+    (han.test:check-true (search "structuredContent.ok" text))))

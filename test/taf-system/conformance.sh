@@ -398,7 +398,38 @@ assert "你好，MCP" in structured.get("shell", ""), structured
 PY
 }
 
+_taf_system_case_literal_home() {
+  # CL namestring escapes must not leak into emitted shell text. Bare
+  # substitution still follows the user's shell expansion rules.
+  root=$TAFFISH_TEST_TMP_ROOT/taf-home
+  mkdir -p "$root/events1" "$root/testd" || return 1
+  for suffix in 'plain' 'events[1]' 'test\d' 'home with spaces'; do
+    folder=$root/$suffix
+    mkdir -p "$folder" || return 1
+    printf '%s\n' "$suffix" >"$folder/identity.txt"
+    HOME=$folder "$TAFFISH_BIN" >"$root/quoted.sh" <<'TAF' || return 1
+<shell>
+cat '::*HOMEDIR*::/identity.txt'
+cat "::*HOMEDIR*::/identity.txt"
+TAF
+    printf '%s\n%s\n' "$suffix" "$suffix" >"$root/expected"
+    /bin/sh "$root/quoted.sh" >"$root/actual" || return 1
+    cmp "$root/expected" "$root/actual" || return 1
+  done
+}
+
 run_taf_system_conformance() {
+  run_case "taf-system/literal-home" _taf_system_case_literal_home
+  run_case "taf-system/mcp-reference" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-reference.py"
+  run_case "taf-system/mcp-flow" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-flow.py"
+  run_case "taf-system/mcp-interface" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-interface.py"
+  run_case "taf-system/mcp-invocation" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-invocation.py"
+  run_case "taf-system/mcp-execution" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-execution.py"
   run_case "taf-system/doctor-read-only-and-output" \
     _taf_system_case_doctor_read_only_and_output
   run_case "taf-system/doctor-init-completion-vim" \

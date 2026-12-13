@@ -35,15 +35,10 @@
       (write-char character out))))
 
 (defun split-once (string split-char)
-  (let ((len (length string)))
-    (labels ((sb (index)
-               (if (>= index len)
-                   string
-                   (if (char= split-char (char string index))
-                       (values (subseq string 0 index)
-                               (subseq string (1+ index)))
-                       (sb (1+ index))))))
-      (sb 0))))
+  (let ((index (position split-char string)))
+    (if index
+        (values (subseq string 0 index) (subseq string (1+ index)))
+        string)))
 
 (defun parse-token (string)
   (let ((len (length string)))

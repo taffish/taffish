@@ -190,7 +190,7 @@
     (if (%app-source-available-p descriptor)
         (handler-case
             (list :ok t
-                  :project (taf.core:project-check source-dir nil nil))
+                  :project (taf.core::%read-checked-project source-dir nil))
           (error (c)
             (list :ok nil
                   :error (format nil "~A" c))))
@@ -365,6 +365,7 @@
           :optional-args (%app-optional-args args)
           :containers (and (listp main-summary)
                            (getf main-summary :containers))
+          :flow (and (listp main-summary) (getf main-summary :flow))
           :taf-calls (and (listp main-summary)
                           (getf main-summary :taf-calls))
           :dependencies dependencies
@@ -373,14 +374,21 @@
           :trust (%app-trust-summary descriptor project)
           :help help
           :usage-note
-          "Use taffish_compile_app_invocation to validate candidate arguments and generate shell code without running the app.")))
+          "Check declared options with taffish_get_app_interface and taffish_plan_invocation. For exact user-supplied argv, taffish_compile_app_invocation only previews the installed TAF wrapper.")))
+
+(defun %wrapper-usage-text (result)
+  (let ((required (getf result :required-args))
+        (optional (getf result :optional-args)))
+    (format nil "~A. ~A"
+            (if (getf result :args)
+                (format nil "TAF wrapper declares ~D required and ~D optional argument(s)~@[. First required argument: ~A~]"
+                        (length required) (length optional) (getf (first required) :name))
+                "No TAF argument declarations available")
+            (getf result :usage-note))))
 
 (defun %call-summarize-app-usage (arguments)
   (let ((result (%app-usage-result arguments)))
-    (%tool-success
-     (format nil "Summarized TAFFISH app usage for ~A."
-             (getf result :target))
-     result)))
+    (%tool-success (%wrapper-usage-text result) result)))
 
 (defun %app-runtime-args (arguments)
   (or (%json-string-array-or-single arguments "args")
@@ -388,7 +396,8 @@
 
 (defun %app-compiler-context (arguments command-name runtime-args source-path)
   (let* ((user (han.os:current-user))
-         (home (or (han.os:home-directory)
+         (home (or (let ((name (han.os:home-directory)))
+                     (and name (han.host:native-namestring (pathname name))))
                    (han.host:getenv "HOME")
                    (%fallback-homedir user)))
          (backend (%resolve-compiler-backend
@@ -440,8 +449,10 @@
                                    runtime-args
                                    file)
             (%tool-success
-             "Compiled TAFFISH app invocation to shell code."
+             "TAF wrapper compiled. App option validity is unknown. Nothing ran. See structuredContent.shell for the preview."
              (list :ok t
+                   :compiled t :executed nil :app-option-validity "unknown"
+                   :notice "TAF wrapper only. The underlying tool might accept or reject these options. Neither conclusion follows from compilation."
                    :target (getf descriptor :query)
                    :command-name command-name
                    :args runtime-args
@@ -450,11 +461,8 @@
                    :bytes (length shell)
                    :summary (%taffish-source-summary source program))))
         (error (c)
-          (%tool-success
-           "TAFFISH app invocation is invalid."
-           (list :ok nil
-                 :target (getf descriptor :query)
-                 :command-name command-name
-                 :args runtime-args
-                 :path (han.path:->namestring file)
-                 :error (%compiler-condition-plist c))))))))
+          (%compiler-failure c :compiled nil :executed nil :app-option-validity "unknown"
+                             :target (getf descriptor :query)
+                             :command-name command-name
+                             :args runtime-args
+                             :path (han.path:->namestring file)))))))

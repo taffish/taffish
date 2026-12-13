@@ -18,6 +18,17 @@
    :project-publish
 
    ;; Hub
+   :compile-isolated-invocation
+   :installed-interface-view
+   :flow-slot-help
+   :flow-step-help
+   :plan-interface-invocation
+   :evaluate-interface-invocation
+   :decode-utf8-octets
+   :with-interface-number-tokens
+   :interface-number-lexemes
+   :interface-default-lexemes
+   :parse-unique-json
    :hub-update
    :hub-search
    :hub-info

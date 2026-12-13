@@ -171,6 +171,18 @@
 (defun %project-file-path (root relative-path)
   (han.path:join-path root relative-path))
 
+(defun %project-posix-filename (path)
+  ;; A Lisp namestring may quote wildcard characters, even in a truename.
+  ;; On hosts where backslash is literal in a pathname, keep it verbatim.
+  (let ((s (han.path:->namestring (han.path:absolute-pathname path))))
+    (if (and (find #\\ s) (load-time-value (not (wild-pathname-p "x\\*"))))
+        (han.host:with-character-output-to-string (out)
+          (loop for i from 0 below (length s)
+                do (when (and (char= (char s i) #\\) (< (1+ i) (length s)))
+                     (incf i))
+                   (write-char (char s i) out)))
+        s)))
+
 (defun %project-file-exists-p (path)
   (not (null (han.path:file-exists-p path))))
 

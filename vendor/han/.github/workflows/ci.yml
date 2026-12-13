@@ -1,0 +1,128 @@
+name: Han tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.lisp }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.lisp == 'ecl' && 75 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        lisp: [sbcl, ecl, ccl]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install SBCL
+        if: matrix.lisp == 'sbcl'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y sbcl
+          else
+            brew install sbcl
+          fi
+          sbcl --version
+
+      - name: Install Unicode ECL
+        if: matrix.lisp == 'ecl'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          brew install ecl
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          ecl --version
+          ecl -norc -nodebug -eval '(assert (member :unicode *features*))' -eval '(ext:quit 0)'
+
+      - name: Install CCL 1.14
+        if: matrix.lisp == 'ccl'
+        working-directory: ${{ runner.temp }}
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64)
+              platform=darwinarm64
+              kernel=darm64cl
+              checksum=c26d879053c6691182da779ceeadb7fd4e2d63d04a4a603cfff5a2f124be0211
+              ;;
+            Linux-x86_64)
+              platform=linuxx86
+              kernel=lx86cl64
+              checksum=96fff67c53b56dc67acc06e92ff1774b73401564650669c95e7c63f1200a4f5d
+              ;;
+            *) echo "Unsupported CCL platform" >&2; exit 1 ;;
+          esac
+          archive="ccl-1.14-${platform}.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/Clozure/ccl/releases/download/v1.14/$archive" -o "$archive"
+          printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -
+          tar -xzf "$archive"
+          export CCL_DEFAULT_DIRECTORY="$RUNNER_TEMP/ccl"
+          "$CCL_DEFAULT_DIRECTORY/$kernel" --version
+          echo "CCL_DEFAULT_DIRECTORY=$CCL_DEFAULT_DIRECTORY" >> "$GITHUB_ENV"
+          echo "CCL_BIN=$CCL_DEFAULT_DIRECTORY/$kernel" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Verify ZIP fixtures and compare binary data with Python
+        env:
+          IMPLEMENTATION: ${{ matrix.lisp }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/han-cache
+        run: |
+          python3 zip/fixtures/build-fixtures.py
+          python3 scripts/check-data.py --implementation "$IMPLEMENTATION" --lisp "${CCL_BIN:-$IMPLEMENTATION}"
+
+      - name: Check documentation links and run guide examples
+        env:
+          IMPLEMENTATION: ${{ matrix.lisp }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/han-cache
+        run: python3 scripts/check-docs.py --implementation "$IMPLEMENTATION" --lisp "${CCL_BIN:-$IMPLEMENTATION}"
+
+      - name: Check architecture, loading, library tests and reference examples
+        env:
+          IMPLEMENTATION: ${{ matrix.lisp }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/han-cache
+        run: |
+          case "$IMPLEMENTATION" in
+            sbcl) lisp=(sbcl --no-sysinit --no-userinit --script) ;;
+            ecl)  lisp=(ecl -norc -shell) ;;
+            ccl)  lisp=("$CCL_BIN" --no-init --batch --quiet --load) ;;
+          esac
+          python3 scripts/check-architecture.py
+          "${lisp[@]}" scripts/check-loading.lisp
+          "${lisp[@]}" scripts/check-suite.lisp
+          "${lisp[@]}" scripts/check-reference.lisp
+
+      - name: Check a checkout with spaces and brackets in its path
+        if: matrix.lisp == 'sbcl'
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/han-cache
+        run: |
+          other="$RUNNER_TEMP/Han [download]"
+          mkdir "$other"
+          git archive HEAD | tar -xf - -C "$other"
+          check=(sbcl --no-sysinit --no-userinit --script)
+          HAN_TEST_OTHER_CHECKOUT="$other" "${check[@]}" scripts/check-loading.lisp
+          cd "$other"
+          printf '%s\n' '(stringp (han.host:version nil))' ';; => t' |
+            "${check[@]}" scripts/check-reference.lisp --example |
+            grep -Fx 'HAN-REFERENCE-EXAMPLE-PASSED'
+
+      - name: Check supervised delivery with SBCL
+        if: matrix.lisp == 'sbcl'
+        run: python3 scripts/check-supervision.py sbcl

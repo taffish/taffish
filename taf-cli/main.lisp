@@ -90,7 +90,7 @@
       (han.host:quit 1))))
 
 (defun %run-command-line (raw-argv standalone-p)
-  (han.host::%with-cli-error-boundary ("[TAF-ERROR]")
+  (han.host:with-cli-error-boundary ("[TAF-ERROR]")
     (han.host:prepare-runtime-io)
     (han.host:configure-runtime-io)
     (let ((taf.core::*cli-terminal-error-output*

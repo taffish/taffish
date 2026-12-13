@@ -25,9 +25,11 @@
   (visibility :public) ;; :public | :hidden
   (default nil))    ;; nil | string | (:query "name") | (:concat ...)
 
-(defstruct args-spec
+(defstruct (args-spec (:constructor make-args-spec (&key command args-table)))
   command
-  args-table)  ;; hash-table: name -> arg-spec
+  args-table         ;; hash-table: name -> arg-spec
+  declaration-order  ;; private, first occurrence of each parsed key
+  merged-spellings)  ;; private, case variants to check against injected bindings
 
 (defun entry-kind (string)
   (let ((len (length string)))
@@ -301,7 +303,18 @@ Escapes in default expression:
                                     :default default)))
         (validate-arg-spec the-arg spec-string)))))
 
-(defun combine-arg-info (field-name get-info-fun arg1 arg2)
+(defun %default-equal (left right)
+  "Compare parsed defaults without folding case in literal text."
+  (cond
+    ((and (stringp left) (stringp right)) (string= left right))
+    ((and (consp left) (consp right) (eq (car left) (car right)))
+     (case (car left)
+       (:query (arg-key-equal (second left) (second right)))
+       (:concat (and (= (length left) (length right))
+                     (every #'%default-equal (cdr left) (cdr right))))))
+    (t (eql left right))))
+
+(defun combine-arg-info (field-name get-info-fun arg1 arg2 &optional (test #'eql))
   (let ((info-1 (funcall get-info-fun arg1))
         (info-2 (funcall get-info-fun arg2)))
     (cond
@@ -309,20 +322,20 @@ Escapes in default expression:
       ((and (null info-1) info-2) info-2)
       ((and (null info-2) info-1) info-1)
       ((and info-1 info-2)
-       (if (arg-key-equal info-1 info-2)
+       (if (funcall test info-1 info-2)
            info-1
            (error "[~A] <-> [~A] ~A setting conflict, please check!"
                   info-1 info-2 field-name))))))
 
 (defun combine-args (arg1 arg2)
-  (let ((name (combine-arg-info 'name #'arg-spec-name arg1 arg2))
-        (long-entry (combine-arg-info 'long-entry #'arg-spec-long-entry arg1 arg2))
-        (short-entry (combine-arg-info 'short-entry #'arg-spec-short-entry arg1 arg2))
-        (slot-entry (combine-arg-info 'slot-entry #'arg-spec-slot-entry arg1 arg2))
+  (let ((name (combine-arg-info 'name #'arg-spec-name arg1 arg2 #'arg-key-equal))
+        (long-entry (combine-arg-info 'long-entry #'arg-spec-long-entry arg1 arg2 #'arg-key-equal))
+        (short-entry (combine-arg-info 'short-entry #'arg-spec-short-entry arg1 arg2 #'arg-key-equal))
+        (slot-entry (combine-arg-info 'slot-entry #'arg-spec-slot-entry arg1 arg2 #'arg-key-equal))
         (arity (combine-arg-info 'arity #'arg-spec-arity arg1 arg2))
         (required (combine-arg-info 'required #'arg-spec-required arg1 arg2))
         (visibility (combine-arg-info 'visibility #'arg-spec-visibility arg1 arg2))
-        (default (combine-arg-info 'default #'arg-spec-default arg1 arg2)))
+        (default (combine-arg-info 'default #'arg-spec-default arg1 arg2 #'%default-equal)))
     (let ((the-arg (make-arg-spec
                     :name name :long-entry long-entry
                     :short-entry short-entry :slot-entry slot-entry
@@ -381,26 +394,70 @@ Escapes in default expression:
                  entry other-name name))
         (setf (gethash entry seen) name)))))
 
+(defun %arg-name-before-p (left right)
+  (if (integerp left)
+      (or (not (integerp right)) (< left right))
+      (and (not (integerp right)) (string< left right))))
+
+(defun %ordered-arg-names (args-spec)
+  "Preserve declaration order. Sort keys added directly to the public table."
+  (let* ((table (args-spec-args-table args-spec))
+         (order (args-spec-declaration-order args-spec)))
+    (if (and (= (length order) (hash-table-count table))
+             (every (lambda (key) (gethash key table)) order))
+        order
+        (let ((seen (make-hash-table :test (hash-table-test table)))
+              (known nil)
+              (extra nil))
+          (dolist (key order)
+            (when (gethash key table)
+              (setf (gethash key seen) t)
+              (push key known)))
+          (loop for key being the hash-keys of table
+                unless (gethash key seen) do (push key extra))
+          (nconc (nreverse known) (sort extra #'%arg-name-before-p))))))
+
 (defun check-args-spec-entries (args-spec)
   (let ((seen (make-hash-table :test #'equalp)))
-    (maphash
-     (lambda (name arg-spec)
-       (check-no-duplicate-entries
-        name
-        (list (arg-spec-slot-entry arg-spec)
-              (arg-spec-long-entry arg-spec)
-              (arg-spec-short-entry arg-spec))
-        seen))
-     (args-spec-args-table args-spec))
+    (dolist (name (%ordered-arg-names args-spec))
+      (let ((arg-spec (gethash name (args-spec-args-table args-spec))))
+        (check-no-duplicate-entries
+         name
+         (list (arg-spec-slot-entry arg-spec)
+               (arg-spec-long-entry arg-spec)
+               (arg-spec-short-entry arg-spec))
+         seen)))
     args-spec))
 
 (defun validate-args-spec (args-spec)
   (check-args-spec-positions
    (check-args-spec-entries args-spec)))
 
+(defun %remember-merged-spellings (spec merged original)
+  ;; Only compare fields that the merge considered equivalent. Distinct
+  ;; defaults are free to refer to distinct case-sensitive built-in keys.
+  (labels ((remember (a b)
+             (unless (equal a b)
+               (push (list merged a b) (args-spec-merged-spellings spec))))
+           (references (a b)
+             (when (and (consp a) (consp b))
+               (case (car a)
+                 (:query (remember (second a) (second b)))
+                 (:concat (mapc #'references (cdr a) (cdr b)))))))
+    (remember (arg-spec-name merged) (arg-spec-name original))
+    (references (arg-spec-default merged) (arg-spec-default original))))
+
 (defun parse-args-spec (spec-list &optional (command "my-args"))
-  (let ((args-table (make-hash-table :test 'equalp)))
+  (let* ((args-table (make-hash-table :test 'equalp))
+         (spec (make-args-spec :command command :args-table args-table))
+         (order nil)
+         (duplicates nil))
     (dolist (arg spec-list)
+      (if (gethash (arg-spec-name arg) args-table)
+          (push arg duplicates)
+          (push (arg-spec-name arg) order))
       (push-arg arg args-table))
-    (validate-args-spec
-     (make-args-spec :command command :args-table args-table))))
+    (dolist (arg duplicates)
+      (%remember-merged-spellings spec (gethash (arg-spec-name arg) args-table) arg))
+    (setf (args-spec-declaration-order spec) (nreverse order))
+    (validate-args-spec spec)))

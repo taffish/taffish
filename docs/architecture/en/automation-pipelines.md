@@ -296,7 +296,7 @@ For a containerized app:
 
 1. Finish local `taf check`, `taf build --all`, and required scientific checks.
 2. Run `taf publish --release --dry-run`.
-3. Run `taf publish --release --yes --build`.
+3. Run `taf publish --release --yes`.
 4. Wait for the app repository `build-image.yml`, then confirm GHCR package is public.
 5. Manually run or wait for `taffish-index` `build-index.yml`; containerized apps should pass declared `[smoke]`.
 6. Verify user-side install with `taf update` and `taf install <app>`.
