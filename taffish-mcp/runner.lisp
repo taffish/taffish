@@ -41,7 +41,10 @@
                (>= (%run-now) (gethash "expires" r)))
       (setf (gethash "executionStatus" r) "expired"))
     (when (and (equal "running" (gethash "executionStatus" r))
-               (> (%run-now) (+ 120 (gethash "started" r))))
+               (> (%run-now) (+ (gethash "started" r) 60
+                                (if (gethash "resources" r)
+                                    (gethash "timeout" (gethash "resources" r))
+                                    60))))
       ;; Never treat a stale receipt as permission to launch again.
       (setf (gethash "executionStatus" r) "unknown"
             (gethash "artifactStatus" r) "unverified"))
@@ -86,6 +89,11 @@
 (defun %run-dispatch (base dir id r)
   ;; Persist the claim *before* spawning. A failed handoff is ambiguous when
   ;; the child has already started. Leave its durable reservation in place.
+  ;; Input and engine verification may have crossed the approval deadline.
+  (unless (< (%run-now) (gethash "expires" r))
+    (error "Approval expired during verification. Re-plan."))
+  (unless (%mcp-runner-current-p)
+    (error "Server file changed. Check receipts and reconnect before planning."))
   (%run-reserve base id)
   (setf (gethash "executionStatus" r) "running" (gethash "started" r) (%run-now)
         (gethash "artifactStatus" r) "pending"
@@ -97,7 +105,8 @@
        :environment (%run-env
                      '("HOME" "PATH" "XDG_RUNTIME_DIR" "USER" "LOGNAME" "LANG" "TMPDIR"
                        "TAFFISH_MCP_RUNNER" "TAFFISH_MCP_MODE" "TAFFISH_MCP_STATE"
-                       "TAFFISH_MCP_ENGINE" "TAFFISH_MCP_IMAGE" "TAFFISH_MCP_ALLOW_CODE")))
+                       "TAFFISH_MCP_ENGINE" "TAFFISH_MCP_IMAGE" "TAFFISH_MCP_IMAGES"
+                       "TAFFISH_MCP_LIMITS" "TAFFISH_MCP_ALLOW_CODE")))
     (han.host:child-process-error (e)
       (unless (han.host:child-error-token e)
         (setf (gethash "executionStatus" r) "failed"
@@ -106,7 +115,7 @@
         (%run-save dir "receipt.json" r))))
   r)
 
-(defun %run-submit (base request)
+(defun %run-submit (base request action)
   (let* ((id (%run-id (gethash "planId" request))) (dir (%run-path base id))
          (digest (%run-id (gethash "digest" request))) (plan (gethash "plan" request)))
     (han.host:call-with-exclusive-file-lock
@@ -118,16 +127,22 @@
                (return-from %run-submit r))
              (%run-frozen dir r)
              (unless (equal digest (gethash "planDigest" r)) (error "Approval digest mismatch."))
+             (when (equal action "review") (return-from %run-submit r))
              (unless (%run-exists (%run-path dir "approved")) (return-from %run-submit r))
              (unless (and (%run-approved-p dir digest)
                           (equal digest (%run-digest (%run-snapshot plan))))
                (error "The approved plan, input or policy changed."))
              (%run-dispatch base dir id r))
-           (let* ((snapshot (%run-snapshot plan)) (expires (gethash "expires" request))
+           (let* ((snapshot (if (equal action "start")
+                                (error "No review on file. Request review first.")
+                                (%run-snapshot plan)))
+                  (expires (gethash "expires" request))
                   (now (%run-now))
                   (r (%json-object
                       (cons "runId" id) (cons "requestKey" id) (cons "expires" expires)
                       (cons "planDigest" digest) (cons "workspace" (gethash "workspace" snapshot))
+                      (cons "resources" (gethash "resources" snapshot))
+                      (cons "image" (gethash "image" snapshot))
                       (cons "executionStatus" "awaiting_approval")
                       (cons "artifactStatus" "not_started"))))
              (unless (and (integerp expires) (< now expires) (<= expires (+ now 600)))
@@ -162,7 +177,11 @@
     (write-line "Approval permits one launch on resubmission. It does not start the job now.")
     (write-line "Only read-only input copies are mounted. No network or image pull.")
     (write-line "Work in /work is discarded. Only declared files, stdout and diagnostics are saved.")
-    (write-line "Limits: 1 CPU, 512 MiB RAM, 64 processes, 64 MiB scratch, 60 s, 8 MiB returned.")
+    (format t "Expires at Unix time ~D. Only new private result files are written.~%"
+            (gethash "expires" receipt))
+    (when (gethash "resources" snapshot)
+      (write-line "Effective limits for this request (timeout in seconds)")
+      (%run-print-review (gethash "resources" snapshot)))
     (%run-print-review snapshot)
     (format t "SHA-256 ~A~%To allow this exact plan once, type ~A: " digest prefix)
     (finish-output)
@@ -178,7 +197,7 @@
            (%run-frozen dir current)
            (if (equal prefix answer)
                (progn (%run-mark dir "approved" digest)
-                      (write-line "Approved. Repeat the same run_plan request."))
+                      (write-line "Approved. Start this plan once with the original pair of identifiers."))
                (progn (setf (gethash "executionStatus" current) "denied")
                       (%run-save dir "receipt.json" current)
                       (write-line "Denied.")))))))))
@@ -196,7 +215,7 @@
 
 (defun %run-worker (base dir id)
   (unless (%mcp-execution-enabled-p) (error "Execution disabled."))
-  (let ((r (%run-claim base dir id)))
+  (let ((r (%run-claim base dir id)) (launch-attempted nil))
     (handler-case
         (let* ((snapshot (%run-frozen dir r)) (digest (gethash "planDigest" r)))
           (unless (%run-approved-p dir digest) (error "Unapproved plan."))
@@ -205,12 +224,15 @@
             (let ((stage (han.host:make-private-directory dir)))
               (unwind-protect
                    (progn (%run-stage stage reviewed)
+                          (unless (< (%run-now) (gethash "expires" r))
+                            (error "Approval expired during staging. Re-plan."))
+                          (setf launch-attempted t)
                           (%run-supervise-container dir reviewed engine env stage r))
                 (han.host:delete-directory-tree-checked stage)))))
       (error (e)
         (let ((message (princ-to-string e)))
-          (setf (gethash "executionStatus" r) "unknown"
-                (gethash "artifactStatus" r) "unverified"
+          (setf (gethash "executionStatus" r) (if launch-attempted "unknown" "failed")
+                (gethash "artifactStatus" r) (if launch-attempted "unverified" "not_started")
                 (gethash "reason" r) (subseq message 0 (min (length message) 512))))))
     (setf (gethash "finished" r) (%run-now))
     (%run-save dir "receipt.json" r)))
@@ -223,16 +245,32 @@
           ((equal action "_worker") (%run-worker base dir id))
           (t (error "Unknown runner command.")))))
 
+(defun %run-review-status (base receipt)
+  ;; Derived response only. Never store a client-facing status as authority.
+  (when (equal "awaiting_approval" (gethash "executionStatus" receipt))
+    (let ((dir (%run-path base (%run-id (gethash "runId" receipt)))))
+      (setf (gethash "approvalStatus" receipt)
+            (if (and (%run-exists (%run-path dir "approved"))
+                     (%run-approved-p dir (gethash "planDigest" receipt)))
+                "approved" "pending"))))
+  receipt)
+
 (defun %native-runner-rpc (action &key data key)
   (unless (%mcp-execution-enabled-p) (error "Controlled execution is disabled."))
+  (when (and (member action '("check" "review" "submit" "start") :test #'equal)
+             (not (%mcp-runner-current-p)))
+    (error "Cannot verify the original server file. Check receipts and reconnect."))
   (let ((base (%run-state)))
     (cond ((equal action "check") (%run-prepare data))
-          ((equal action "submit") (%run-submit base data))
-          ((member action '("status" "cancel") :test #'equal)
-           (let* ((id (%run-id key)) (dir (%run-path base id)) (r (%run-report dir id)))
-             (when (and (equal action "cancel")
-                        (member (gethash "executionStatus" r) '("running" "unknown") :test #'equal)
-                        (not (%run-exists (%run-path dir "cancel"))))
-               (%run-mark dir "cancel"))
-             r))
+          ((member action '("submit" "review" "start") :test #'equal)
+           (%run-review-status base (%run-submit base data action)))
+          ((member action '("status" "cancel" "existing") :test #'equal)
+           (let* ((id (%run-id key)) (dir (%run-path base id)))
+             (unless (and (equal action "existing") (not (%run-exists dir)))
+               (let ((r (%run-report dir id)))
+                 (when (and (equal action "cancel")
+                            (member (gethash "executionStatus" r) '("running" "unknown") :test #'equal)
+                            (not (%run-exists (%run-path dir "cancel"))))
+                   (%run-mark dir "cancel"))
+                 (%run-review-status base r)))))
           (t (error "Invalid runner operation.")))))

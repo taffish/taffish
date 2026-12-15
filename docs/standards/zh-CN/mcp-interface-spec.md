@@ -50,7 +50,7 @@
 | --- | --- |
 | compiler | `taffish_validate_source`、`taffish_compile_file` |
 | taf-app | `taffish_inspect_app`、`taffish_compile_app_invocation` |
-| invocation | `taffish_get_app_interface`、`taffish_plan_invocation`、`taffish_run_plan`、`taffish_get_run_result` |
+| invocation | `taffish_get_app_interface`、`taffish_plan_invocation`、`taffish_get_plan_summary`、`taffish_request_run_review`、`taffish_start_approved_run`、`taffish_run_plan`、`taffish_get_run_result` |
 | project | `taffish_check_project`、`taffish_compile_project` |
 | Hub | `taffish_search_apps`、`taffish_install_app` |
 | system | `taffish_check_environment`、`taffish_get_config` |
@@ -87,6 +87,30 @@
 
 `taf install --repair` 仍限另行授权的 CLI 操作。更新和修复都要沿用原安装范围。
 更新 Index 或参数库时不得隐式修复已安装的 App。
+
+### 安装与卸载预演
+
+`taffish_plan_install`、`taffish_plan_uninstall` 和 `classic` 下对应的 `taffish_install_app`、`taffish_uninstall_app` 都要求在 `target` 和非空数组 `targets` 中二选一。
+
+- 每个目标和显式传入的 `version` 都必须是字符串，且至少包含一个空格、制表符、回车（CR）和换行（LF）以外的字符。MCP 原样传递有效字符串，不裁剪首尾空白。
+- 只有一个目标时才能传 `version`，单元素数组也可使用。版本须含打包修订号 `-rN`。开头的一个小写 `v` 表示标签前缀，因此版本 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。使用带完整版本的命令名时省略 `version`。
+- `force`（默认 `false`）、`installDependencies`（仅安装，默认 `true`）和 `dryRun`（仅管理工具，默认 `true`）只接受 JSON 布尔值 `true` 或 `false`，拒绝字符串、数字和 `null`。卸载时 `force` 允许跳过缺失目标，匹配多个版本时仍须明确选择。
+
+MCP 在处理任何目标前检查参数类型、空白值和选择条件的组合。批量操作中途失败时，已完成的变更不会回滚。
+
+安装预演成功后，批准变更前应逐项检查 `results`。
+
+- `path_effects` 分别说明安装目录（`install_root`）、版本启动器（`launcher_file`）和命令别名（`command_launcher_file`）是新建（`create`）、替换（`replace`）还是尚未核实（`unverified`）。刷新已有别名不保证此版本成为默认版本。
+- `install_dependencies_p` 说明是否启用依赖安装。`dependency_preview` 只列直接声明的依赖。每项包括 `query`、请求的 `version_id`（默认版本为 null）和 `status`。解析成功时另有 `package_name`、`resolved_version_id` 和 `artifact_name`。
+- `skipped` 表示已禁用依赖安装，`unresolved` 表示本地索引无法解析声明。`missing` 表示安装目录与版本启动器均不存在，`present` 表示找到了安装目录、收据文件和版本启动器，`unverified` 表示证据不完整。预演不会检查安装是否健康，也不递归检查依赖，不能保证实际安装成功。
+
+### 连接和能力核对
+
+工具按可能产生的影响提供 `readOnlyHint`、`destructiveHint`、`openWorldHint` 和 `idempotentHint`。提示只供参考，分发时仍须校验权限。安装和卸载工具默认预演，但具有写入能力。只需预演时，所有模式均可用 `taffish_plan_install` 或 `taffish_plan_uninstall`。这两个工具接受相应的目标选项，拒绝 `dryRun`。
+
+`taffish_get_version` 报告 `mode`、`management_enabled`、`execution_enabled` 和 `connection`（工作区、范围、用户和系统安装目录及 `home_override`）。内置版本描述此服务。指定 `includeIdentity=true` 后可核对 `identity.executable`、`startup_file_unchanged`、`startup_sha256`、`disk_sha256`、`same_bytes`、`receipt_sha256` 和 `receipt_mcp_sha256`。启动文件摘要仅在文件属性与启动记录一致时按需计算。未知值为 null。本机文件观测无法证明内存程序身份或发布者真实性。私有路径应保留在本机。
+
+所有模式下均可无参数调用 `taffish_check_execution`。`disabled` 表示本连接缺少执行接口。`blocked` 通过 `issues` 中的 `code`、`message`、`next` 说明缺失条件。`checked` 表示完成单个已配置镜像的初步检查，`needs_plan` 表示多个镜像需结合具体声明选择。按返回情况查看 `imagePolicy`、`imageCount`、`codeAllowed` 和 `resources`。宿主负责隔离独立审批权限。上述状态均不授予执行许可，也不保证运行成功。
 
 ## 已安装的 interface 和调用计划
 
@@ -165,7 +189,7 @@ App 预览读取已安装项目的 `[package].main`。若安装快照或来源�
 表示静态分析成功。若为 `unavailable` 或 `error`，应查看 `message`，
 并将参数和 Flow 细节视为未知。
 
-普通编译预览按 CLI 的方式解析 `*CPUS*`。隔离执行计划仍限制为一个 CPU。
+普通编译预览按 CLI 的方式解析 `*CPUS*`。隔离编译使用计划生效的 `cpus` 限额，默认值为 1。
 容器块的 `backend_kinds` 列出标签中的候选，通用 `container` 保留后端选择。
 仅显式指定单个后端时，`backend` 才给出名称。这些字段不能证明运行环境可用。
 
@@ -195,12 +219,16 @@ App 预览读取已安装项目的 `[package].main`。若安装快照或来源�
 
 ## 受控执行
 
-配置好 `execute` 后，`taffish_run_plan` 只接收已签发的 `planId` 和 `requestKey`。
-计划和等待审批的回执共用签发后十分钟的截止时间 `expires`（Unix 秒）。过期后须重新规划。
-回执为 `awaiting_approval` 时由用户独立审阅该计划，客户端不得代为批准。
-获批后再次提交同一对标识。断开连接时先以 `runId` 或 `requestKey` 之一调用
-`taffish_get_run_result`。分别核对 `executionStatus`、`exitCode` 和
-`artifactStatus`。内置执行器只支持受限 OCI 工作区，具体限制见
+`taffish_plan_invocation` 可通过 `resources` 对象收紧受信[资源限额](../../dev/zh-CN/taffish-mcp/usage.md#设定资源预算)。未启用运行的连接按默认上限做隔离预览。拒绝无效的键、类型和值。隔离编译使用生效的 CPU 数。审批快照绑定已核实的镜像、限额、输入摘要和程序。普通编译保留已有 CPU 探测方式。
+
+在同一条已配置的 `execute` 连接上，只使用符合条件的计划所返回的标识。最近 16 份计划自签发起有效十分钟（`expires` 为 Unix 秒）。重启、被挤出或过期后计划失效。等待审阅不会延长有效期。
+
+1. `taffish_get_plan_summary` 接受 `planId`，返回冻结摘要，包括 `planDigest`、`policy`、参数和声明的输出。对于 `help-v1` App，`entry` 记录实际选定的入口 ID。场景使用默认入口时记录 `#main`。读取不刷新计划。
+2. `taffish_request_run_review` 接受 `planId` 和 `requestKey`，登记待审请求或返回既有回执。此操作永不启动任务。用户必须独立审阅和批准该计划，客户端不得代批。
+3. `executionStatus=awaiting_approval` 时，`approvalStatus` 区分 `pending` 和 `approved`。`taffish_start_approved_run` 接受同一对标识，要求已有送审记录，启动前复核批准和内容。兼容入口 `taffish_run_plan` 首次送审，获批后再次调用可启动。三个入口共享运行记录，每份计划最多启动一次。
+4. 断开连接后先以 `runId` 或 `requestKey` 之一调用 `taffish_get_run_result`。分别核对 `executionStatus`、`exitCode` 和 `artifactStatus`。新回执保留 `resources` 和镜像 ID。结果未知时禁止自动重跑。运行中记录超过时限再加 60 秒后标为未知，旧记录沿用 120 秒判断。
+
+内置执行器只支持受限 OCI 工作区，具体限制见
 [镜像要求和执行限制](../../dev/zh-CN/taffish-mcp/usage.md#仅在需要时启用本地执行)。
 
 ## 结构化结果

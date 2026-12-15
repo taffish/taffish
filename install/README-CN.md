@@ -280,7 +280,7 @@ TAFFISH_SYSTEM_BIN_DIR
 
 **安装后检查。** 本次选中的链接至少有一个已就位时，安装器会显示刷新提醒。如果 AI 客户端已经打开且会扫描该位置，请刷新 Skill 列表或重启客户端。核对实际加载的路径，尤其是同时看到新旧名称或个人与系统入口时。仅凭链接数无法确认客户端已发现或加载 Skill，也无法确认 MCP 查询成功。
 
-安装器保留客户端原有的 MCP 配置。获准使用 Shell 时，Skill 可用调用者身份启动 `taffish-mcp`，系统安装也一样。服务沿用启动环境的 `TAFFISH_MCP_MODE`，0.13.0 默认为 `classic`，允许管理写入，关闭执行功能。请分别核对 Skill 和已注册客户端连接的[实际服务模式](../docs/dev/zh-CN/taffish-mcp/usage.md)。修改前仍需获得授权。
+安装器保留客户端原有的 MCP 配置。升级后请逐条重连，调用 `taffish_get_version` 并指定 `includeIdentity=true`。系统安装还要传 `scope=system`。对照 `identity.disk_sha256` 与 `identity.receipt_mcp_sha256`。另一个字段 `receipt_sha256` 对应收据文件本身。可按需[配对管理和运行连接](../docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。运行前先用 `taffish_check_execution` 检查条件。仅缺少执行器配置或本地镜像时无需重新安装 TAFFISH。获准使用 Shell 时，Skill 可用调用者身份启动 `taffish-mcp`，系统安装也一样。服务沿用启动环境的 `TAFFISH_MCP_MODE`，0.13.0 默认为 `classic`，允许管理写入，关闭执行功能。请分别核对 Skill 和已注册客户端连接的[实际服务模式](../docs/dev/zh-CN/taffish-mcp/usage.md)。修改前仍需获得授权。
 
 | 选项 | 本次安装的行为 |
 | --- | --- |

@@ -1,4 +1,5 @@
 """Check shipped reference bytes and both stdio protocol shapes outside a checkout."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,12 +19,17 @@ def request(key, method, **params):
     return {"jsonrpc": "2.0", "id": key, "method": method, "params": params}
 
 
-def exchange(root, messages, mode="classic"):
+def exchange(root, messages, mode="classic", runner=False):
     env = dict(os.environ, TAFFISH_USER_HOME=str(root / "user"),
-               TAFFISH_SYSTEM_HOME=str(root / "system"), TAFFISH_CONFIG="",
-               TAFFISH_MCP_MODE=mode)
+               TAFFISH_SYSTEM_HOME=str(root / "system"), TAFFISH_CONFIG="")
+    for key in list(env):
+        if key.startswith("TAFFISH_MCP_"):
+            del env[key]
+    if mode is not None:
+        env["TAFFISH_MCP_MODE"] = mode
+    if runner:
+        env["TAFFISH_MCP_RUNNER"] = str(MCP)
     env.pop("TAFFISH_SOURCE_DIR", None)
-    env.pop("TAFFISH_MCP_RUNNER", None)
     wire = "".join((m if isinstance(m, str) else json.dumps(m)) + "\n" for m in messages)
     result = subprocess.run([MCP], input=wire, cwd=root, env=env, text=True, encoding="utf-8",
                             capture_output=True, check=True, timeout=45)
@@ -179,7 +185,16 @@ def project_build(root):
 
 
 def permissions(root):
-    for mode in ("classic", "readonly", "execute"):
+    management = {"taffish_install_app", "taffish_uninstall_app", "taffish_update_index",
+                  "taffish_create_project", "taffish_build_project"}
+    run = {"taffish_run_plan", "taffish_request_run_review", "taffish_start_approved_run"}
+    run_only = run | {"taffish_get_plan_summary", "taffish_get_run_result"}
+    planners = {"taffish_plan_install", "taffish_plan_uninstall"}
+    common = None
+    for setting, runner in ((None, False), ("classic", False), ("readonly", False), ("", False),
+                            ("mistyped", False), ("execute", False), ("execute", True)):
+        mode = ("classic" if setting is None else
+                setting if setting in ("classic", "execute") else "readonly")
         replies = exchange(root, [
             request(1, "prompts/get", _meta=META, name="create-taffish-flow",
                     arguments={"goal": "draft"}),
@@ -192,17 +207,64 @@ def permissions(root):
                     arguments={"target": "example"}),
             request(7, "server/discover", _meta=META),
             request(8, "prompts/get", _meta=META, name="prepare-taffish-publish", arguments={}),
-        ], mode)
+            request(9, "tools/call", name="taffish_get_version", _meta=META),
+            request(10, "tools/call", name="taffish_plan_install", arguments={"dryRun": False}),
+            request(11, "tools/call", name="taffish_plan_uninstall", arguments={"dryRun": True}),
+            *[request(uri, "resources/read", _meta=META, uri="taffish://" + uri)
+              for uri in ("hub/install-model", "mcp/help", "mcp/tool-groups")],
+            *[request(name, "tools/call", name=name) for name in
+              ((set() if mode == "classic" else management) | (set() if runner else run_only))],
+        ], setting, runner)
         prompt = replies[1]["result"]["messages"][0]["content"]["text"]
         names = {t["name"] for t in replies[2]["result"]["tools"]}
         safety = replies[3]["result"]["contents"][0]["text"]
         assert ("taffish_create_project" in names) == (mode == "classic")
         assert ("taffish_build_project" in names) == (mode == "classic")
         assert ("taffish_create_project" in prompt) == (mode == "classic")
-        assert "taffish_run_plan" not in names  # No runner configured.
+        version = replies[9]["result"]["structuredContent"]
+        assert version["mode"] == mode and version["execution_enabled"] is runner
+        assert version["management_enabled"] is (mode == "classic")
+        assert Path(version["connection"]["workspace"]) == root.resolve()
+        assert Path(version["connection"]["user_home"]) == root / "user"
+        assert Path(version["connection"]["system_home"]) == root / "system"
+        assert "identity" not in version and version["connection"]["home_override"] is False
+        assert names & management == (management if mode == "classic" else set())
+        assert names & run_only == (run_only if runner else set())
+        if common is None:
+            common = names - management - run_only
+        assert names - management - run_only == common
+        assert planners | {"taffish_check_execution"} <= common
+        assert replies[10]["result"]["isError"] and replies[11]["result"]["isError"]
+        for name in (management | run_only) - names:
+            blocked = replies[name]["result"]
+            assert blocked["isError"] and "unavailable in this MCP mode" in blocked["content"][0]["text"]
+        for guide in [safety, replies[7]["result"]["instructions"]] + [
+                replies[uri]["result"]["contents"][0]["text"]
+                for uri in ("hub/install-model", "mcp/help", "mcp/tool-groups")]:
+            assert "this connection" in guide.lower()
+            assert ("taffish_request_run_review" in guide) == runner
         assert "Repair is CLI-only" in safety
         tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
-        for name in ("taffish_get_app_interface", "taffish_locate_app"):
+        assert len(tools) == len(replies[2]["result"]["tools"])
+        for name, tool in tools.items():
+            a = tool["annotations"]
+            assert all(type(a[key]) is bool for key in ("readOnlyHint", "destructiveHint",
+                                                        "idempotentHint", "openWorldHint")), name
+            assert a["readOnlyHint"] is (name not in management | run), name
+            if name in planners:
+                assert not a["destructiveHint"] and a["idempotentHint"]
+                assert "dryRun" not in tool["inputSchema"]["properties"]
+                assert tool["inputSchema"]["additionalProperties"] is False
+            if name in ("taffish_install_app", "taffish_uninstall_app", "taffish_build_project"):
+                assert a["destructiveHint"] and not a["idempotentHint"]
+            if name in ("taffish_install_app", "taffish_update_index"):
+                assert a["openWorldHint"]
+        if runner:
+            legacy = tools["taffish_run_plan"]["description"]
+            assert all(key in legacy for key in ("taffish_request_run_review",
+                                                 "taffish_start_approved_run", "taffish_get_run_result"))
+        selectors = {"taffish_get_app_interface", "taffish_locate_app"} | planners
+        for name in selectors | (names & {"taffish_install_app", "taffish_uninstall_app"}):
             selector = tools[name]["inputSchema"]["properties"]["version"]
             assert selector["type"] == "string" and "vv1.2.3-r1" in selector["description"], name
         for name in ("taffish_inspect_app", "taffish_summarize_app_usage",
@@ -215,6 +277,8 @@ def permissions(root):
                 assert (field["type"], field["minimum"], field["default"]) == ("integer", 0, 262144), name
         overrides = {"userHome", "systemHome"}
         if mode == "classic":
+            connection = replies[5]["result"]["structuredContent"]["connection"]
+            assert connection["home_override"] and Path(connection["user_home"]) == root / "unused"
             assert overrides <= tools["taffish_inspect_app"]["inputSchema"]["properties"].keys()
             assert "target/" in tools["taffish_build_project"]["description"]
             publish = replies[8]["result"]["messages"][0]["content"]["text"]
@@ -232,6 +296,111 @@ def permissions(root):
             assert all(token in guide for token in ("taffish_get_app_interface", "kind=app",
                                                     "taffish_plan_invocation", "taffish_compile_app_invocation"))
         assert "Validate candidate" not in tools["taffish_compile_app_invocation"]["description"]
+    assert not any((root / name).exists() for name in ("user", "system", "unused"))
+
+
+def package_previews(root):
+    """Use only a local index. Check what would change without installing."""
+    home = root / "user"
+    index = home / "index/current.json"
+    index.parent.mkdir(parents=True)
+    name, version = "preview-demo", "1.0-r1"
+    command = "taf-" + name
+    record = dict(name=name, kind="tool", version="1.0", release=1, version_id=version,
+                  tag="v" + version, license="MIT", command={"name": command},
+                  source={"local_path": str(root / "unavailable")},
+                  repository_url="https://example.invalid/preview-demo",
+                  dependencies={"missing-demo": "2.0-r1"})
+    package = dict(name=name, latest=version, command={"name": command}, versions={version: record})
+    index.write_text(json.dumps(dict(schema_version="taffish.index/v1", packages={name: package},
+                                     commands={command: dict(package=name, version=version)})))
+
+    def snapshot():
+        return {f.relative_to(root): (f.stat().st_mtime_ns, f.read_bytes() if f.is_file() else None)
+                for f in root.rglob("*")}
+
+    for suffix in ("plan_install", "plan_uninstall", "install_app", "uninstall_app"):
+        preview_only = suffix.startswith("plan_")
+        invalid = [("target", {"target": " \t"}), ("targets", {"targets": [name, "\r\n"]}),
+                   ("version", {"target": name, "version": " "}),
+                   ("force", {"target": name, "force": "false"}),
+                   ("dryRun", {"target": name, "dryRun": True if preview_only else 0})]
+        if "uninstall" not in suffix:
+            invalid.append(("installDependencies", {"target": name, "installDependencies": None}))
+        # Omitting dryRun must still preview, even on a classic connection.
+        cases = [{"target": name, "force": True}] + [args for _, args in invalid]
+        before = snapshot()
+        rows = exchange(root, [
+            request(i, "tools/call", name="taffish_" + suffix, _meta=META, arguments=args)
+            for i, args in enumerate(cases)
+        ], "readonly" if preview_only else "classic")
+        assert snapshot() == before
+        data = rows[0]["result"]["structuredContent"]
+        assert data["ok"] and data["dry_run_p"], (suffix, data)
+        for i, (field, _) in enumerate(invalid, 1):
+            result = rows[i]["result"]
+            assert result["isError"], (suffix, field, result)
+            error = result["structuredContent"]["error"]
+            assert error["kind"] == "business-error" and field in error["message"], (suffix, error)
+
+    for mode, suffix, options in [("readonly", "plan_install", {}),
+                                  ("classic", "install_app", {"dryRun": True})]:
+        def preview(i, **args):
+            return request(i, "tools/call", name="taffish_" + suffix, _meta=META,
+                           arguments=dict(options, **args))
+
+        before = snapshot()
+        rows = exchange(root, [
+            preview(1, target=name, force=True),
+            preview(2, targets=[name], version=version, installDependencies=False),
+            preview(3, target=name, targets=[command]),
+            preview(4, targets=[name, command], version="9.9-r2"),
+        ], mode)
+        assert snapshot() == before
+        for i in (3, 4):
+            assert rows[i]["result"]["isError"], rows[i]
+        for i, enabled, status in [(1, True, "unresolved"), (2, False, "skipped")]:
+            data = rows[i]["result"]["structuredContent"]
+            assert data["ok"] and data["dry_run_p"], data
+            item, = data["results"]
+            assert item["version_id"] == version and item["install_dependencies_p"] is enabled
+            dep, = item["dependency_preview"]
+            assert dep["query"] == "missing-demo" and dep["status"] == status, dep
+            assert item["path_effects"]["launcher_file"] == "create", item
+
+    launcher = home / "bin" / (command + "-v" + version)
+    launcher.parent.mkdir()
+    launcher.write_bytes(b"existing file\n")
+    before = snapshot()
+    rows = exchange(root, [
+        request(i, "tools/call", name="taffish_plan_install", _meta=META,
+                arguments=dict(target=name, force=force))
+        for i, force in enumerate((True, False))
+    ], "readonly")
+    assert snapshot() == before
+    assert rows[0]["result"]["structuredContent"]["results"][0]["path_effects"]["launcher_file"] == "replace"
+    assert rows[1]["result"]["structuredContent"]["ok"] is False
+
+
+def identity(root):
+    # A receipt declaring a different digest must not override observed bytes.
+    home = root / "system"
+    home.mkdir()
+    receipt = home / "install-receipt.toml"
+    receipt.write_text('format_version = 1\nscope = "system"\ntaffish_mcp_sha256 = "'
+                       + "f" * 64 + '"\n', encoding="utf-8")
+    result = exchange(root, [
+        request(1, "tools/call", name="taffish_get_version", _meta=META,
+                arguments={"scope": "system", "includeIdentity": True}),
+    ], "readonly")[1]["result"]["structuredContent"]
+    assert result["connection"]["scope"] == "system"
+    data = result["identity"]
+    actual = hashlib.sha256(MCP.read_bytes()).hexdigest()
+    assert data["disk_sha256"] == data["startup_sha256"] == actual, data
+    assert data["startup_file_unchanged"] and data["same_bytes"]
+    assert Path(data["executable"]).samefile(MCP)
+    assert data["receipt_sha256"] == hashlib.sha256(receipt.read_bytes()).hexdigest()
+    assert data["receipt_mcp_sha256"] == "f" * 64
 
 
 with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as work:
@@ -240,3 +409,5 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as
     references(Path(work))
     examples(Path(work))
     permissions(Path(work))
+    identity(Path(work))
+    package_previews(Path(work))

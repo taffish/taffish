@@ -130,6 +130,8 @@ Install recursively installs dependencies and uses `*hub-install-stack*` to dete
 
 `force-p` allows replacing an existing install root or launcher. `dry-run-p` returns only the planned result and does not clone, build, or write files.
 
+The preview adds `:path-effects`, `:install-dependencies-p` and `:dependency-preview` to each installation result. It examines direct dependencies against the local index and paths without refreshing aliases. See [package preview fields](../../../standards/en/mcp-interface-spec.md#package-previews) for the JSON equivalents and their limits.
+
 On installation failure, written launchers and install root are cleaned up to avoid half-installed state.
 
 ## Role Of uninstall

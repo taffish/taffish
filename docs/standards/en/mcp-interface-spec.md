@@ -52,7 +52,7 @@ Recommended domains:
 | --- | --- |
 | compiler | `taffish_validate_source`, `taffish_compile_file` |
 | taf-app | `taffish_inspect_app`, `taffish_compile_app_invocation` |
-| invocation | `taffish_get_app_interface`, `taffish_plan_invocation`, `taffish_run_plan`, `taffish_get_run_result` |
+| invocation | `taffish_get_app_interface`, `taffish_plan_invocation`, `taffish_get_plan_summary`, `taffish_request_run_review`, `taffish_start_approved_run`, `taffish_run_plan`, `taffish_get_run_result` |
 | project | `taffish_check_project`, `taffish_compile_project` |
 | Hub | `taffish_search_apps`, `taffish_install_app` |
 | system | `taffish_check_environment`, `taffish_get_config` |
@@ -95,6 +95,30 @@ can be `up_to_date` even when the manifest changed.
 `taf install --repair` remains a separately authorized CLI operation. Use the
 original installation scope for both update and repair. An Index or catalog
 update MUST NOT implicitly repair installed Apps.
+
+### Package previews
+
+For `taffish_plan_install`, `taffish_plan_uninstall` and their `classic` counterparts `taffish_install_app` and `taffish_uninstall_app`, supply either `target` or a nonempty `targets` array.
+
+- Each target and any explicit `version` must be a string containing at least one character other than space, tab, CR or LF. MCP passes valid strings through without trimming.
+- Use `version` only with one target, including a one-element array. Include the packaging revision (`-rN`). One leading lowercase `v` marks a tag, so for ID `v1.2.3-r1` pass `vv1.2.3-r1`. Omit `version` when using the exact versioned command name.
+- Supply JSON booleans (`true` or `false`) for `force` (default `false`), `installDependencies` (install only, default `true`) and `dryRun` (management tools only, default `true`). Strings, numbers and `null` are rejected. On removal, `force` tolerates a missing target. Multiple matches still require an exact choice.
+
+MCP checks argument types, blank values and selector combinations before processing any target. A later failure during a batch does not roll back earlier changes.
+
+In a successful installation preview, check each item in `results` before approving a change.
+
+- `path_effects` reports `create`, `replace` or `unverified` for the installation directory (`install_root`), versioned launcher (`launcher_file`) and command alias (`command_launcher_file`). Refreshing an existing alias need not make this version the default.
+- `install_dependencies_p` reports whether dependency installation is enabled. `dependency_preview` lists direct declarations only. Each item includes `query`, the requested `version_id` (null for the default) and `status`. Resolved items include `package_name`, `resolved_version_id` and `artifact_name`.
+- `skipped` means dependency installation was disabled. `unresolved` means the local index could not resolve the declaration. `missing` means both the installation directory and versioned launcher were absent. `present` means the directory, receipt file and versioned launcher were found. `unverified` means the evidence is incomplete. The preview does not verify installation health, recurse into dependencies or guarantee a successful install.
+
+### Connection and capability checks
+
+Tools expose `readOnlyHint`, `destructiveHint`, `openWorldHint` and `idempotentHint` for their possible effects. Annotations are advisory. Always enforce permissions at dispatch. The install and uninstall helpers can write even though a call with default arguments previews changes. For preview-only calls use `taffish_plan_install` or `taffish_plan_uninstall` in any mode. These accept the corresponding target options and reject `dryRun`.
+
+`taffish_get_version` reports `mode`, `management_enabled`, `execution_enabled` and `connection` (workspace, scope, user and system homes, and `home_override`). Embedded versions describe this server. With `includeIdentity=true`, compare `identity.executable`, `startup_file_unchanged`, `startup_sha256`, `disk_sha256`, `same_bytes`, `receipt_sha256` and `receipt_mcp_sha256`. The startup digest is calculated on demand while the recorded file attributes match. Unknown values are null. These are local file observations, with no guarantee of in-memory identity or publisher authenticity. Keep private paths local.
+
+In any mode, call `taffish_check_execution` without arguments. `disabled` means this connection lacks the execution interface. `blocked` reports prerequisite failures in `issues` with `code`, `message` and `next`. `checked` covers the preliminary inspection of one configured image. `needs_plan` leaves selection among multiple images to the declared reference. Check `imagePolicy`, `imageCount`, `codeAllowed` and `resources` when present. The host is responsible for independent review isolation. No status alone grants permission or guarantees a successful run.
 
 ## Installed interface and invocation plans
 
@@ -196,7 +220,7 @@ Only `complete` means static analysis succeeded. For `unavailable` or `error`,
 read `message` and treat arguments and Flow details as unknown.
 
 Ordinary compilation previews resolve `*CPUS*` as the CLI does. Isolated
-execution plans retain their one-CPU limit. A container block's `backend_kinds`
+plans use the effective `cpus` limit, which defaults to 1. A container block's `backend_kinds`
 lists the tag's alternatives. A generic `container` leaves selection open.
 Only a single explicit backend sets `backend` to a name. These fields do not
 establish runtime availability.
@@ -236,14 +260,15 @@ Step numbers identify source occurrences and cannot predict the runtime branch o
 
 ## Controlled execution
 
-In configured `execute` mode, submit only the issued `planId` and
-`requestKey` to `taffish_run_plan`. The plan and pending receipt share one
-deadline (`expires`, Unix seconds), ten minutes from issuance. Replan after
-expiry. When the receipt says `awaiting_approval`,
-a human reviews that exact plan independently. The client MUST NOT approve
-on their behalf. Submit the same pair after approval. If the connection is
-lost, first query `taffish_get_run_result` with either `runId` or `requestKey`.
-Check `executionStatus`, `exitCode` and `artifactStatus` separately.
+The optional `resources` object on `taffish_plan_invocation` may reduce the trusted [limits](../../dev/en/taffish-mcp/usage.md#set-resource-limits). Other connections use the default ceilings for isolated previews. Invalid keys, types and values are rejected. The effective CPU count applies to isolated compilation. The verified image, limits, input digests and program are bound to the reviewed snapshot. Ordinary compilation retains its existing CPU detection.
+
+On the same configured `execute` connection, use only identifiers returned for an eligible plan. The most recent 16 plans are retained for ten minutes from issuance (`expires` in Unix seconds). A restart, eviction or expiry invalidates the plan. The original deadline also applies to pending review.
+
+1. `taffish_get_plan_summary` takes `planId` and returns the frozen summary, including `planDigest`, `policy`, arguments and declared outputs. For a `help-v1` App, `entry` records the selected ID, including `#main` when the scenario resolves to the default entry. This read does not refresh the plan.
+2. `taffish_request_run_review` takes `planId` and `requestKey`. It stages the request or returns its receipt. It never starts a task. The user MUST independently review and approve the exact plan. The client MUST NOT act for them.
+3. For `executionStatus=awaiting_approval`, `approvalStatus` distinguishes `pending` from `approved`. `taffish_start_approved_run` takes the same pair, requires a prior request and rechecks approval and content before launch. The legacy `taffish_run_plan` can both stage and, on a later call after approval, launch. All three share one reservation and at most one launch per plan.
+4. After a disconnect, query `taffish_get_run_result` first with either `runId` or `requestKey`. Compare `executionStatus`, `exitCode` and `artifactStatus` independently. New receipts retain `resources` and the image ID. Never retry an unknown outcome. An active receipt becomes uncertain after its runtime limit plus 60 seconds. Older records retain the 120-second threshold.
+
 The built-in runner only supports a restricted OCI workspace. See the
 [image requirements and execution limits](../../dev/en/taffish-mcp/usage.md#enable-local-execution-only-when-needed).
 

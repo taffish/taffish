@@ -113,7 +113,9 @@ Configure `TAFFISH_MCP_MODE` in the server process. Unknown values select
 | --- | --- |
 | `classic` (default) | Existing local management tools. Index updates, project creation and builds write files. Install and uninstall default to dry-run. |
 | `readonly` | None. |
-| `execute` | `taffish_run_plan` and `taffish_get_run_result` with an absolute `TAFFISH_MCP_RUNNER` path. Management tools remain disabled. |
+| `execute` | Plan summaries, review requests, approved starts and receipts when `TAFFISH_MCP_RUNNER` identifies this same executable by absolute path. Management tools remain disabled. |
+
+Use `taffish_get_version` with `includeIdentity=true` to compare local files and receipts. Scope each mode to its connection. See [paired setup](usage.md#prepare-and-run-in-one-conversation). All modes expose `taffish_plan_install` and `taffish_plan_uninstall` for previews without a write option.
 
 `taffish_update_index` also syncs the approved interface catalog when the caller
 sets `syncInterfaceCatalog: true`. This leaves installed Apps untouched.
@@ -126,13 +128,7 @@ input files, expected output files and stdin source. Running local code
 requires the separate `TAFFISH_MCP_ALLOW_CODE=1` opt-in. Check the exact
 target, inputs, outputs and any restrictions before requesting execution.
 
-The [built-in runner](../../../../taffish-mcp/runner.lisp) uses the same
-`taffish-mcp` binary, a local Docker or Linux Podman engine and a pinned local image. Submit the issued
-`planId` and `requestKey` for review. The user reviews the frozen program,
-files and policy in a separate terminal. Approval applies to one plan.
-Resubmit the same pair after approval to start it. Check the result with
-either `runId` or `requestKey`, including after a disconnect. A preview or
-pending approval provides no evidence of successful execution.
+The [built-in runner](../../../../taffish-mcp/runner.lisp) uses the same executable, local Docker or Linux Podman, and one pinned local image per plan. Check `taffish_check_execution`, then `executionEligible` on the actual plan. Verify the [effective limits](usage.md#set-resource-limits) and `taffish_get_plan_summary`. Submit the original `planId` and `requestKey` to `taffish_request_run_review`. After independent terminal approval, send that pair to `taffish_start_approved_run`. The legacy `taffish_run_plan` still covers both stages. Query `taffish_get_run_result` after a disconnect and verify the outputs.
 
 Compilation tools still never execute their returned shell. Direct `taf run`,
 `taf publish`, image build/push and arbitrary host shell execution remain
@@ -238,7 +234,7 @@ Tool names use a stable `taffish_` prefix. The names should remain short enough 
    planners; MCP should use them before suggesting mutating CLI commands.
 6. `taffish_check_environment` reuses the core doctor result and only exposes
    read-only structured diagnostics; it must never acquire init/repair inputs.
-7. Use `taffish_get_app_interface` to look up installed parameters and `taffish_plan_invocation` to preview a call. Only a configured `execute` session exposes `taffish_run_plan` and `taffish_get_run_result`. Each eligible plan needs separate human approval before execution.
+7. Use `taffish_get_app_interface` to look up installed parameters and `taffish_plan_invocation` to preview a call. Only a configured `execute` connection offers [review, start and receipt tools](../../../standards/en/mcp-interface-spec.md#controlled-execution). Each eligible plan needs separate human approval before execution.
 
 Errors should use structured output when practical:
 

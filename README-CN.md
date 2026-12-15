@@ -33,7 +33,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 **想让 AI 助手帮忙？** [Reproducible Bioinformatics Skill](skills/reproducible-bioinformatics/SKILL.md) 可以帮你选择工具、比对结果，整理供他人复现分析的记录。例如，可以把上面的命令交给助手，问它“这条命令指定了哪个 FastQC 版本？封装修订号是多少？要复现报告还缺什么信息？”兼容的助手加载 Skill 后，就能根据你提供的材料或 Hub 公开资料回答，无需在本机安装 TAFFISH 或注册 MCP。
 
-如需检查本机环境，获授权的助手可以通过 `taffish-mcp` 的 stdio 接口离线查询已安装 App 的参数、检查 TAF 脚本或 Flow 并预览调用。建议先设置 `TAFFISH_MCP_MODE=readonly`，[以只读模式连接](docs/dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)。默认的 `classic` 模式允许管理写入，关闭执行功能。在 `execute` 模式下，每份受支持的计划都需用户单独批准。[系统架构](docs/architecture/README.zh-CN.md)
+使用 `taffish-mcp` 可离线查询已安装 App 的参数、检查 TAF 脚本和 Flow 并预览调用。只需检查时可[以只读模式连接](docs/dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)。日常使用时，可在支持多服务的客户端中[配对管理和运行连接](docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。默认的 `classic` 模式允许管理写入，关闭执行功能。在配置好的 `execute` 连接上，先检查运行条件，核对输入、输出、镜像和资源限额。每份符合条件的计划须经你独立批准后才能启动。[系统架构](docs/architecture/README.zh-CN.md)
 
 ## 快速安装
 

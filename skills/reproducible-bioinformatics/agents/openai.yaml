@@ -1,6 +1,6 @@
 interface:
   display_name: "Reproducible Bioinformatics"
-  short_description: "Choose tools, check results and reproduce bioinformatics work"
+  short_description: "Reproduce bioinformatics work and review TAFFISH behavior"
 
 policy:
   allow_implicit_invocation: true

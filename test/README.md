@@ -408,9 +408,12 @@ installed directory in the test environment.
 ```sh
 python3 -I test/skill/helpers.py
 python3 -I test/skill/mcp.py "$server"
+python3 -I test/skill/mcp.py --paired "$server"
 python3 -I test/skill/helpers.py --installed "$skill"
 python3 -I test/skill/mcp.py --installed "$skill"
 ```
+
+The `--paired` check uses two temporary stdio connections to compare matching and mismatched installation roots. It checks identity and blocked runner prerequisites without launching a task. Test real client discovery and independent user approval separately.
 
 The installed MCP check must resolve the bound executable without a server
 override or a TAFFISH directory on `PATH`. Use only version, tool-list and

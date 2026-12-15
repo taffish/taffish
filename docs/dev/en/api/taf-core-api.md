@@ -253,10 +253,10 @@ consult the Index, install or repair Apps, forward arguments or run a step.
 ### `taf.core:compile-isolated-invocation`
 
 ```lisp
-(taf.core:compile-isolated-invocation kind path args &key command base-command)
+(taf.core:compile-isolated-invocation kind path args &key command base-command (cpus 1))
 ```
 
-This internal adapter compiles a program for an isolated `/work` context.
+This internal adapter compiles a program for an isolated `/work` context. Pass the effective positive integer CPU budget as `:cpus` to bind `*CPUS*`. It defaults to 1 and is independent of host CPU detection. The caller enforces the runtime ceiling.
 Pass the argument list without the launcher name. For `:file` or `:project`,
 supply a workspace TAF file or project directory. For `:app`, pass the verified
 installation view's frozen `:main-file` as `path`, its versioned `:artifact`

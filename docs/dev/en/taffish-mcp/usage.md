@@ -49,6 +49,37 @@ On this connection, use `taffish_get_version` and `tools/list` to [verify read-o
 
 The launch environment selects the mode. Unknown values fall back to read-only. Switch to `readonly` and reconnect to disable execution. The process starts in the workspace selected by the host. Other file inspection tools retain their existing path permissions.
 
+## Prepare and run in one conversation
+
+Use `taffish_plan_install` or `taffish_plan_uninstall` to preview one or more targets in any mode. Both reject `dryRun`. Use `target` for one App or `targets` for a list. Omit `version` unless pinning a single target. To pin different versions, preview each App separately. Blank targets and blank versions are rejected. Send boolean options as JSON booleans, e.g. `"force": false`. Review the scope, resolved versions and [installation effects](../../../standards/en/mcp-interface-spec.md#package-previews) before authorizing changes on a `classic` connection. A single connection is enough for queries.
+
+Clients that support multiple servers can connect two separate processes to the same working directory. This example uses the `mcpServers` format. Read the [runner requirements](#enable-local-execution-only-when-needed), replace all paths and the image ID, and isolate privileges on the host. Service names alone cannot protect approvals. Leave the execution connection off if the assistant or management connection can change review records, trusted programs or policy. For read-only work that requires a restricted connection, attach only `readonly`.
+
+```json
+{
+  "mcpServers": {
+    "taffish_manage": {
+      "command": "/absolute/trusted/taffish-mcp",
+      "env": {"TAFFISH_MCP_MODE": "classic"}
+    },
+    "taffish_run": {
+      "command": "/absolute/trusted/taffish-mcp",
+      "env": {
+        "TAFFISH_MCP_MODE": "execute",
+        "TAFFISH_MCP_RUNNER": "/absolute/trusted/taffish-mcp",
+        "TAFFISH_MCP_STATE": "/absolute/private/taffish-review",
+        "TAFFISH_MCP_ENGINE": "/absolute/path/to/docker",
+        "TAFFISH_MCP_IMAGE": "REPLACE_WITH_64_HEX_IMAGE_ID"
+      }
+    }
+  }
+}
+```
+
+1. Call `taffish_get_version` and `tools/list` on each connection. Route by server and tool name together. Compare workspace, scope and actual installation roots in `connection`. After installation or any mismatch, locate the exact package and query its interface again on the execution connection. Cursors and plan identifiers belong to the issuing process.
+2. Call `taffish_check_execution` on `taffish_run`. Read `status` and the `next` step for each item in `issues`. `checked` covers preliminary checks only. `needs_plan` defers image verification to the specific declaration. Always check the plan itself.
+3. Plan, request review and check receipts on the execution connection. Single-server clients can keep their existing setup. Report unavailable actions. Recheck identity and replan after switching connections. Respect a denial across all entry points.
+
 ## Three workflows
 
 1. **Installed App**. Ask “Check the version I installed and explain the inputs and outputs. Stop before running.” Choose the tool by task.
@@ -79,7 +110,7 @@ The launch environment selects the mode. Unknown values fall back to read-only. 
    Follow [pagination rules](README.md#installed-app-interfaces) for long descriptions. Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
 
 2. **One-off script**. Open the `reference` topic with `taffish_get_help`. Look up `language`, `arguments` or `shell` as needed. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
-3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` session to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
+3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` connection to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
 
 ```text
 <taffish>
@@ -122,10 +153,7 @@ Verify the executable with `test -x "$TAFFISH_MCP_RUNNER"`. Check that the defau
 
 Create a new private state directory outside the workspace. Set the following variables in the client launch environment. Replace the example paths, use a canonical absolute state path and supply the full local image ID. The image must provide `/bin/sh`, `ln`, `wc` and `cat`. Use an operator-controlled image, engine and PATH.
 
-The runner rejects images with nonempty `Config.Volumes`. If the plan declares
-an image reference, it must resolve locally to the ID in `TAFFISH_MCP_IMAGE`,
-and `Config.Entrypoint` must be empty or unset. Without a reference, the runner
-selects the configured ID directly. In both cases it starts `/bin/sh`.
+The runner checks local image `Config` and rejects implicit volumes. A declared image must resolve to an approved ID with an empty or unset `Config.Entrypoint`. Set either `TAFFISH_MCP_IMAGE` to one full ID or `TAFFISH_MCP_IMAGES` to 1–64 distinct full lowercase hexadecimal IDs separated by commas, optionally prefixed with `sha256:`. An undeclared image requires the single fixed ID. Each plan uses one image and starts `/bin/sh`. If a tag changes, replan even when the new ID is also allowed.
 
 ```sh
 export TAFFISH_MCP_MODE=execute
@@ -138,16 +166,36 @@ mkdir -m 700 "$TAFFISH_MCP_STATE"
 
 Only `help-v1` App entries with `dispatch=program` can proceed to execution review. Entries with `host` or `flow` dispatch are preview-only. By default, review requires an installed tool with a known source commit and a single matching declared image. Files (including the `demo.taf` example above), local projects (`kind=project`), eligible program entries in installed Flow packages and Apps without a source commit or declared image additionally require `TAFFISH_MCP_ALLOW_CODE=1` at launch. This switch cannot override dispatch, binding or approval checks. Read `restriction` or `diagnostics` when blocked. Never bypass a restriction through the host shell.
 
-1. Inspect the proposed inputs and program. Only `executionEligible=true` allows submission. Send just the issued `planId` and `requestKey` to `taffish_run_plan`. The first response is `awaiting_approval`. Keep the session open. It holds the most recent 16 plans for up to 10 minutes from issuance.
+1. Call `taffish_plan_invocation` on the execution connection. For `executionEligible=true`, pass `planId` to `taffish_get_plan_summary` and review the version, arguments, input digests, outputs, image, effective limits and expiry. Send only the original `planId` and `requestKey` to `taffish_request_run_review`. Repeating this call never launches work. Keep the connection open. It retains the latest 16 plans for up to ten minutes from issuance.
 2. **The user personally** sets the same `TAFFISH_MCP_STATE` and `TAFFISH_MCP_RUNNER` in a separate terminal in the same workspace. Verify the ID and run the command below. Check the complete program, input digests, image, outputs and limits. Type the requested digest prefix only to approve. Type any other response and press Enter to decline. Never delegate this step to a model or automation.
 
 ```sh
 "$TAFFISH_MCP_RUNNER" approve REPLACE_WITH_PLAN_ID
 ```
 
-3. After approval, submit the same two identifiers again. Replan after any change in inputs, source or policy. Use `taffish_get_run_result` with either `runId` or `requestKey`. Stay connected while running. On disconnect the server attempts cancellation. Check the receipt first after reconnecting. For `unknown`, an operator must verify that the container and process stopped before handling the state. Never retry automatically.
-4. Check `executionStatus`, `exitCode` and `artifactStatus` separately. In `resultDirectory`, `.stdout` and declared output files have sizes and SHA-256 digests. `stderrPath` points to diagnostics. A zero exit can still leave missing outputs. Empty files can be valid. Collection checks the declared files only. Evaluate the contents separately. State includes source, parameters, logs and results. After confirming completion, export what you need and remove old records manually.
+3. On the original connection, call `taffish_get_run_result` with `requestKey`. While `executionStatus=awaiting_approval`, check `approvalStatus`. For `pending`, wait. For `approved`, send the same pair to `taffish_start_approved_run`. A plan can start at most once. Older clients can keep using `taffish_run_plan`. Its first call requests review and a subsequent call after approval can launch the job. Replan after any change in inputs, source or policy. Query receipts by `runId` or `requestKey`. Never poll with the legacy launch tool. Stay connected while running. On disconnect the server attempts cancellation. Check the receipt first after reconnecting. For `unknown`, an operator must verify that the container and process stopped before handling the state. Never retry automatically.
+4. Check `executionStatus`, `exitCode` and `artifactStatus` separately. In `resultDirectory`, `.stdout` and declared output files have sizes and SHA-256 digests. `stderrPath` points to diagnostics. A zero exit can still leave missing outputs. Empty files can be valid. Collection checks the declared files only. Evaluate the contents separately. State includes source, parameters, logs and results.
 
-Each state directory permits one active run. Execution uses a fresh `/work` with a single image or simple shell body, networking disabled, no pull, no host project or home mount and read-only input copies. Limits are 60 seconds, 1 CPU, 512 MiB RAM, 64 processes and a 64 MiB working directory. Declare up to 32 flat, non-hidden ASCII filenames, unique ignoring case. Each input may use 8 MiB, all inputs 32 MiB, and returned output and diagnostics share 8 MiB including framing. Directory trees, arbitrary mounts, nested containers, dynamic multi-file collection and Apptainer execution remain outside this runner. Existing CLI semantics are unchanged.
+**Retain the last receipt.** The next launch checks the receipt referenced by `active.json`, even after completion. Removing that run directory alone can block the next launch. To rotate the state directory, confirm that no tasks are pending, running or in an unknown state. Stop all services using the directory, archive it as a whole, then start with a new private directory. Keep the archive private.
+
+Each state directory permits one active run. A fresh `/work` supports a single image or simple shell body with networking disabled, no pull, no host project or home mount and read-only input copies. Use names of 1–128 characters, unique ignoring case. Start with an ASCII letter, digit or underscore. Remaining characters may also include spaces, periods, plus signs and hyphens. Inputs must be regular files with one hard link. Symbolic links are rejected. Directory trees, arbitrary mounts, nested containers, dynamic multi-file collection and Apptainer execution remain outside this runner. Existing CLI semantics are unchanged.
+
+### Set resource limits
+
+The trusted launcher can set `TAFFISH_MCP_LIMITS` to a JSON object such as `{"cpus":4,"memoryMiB":2048,"timeout":300}`. The JSON must fit in 1024 characters with no duplicate keys. Omitted fields retain their defaults. A `taffish_plan_invocation` request can lower those limits with `resources`, for example `{"cpus":2}`. All values must be positive integers. Unknown fields and out-of-range values fail validation. Actual capacity depends on the host and engine. Ordinary CLI compilation is unaffected.
+
+| Field | Default | Configuration range |
+| --- | ---: | ---: |
+| `cpus` | 1 | 1–16 |
+| `memoryMiB` | 512 | 64–16384 |
+| `pids` | 64 | 8–512 |
+| `timeout` | 60 | 1–3600 |
+| `scratchMiB` | 64 | 1–4096 |
+| `maxFiles` | 32 | 1–256 |
+| `inputMiB` | 8 | 1–64 |
+| `totalInputMiB` | 32 | 1–512 |
+| `outputMiB` | 8 | 1–64 |
+
+`timeout` is in seconds. `scratchMiB` limits the working directory. `maxFiles` counts inputs and outputs together. `inputMiB` and `totalInputMiB` cap each input and all inputs, respectively. `outputMiB` includes stdout, declared outputs, diagnostics and framing.
 
 See the [interface contract](../../../standards/en/mcp-interface-spec.md), [developer notes](README.md) and the optional [Reproducible Bioinformatics skill](../../../../skills/reproducible-bioinformatics/SKILL.md) by TAFFISH.

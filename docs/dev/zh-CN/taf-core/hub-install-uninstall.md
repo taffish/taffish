@@ -121,7 +121,9 @@ install 会递归安装依赖，并用 `*hub-install-stack*` 检测循环依赖�
 
 ## force 与 dry-run
 
-`force-p` 允许替换已存在 install root 或 launcher。`dry-run-p` 只返回计划结果，不 clone、不 build、不写文件。
+`force-p` 允许替换已存在 install root 或 launcher。`dry-run-p` 只返回计划结果，不克隆、不构建、不写文件。
+
+安装预演的每项结果增加 `:path-effects`、`:install-dependencies-p` 和 `:dependency-preview`。预演只根据本地索引和路径检查直接依赖，不刷新别名。对应的 JSON 字段和判断范围见[安装与卸载预演](../../../standards/zh-CN/mcp-interface-spec.md#安装与卸载预演)。
 
 安装失败时会清理已写 launcher 和 install root，避免半安装状态。
 

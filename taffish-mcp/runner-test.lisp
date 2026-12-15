@@ -1,5 +1,89 @@
 (in-package :taffish.mcp)
 
+(han.test:deftest test-mcp-runner-resource-policy ()
+  (let ((defaults (%run-limits (%json-object) nil)))
+    (han.test:check-equal
+     '(1 512 64 60 64 32 8 32 8)
+     (loop for key in '("cpus" "memoryMiB" "pids" "timeout" "scratchMiB"
+                        "maxFiles" "inputMiB" "totalInputMiB" "outputMiB")
+           collect (gethash key defaults))))
+  (let* ((raw "{\"cpus\":4,\"timeout\":180,\"outputMiB\":9}")
+         (requested (%json-object (cons "cpus" 3) (cons "memoryMiB" 128))))
+    (multiple-value-bind (limits ceiling) (%run-limits requested raw)
+      (han.test:check-equal 3 (gethash "cpus" limits))
+      (han.test:check-equal 4 (gethash "cpus" ceiling))
+      (han.test:check-equal 512 (gethash "memoryMiB" ceiling))
+      (han.test:check-equal 128 (gethash "memoryMiB" limits))
+      (han.test:check-equal 180 (gethash "timeout" limits))
+      (han.test:check-equal 9 (gethash "outputMiB" limits))
+      (han.test:check-error (error) (%run-limits limits nil))))
+  (dolist (bad '("" "false" "null" "[]" "{\"cpu\":2}" "{\"cpus\":1,\"cpus\":2}"
+                 "{\"cpus\":false}" "{\"cpus\":1.0}" "{\"cpus\":17}"
+                 "{\"timeout\":0}" "{\"timeout\":3601}" "{\"inputMiB\":65}"
+                 "{\"pids\":7}" "{\"memoryMiB\":63}" "{\"maxFiles\":257}"))
+    (han.test:check-error (error) (%run-limits (%json-object) bad)))
+  (dolist (bad '(nil t :null #() 1 "1"))
+    (han.test:check-error (error) (%run-limits bad nil)))
+  (dolist (bad '(nil t :null -1 0 2 1.0d0 3/2 "1" #()))
+    (han.test:check-error (error) (%run-limits (%json-object (cons "cpus" bad)) nil))))
+
+(han.test:deftest test-mcp-runner-image-policy ()
+  (let ((a (make-string 64 :initial-element #\a))
+        (b (make-string 64 :initial-element #\b)))
+    (multiple-value-bind (ids fixed) (%run-image-ids a nil)
+      (han.test:check-equal (list a) ids)
+      (han.test:check-true fixed))
+    (multiple-value-bind (ids fixed) (%run-image-ids nil (format nil "~A,sha256:~A" a b))
+      (han.test:check-equal (list a b) ids)
+      (han.test:check-false fixed))
+    (han.test:check-error (error) (%run-image-ids nil nil))
+    (han.test:check-error (error) (%run-image-ids a b))
+    (dolist (bad (list "" "hello:1" (format nil "~A," a)
+                       (format nil "~A,sha256:~A" a a) (format nil "~A, ~A" a b)))
+      (han.test:check-error (error) (%run-image-ids nil bad)))
+    (flet ((check (config)
+             (%run-check-image (%json-object (cons "Id" b) (cons "Config" config)) (list a b) t)))
+      (han.test:check-equal b (check (%json-object)))
+      (han.test:check-error (error) (check :null))
+      (han.test:check-error (error) (check (%json-object (cons "Entrypoint" #("echo")))))
+      (han.test:check-error (error)
+        (check (%json-object (cons "Volumes" (%json-object (cons "/data" (%json-object))))))))
+    (han.test:check-error (error)
+      (%run-check-image (%json-object (cons "Id" b) (cons "Config" (%json-object))) (list a) t))))
+
+(han.test:deftest test-mcp-runner-custom-oci-limits ()
+  (let* ((limits (%run-limits (%json-object)
+                              "{\"cpus\":3,\"memoryMiB\":1024,\"pids\":40,\"scratchMiB\":96,\"maxFiles\":2}"))
+         (plan (%json-object (cons "inputs" #()) (cons "outputs" #("a" "b"))))
+         (snapshot (%json-object (cons "plan" plan) (cons "image" "fixture") (cons "resources" limits)))
+         (cmd (%run-command '("docker") "/tmp/fixture" snapshot "example")))
+    (dolist (arg '("--cpus=3" "--memory=1024m" "--pids-limit=40"
+                   "--tmpfs=/work:rw,noexec,nosuid,nodev,size=96m,mode=1777"
+                   "--network=none" "--pull=never" "--read-only"))
+      (han.test:check-true (member arg cmd :test #'equal)))
+    (han.test:check-equal 0 (hash-table-count (%run-files plan limits)))
+    (setf (gethash "outputs" plan) #("a" "b" "c"))
+    (han.test:check-error (error) (%run-files plan limits)))
+  (let ((payload (han.digest:hex-to-octets "300a310a61")))
+    (han.test:check-equal 0 (%run-parse-frames payload #() 5))
+    (han.test:check-error (error) (%run-parse-frames payload #() 4))))
+
+(han.test:deftest test-mcp-runner-isolated-cpu-context ()
+  (let* ((dir (han.host:make-private-directory (han.host:temporary-directory)))
+         (path (%run-path dir "cpu.taf")))
+    (unwind-protect
+         (progn
+           (han.host:write-file-octets-exclusive
+            path (%run-bytes (format nil "<taffish>~%echo CPU=::*CPUS*::~%")))
+           (han.test:check-true
+            (search "echo CPU=1" (getf (taf.core:compile-isolated-invocation :app path nil) :program)))
+           (han.test:check-true
+            (search "echo CPU=3"
+                    (getf (taf.core:compile-isolated-invocation :app path nil :cpus 3) :program)))
+           (han.test:check-error (type-error)
+             (taf.core:compile-isolated-invocation :app path nil :cpus 0)))
+      (han.host:delete-directory-tree-checked dir))))
+
 (han.test:deftest test-mcp-runner-identities-and-file-limits ()
   (let ((id (%run-random 32)))
     (han.test:check-equal id (%run-id id))
@@ -52,6 +136,12 @@
            (%run-save dir "receipt.json" r)
            (%run-reserve base id)
            (han.test:check-equal "unknown" (gethash "executionStatus" (%run-report dir id)))
+           (setf (gethash "resources" r) (%json-object (cons "timeout" 180)))
+           (%run-save dir "receipt.json" r)
+           (han.test:check-equal "running" (gethash "executionStatus" (%run-report dir id)))
+           (setf (gethash "started" r) (- (%run-now) 241))
+           (%run-save dir "receipt.json" r)
+           (han.test:check-equal "unknown" (gethash "executionStatus" (%run-report dir id)))
            (han.test:check-error (error) (%run-reserve base (%run-random 32)))
            (han.test:check-error (error) (%run-claim base dir id))
            (setf (gethash "started" r) (%run-now))
@@ -61,4 +151,14 @@
            (setf (gethash "executionStatus" r) "unknown")
            (%run-save dir "receipt.json" r)
            (han.test:check-error (error) (%run-reserve base (%run-random 32))))
+      (han.host:delete-directory-tree-checked base))))
+
+(han.test:deftest test-mcp-expired-dispatch-keeps-slot-free ()
+  (let* ((base (han.host:make-private-directory (han.host:temporary-directory)))
+         (id (%run-random 32))
+         (r (%json-object (cons "expires" (%run-now)))))
+    (unwind-protect
+         (progn
+           (han.test:check-error (error) (%run-dispatch base (%run-path base id) id r))
+           (han.test:check-false (%run-exists (%run-path base "active.json"))))
       (han.host:delete-directory-tree-checked base))))

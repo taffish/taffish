@@ -16,11 +16,25 @@
 
 (han.test:deftest test-mcp-plan-mode-surface ()
   (let ((tools (%json-get (tools-list) "tools")))
-    (dolist (name '("taffish_get_app_interface" "taffish_plan_invocation"))
+    (dolist (name '("taffish_get_app_interface" "taffish_plan_invocation" "taffish_check_execution"))
       (han.test:check-true (some (lambda (item) (equal name (gethash "name" item))) tools)))
     (han.test:check-false (some (lambda (item) (equal "taffish_run_plan" (gethash "name" item))) tools)))
-  (dolist (name '("taffish_run_plan" "taffish_get_run_result"))
+  (dolist (name '("taffish_run_plan" "taffish_get_run_result" "taffish_get_plan_summary"
+                  "taffish_request_run_review" "taffish_start_approved_run"))
     (han.test:check-true (gethash "isError" (call-tool name (%json-object))))))
+
+(han.test:deftest test-mcp-plan-summary-is-a-session-snapshot ()
+  (let* ((id (%run-random 32))
+         (args (%json-object (cons "planId" id)))
+         (record (list id (+ 600 (%run-now)) nil nil nil "{\"outputs\":[\"example.txt\"]}"))
+         (*mcp-plans* (list record)))
+    (flet ((summary () (gethash "structuredContent" (%call-get-plan-summary args))))
+      (setf (aref (gethash "outputs" (summary)) 0) "changed")
+      (han.test:check-equal "example.txt" (aref (gethash "outputs" (summary)) 0))
+      (setf (second record) (%run-now))
+      (han.test:check-error (error) (summary))
+      (setf *mcp-plans* nil)
+      (han.test:check-error (error) (summary)))))
 
 (han.test:deftest test-mcp-strict-plan-arguments ()
   (dolist (raw '("{\"kind\":\"file\",\"path\":\"bad.taf\",\"shell\":\"ignored\"}"

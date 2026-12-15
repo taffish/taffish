@@ -46,6 +46,10 @@ It prints a build path only. It accepts plain paths to `.md` and `.json` files u
 
 ## Compare candidates
 
+For a disputed recommendation, check what the user wants the tool to **do**. Requiring sorted input does not mean a tool sorts data. Check the first result and the entry that performs the requested action, even if the total match count looks right.
+
+For maintenance, follow the target repository's applicable authoring and review instructions. Trace the source record through the description, generated pages and client cache for one build. If the Hub, an AI page and MCP use the same description, count it as one claim. [Check it independently](reproducibility.md#review-taffish-behavior) against the exact release or a distinguishing example. Keep candidate and published evidence separate.
+
 Keep each row's App, exact release, entry and use together. A format can describe output. Check each finalist's actual use before recommending it. Compare input direction, files versus stdin, required conditions, outputs, overwrite risks and relevant platform or Flow dependencies. Explain which fits and why. If only one fits directly, say so. Label alternatives needing extra work. A listing, platform or smoke result cannot establish success on the user's data.
 
 ## Select one release

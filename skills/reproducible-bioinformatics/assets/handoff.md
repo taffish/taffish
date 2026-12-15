@@ -34,6 +34,16 @@
 
 [Check expected versus observed items, exclusions, failures and missing outputs separately from equality.]
 
+## TAFFISH review evidence (optional)
+
+[Identify the actual Skill, service and build for each observation. Separate source revision, local changes, installed files, candidate and published release. Use logical names in shared copies.]
+
+| Claim and independent criterion | Baseline and candidate observations | First divergence | Unverified evidence or next test |
+| --- | --- | --- | --- |
+| [expected behavior, source and counterexample] | [build, input, outcome and record for each] | [layer or unknown] | [gap] |
+
+[For a reviewed run, link the local record and distinguish the decision, start, exit, collected outputs and content check. Keep approval material private.]
+
 ## Next action
 
 [Smallest outstanding check or missing material, why it matters and how the recipient can verify it.]

@@ -18,9 +18,10 @@
       (%json-object (cons "type" "string") (cons "description" description))
       (%json-object (cons "type" "string"))))
 
-(defun %schema-app-version ()
+(defun %schema-app-version (&optional (prefix ""))
   (%schema-string
-   "Omit if unknown or targeting an exact artifact. Include -rN. One leading lowercase v is stripped, so use vv1.2.3-r1 for ID v1.2.3-r1."))
+   (concatenate 'string prefix
+                "Omit if unknown or targeting an exact artifact. Include -rN. One leading lowercase v is stripped, so use vv1.2.3-r1 for ID v1.2.3-r1.")))
 
 (defun %schema-container-backend ()
   (%schema-string
@@ -66,12 +67,45 @@
       (han.json:set-json schema "required" (coerce required 'vector)))
     schema))
 
+(defun %tool-annotations (name)
+  (let* ((effect (%mcp-tool-effect name))
+         (read-p (case effect ((:read :probe :inspect-run) t))))
+    ;; Hints describe the broadest effect, even if dryRun defaults to true.
+    ;; New plans and interface cursors can evict older in-memory entries.
+    (%json-object
+     (cons "readOnlyHint" read-p)
+     (cons "destructiveHint" (not (or read-p (member effect '(:create :review)))))
+     (cons "openWorldHint" (case effect ((:probe :download :review :launch) t)))
+     (cons "idempotentHint"
+           (or (eq effect :review)
+               (and read-p (not (member name '("taffish_get_app_interface"
+                                               "taffish_plan_invocation") :test #'equal))))))))
+
 (defun %tool (name title description input-schema)
   (%json-object
    (cons "name" name)
    (cons "title" title)
    (cons "description" description)
-   (cons "inputSchema" input-schema)))
+   (cons "inputSchema" input-schema)
+   (cons "annotations" (%tool-annotations name))))
+
+(defun %package-schema (install-p preview-p)
+  (let ((schema
+          (%tool-schema
+           :properties
+           (append
+            (list (cons "target" (%schema-string "One app or command. Omit targets."))
+                  (cons "targets" (%schema-string-array "One or more apps or commands. Omit target."))
+                  (cons "version" (%schema-app-version "For one target only. Omit for batches. "))
+                  (cons "force" (%schema-boolean
+                                 (if install-p "Allow replacement of existing install paths."
+                                     "Allow missing targets. Multiple matches still require an exact choice."))))
+            (when install-p
+              (list (cons "installDependencies" (%schema-boolean "Include dependencies. Default true."))))
+            (unless preview-p
+              (list (cons "dryRun" (%schema-boolean "Plan only without writing. Default true."))))))))
+    (when preview-p (setf (gethash "additionalProperties" schema) nil))
+    schema))
 
 (defun %classic-tools-list ()
   (%json-object
@@ -79,8 +113,10 @@
          (%json-array
           (%tool "taffish_get_version"
                  "Get TAFFISH Version"
-                 "Return TAFFISH MCP, taf, taffish, protocol, and feature version metadata. Read-only."
-                 (%tool-schema))
+                 "Report this connection's mode, workspace, homes and embedded versions. Set includeIdentity=true to compare startup and disk evidence. Inspect execution readiness separately."
+                 (%tool-schema :properties
+                               (list (cons "includeIdentity"
+                                           (%schema-boolean "Read local MCP file and scope-specific installer receipt digests. Default false.")))))
           (%tool "taffish_get_help"
                  "Get TAFFISH MCP Help"
                  "Offline TAFFISH reference. Use topic=reference for syntax. For a specific installed App use taffish_get_app_interface."
@@ -259,26 +295,22 @@
                   :properties (list (cons "last" (%schema-integer "Number of latest events."))
                                     (cons "id" (%schema-string "Filter by history id."))
                                     (cons "pathOnly" (%schema-boolean "Return only the history file path.")))))
+          (%tool "taffish_plan_install"
+                 "Preview TAFFISH App Installation"
+                 "Plan specific apps or commands from the local index. No downloads or writes. Review scope, paths, dependencies and replacement risk."
+                 (%package-schema t t))
+          (%tool "taffish_plan_uninstall"
+                 "Preview TAFFISH App Removal"
+                 "Plan removal of specific local apps or commands. Inspect exact targets and paths. No changes."
+                 (%package-schema nil t))
           (%tool "taffish_install_app"
                  "Install TAFFISH App"
-                 "Install apps or commands from the local index. Defaults to dryRun=true for safety."
-                 (%tool-schema
-                  :properties (list (cons "target" (%schema-string "Single app or command to install."))
-                                    (cons "targets" (%schema-string-array "Multiple apps or commands to install."))
-                                    (cons "version" (%schema-string "Optional version id for single target."))
-                                    (cons "dryRun" (%schema-boolean "Plan only without writing. Default true."))
-                                    (cons "force" (%schema-boolean "Replace existing install paths if needed."))
-                                    (cons "installDependencies" (%schema-boolean "Install index dependencies. Default true.")))
-                  :required nil))
+                 "Defaults to dryRun=true. With authorization, dryRun=false downloads and installs apps and dependencies. Force may replace files. Prefer taffish_plan_install for previews."
+                 (%package-schema t nil))
           (%tool "taffish_uninstall_app"
                  "Uninstall TAFFISH App"
-                 "Uninstall local apps or commands. Defaults to dryRun=true for safety."
-                 (%tool-schema
-                  :properties (list (cons "target" (%schema-string "Single app or command to uninstall."))
-                                    (cons "targets" (%schema-string-array "Multiple apps or commands to uninstall."))
-                                    (cons "version" (%schema-string "Optional version id for single target."))
-                                    (cons "dryRun" (%schema-boolean "Plan only without deleting. Default true."))
-                                    (cons "force" (%schema-boolean "Allow missing or ambiguous targets when supported.")))))
+                 "Defaults to dryRun=true. With authorization, dryRun=false deletes local installations and updates aliases. Prefer taffish_plan_uninstall for previews."
+                 (%package-schema nil nil))
           (%tool "taffish_create_project"
                  "Create TAFFISH Project"
                  "Create a new TAFFISH app project in the current working directory. Writes files."
@@ -344,12 +376,27 @@
       ((string-equal scope "system") :system)
       (t (error "scope must be user or system, got: ~S" scope)))))
 
-(defun %mcp-targets (arguments)
-  (let ((targets (%json-string-array-or-single arguments "targets"))
-        (target (%json-string arguments "target")))
-    (or targets
-        (and target (list target))
-        (error "target or targets is required."))))
+(defun %package-target-specs (arguments)
+  ;; Validate the whole selection before either a preview or a write reaches Core.
+  (flet ((nonblank (s)
+           (and (stringp s)
+                (plusp (length (string-trim '(#\Space #\Tab #\Newline #\Return) s))))))
+    (when (and (nth-value 1 (gethash "target" arguments))
+               (nth-value 1 (gethash "targets" arguments)))
+      (error "Specify either target or targets, never both."))
+    (let* ((batch (gethash "targets" arguments))
+           (targets (cond ((han.json:json-array-p batch) (coerce batch 'list))
+                          ;; Preserve older clients that send one string in targets.
+                          ((stringp batch) (list batch))
+                          (t (list (gethash "target" arguments))))))
+      (unless (and targets (every #'nonblank targets))
+        (error "Supply a nonblank target or a nonempty targets array of nonblank app or command names."))
+      (multiple-value-bind (version supplied-p) (gethash "version" arguments)
+        (cond ((not supplied-p) targets)
+              ((cdr targets)
+               (error "version requires exactly one target. Omit version or request each version separately."))
+              ((not (nonblank version)) (error "version must be a nonblank string."))
+              (t (list (list :query (first targets) :version-id version))))))))
 
 (defun %mcp-optional-targets (arguments)
   (let ((targets (%json-string-array-or-single arguments "targets"))
@@ -357,30 +404,89 @@
     (or targets
         (and target (list target)))))
 
-(defun %mcp-target-plists (targets version)
-  (if (and version (= (length targets) 1))
-      (list (list :query (first targets) :version-id version))
-      targets))
-
 (defun %mcp-kind (arguments)
   (or (%json-string arguments "kind") "all"))
 
+(defun %mcp-receipt-digest (bytes scope)
+  ;; The installer emits a flat format-1 receipt. Read only its declared
+  ;; MCP checksum. Never treat a local declaration as authentication.
+  (let ((fields (make-hash-table :test #'equal)))
+    (with-input-from-string (in (taf.core:decode-utf8-octets bytes))
+      (loop for line = (read-line in nil nil) while line
+            for separator = (search " = " line)
+            for key = (and separator (subseq line 0 separator))
+            do (unless (and key (plusp (length key)) (not (gethash key fields)))
+                 (return-from %mcp-receipt-digest nil))
+               (setf (gethash key fields) (subseq line (+ separator 3)))))
+    (let ((declared (gethash "taffish_mcp_sha256" fields)))
+      (when (and (equal (gethash "format_version" fields) "1")
+                 (equal (gethash "scope" fields) (format nil "\"~A\"" scope))
+                 declared (= (length declared) 66)
+                 (char= (char declared 0) #\") (char= (char declared 65) #\")
+                 (every (lambda (c) (find c "0123456789abcdef")) (subseq declared 1 65)))
+        (subseq declared 1 65)))))
+
+(defun %mcp-identity (home scope)
+  (let* ((start *mcp-startup-file*)
+         (path (getf start :path))
+         (receipt (and home
+                       (ignore-errors
+                         (han.host:read-regular-file-octets
+                          (han.path:join-path home "install-receipt.toml") :max-bytes 65536)))))
+    (multiple-value-bind (bytes info)
+        (and path (ignore-errors
+                    (han.host:read-regular-file-octets (truename path)
+                                                       :max-bytes (* 128 1024 1024))))
+      (let* ((disk (and bytes (han.digest:sha256-octets bytes)))
+             (unchanged (and bytes (equal info (getf start :info)))))
+        (when (and unchanged (not (getf start :sha256)))
+          (setf (getf start :sha256) disk))
+        (list :executable (or path :null)
+              :startup-file-unchanged (if bytes unchanged :null)
+              :startup-sha256 (or (getf start :sha256) :null)
+              :disk-sha256 (or disk :null)
+              :same-bytes (if (and disk (getf start :sha256))
+                              (equal disk (getf start :sha256)) :null)
+              :receipt-sha256 (if receipt (han.digest:sha256-octets receipt) :null)
+              :receipt-mcp-sha256
+              (or (and receipt (ignore-errors (%mcp-receipt-digest receipt scope))) :null))))))
+
+(defun %mcp-connection-info (arguments)
+  (let* ((user (%json-string arguments "userHome"))
+         (system (%json-string arguments "systemHome"))
+         (scope (%mcp-scope arguments))
+         (user-root (ignore-errors
+                      (han.path:absolute-pathname (taf.core::%taffish-user-home user))))
+         (system-root (ignore-errors
+                        (han.path:absolute-pathname (taf.core::%taffish-system-home system)))))
+    (append
+     (list :connection (list :workspace (or (ignore-errors (%compiler-work-dir)) :null)
+                             :scope scope :home-override (and (or user system) t)
+                             :user-home (or user-root :null)
+                             :system-home (or system-root :null)))
+     (when (eq (%json-bool arguments "includeIdentity") t)
+       (list :identity (%mcp-identity (if (eq scope :user) user-root system-root)
+                                      (%keyword-json-string scope)))))))
+
 (defun %call-get-version (arguments)
-  (declare (ignore arguments))
   (%tool-success
    "TAFFISH version metadata."
-   (list :taffish-mcp *taffish-mcp-version*
+   (append
+    (%mcp-connection-info arguments)
+    (list :taffish-mcp *taffish-mcp-version*
          :taf taf.cli:*taf-version*
          :taffish taffish.cli:*taffish-version*
          :mcp-protocol *mcp-default-protocol-version*
          :supported-protocols (%protocol-versions)
          :mode (%mcp-mode)
+         :management-enabled (%mcp-management-p)
          :execution-enabled (%mcp-execution-enabled-p)
          :features (append (when (%mcp-management-p)
                              '("hub_safe_install_dry_run" "project_build_no_image"))
                            (when (%mcp-execution-enabled-p)
-                             '("reviewed_invocation" "run_receipt"))
+                             '("reviewed_invocation" "run_receipt" "plan_summary" "separate_review_start"))
                            '("offline_reference" "app_interface" "invocation_plan"
+                     "execution_check" "connection_identity" "package_preview"
                      "compiler_source"
                      "compiler_file"
                      "app_resolve"
@@ -402,7 +508,7 @@
                      "prompts"))
          :not-exposed '("taf_run"
                         "taf_publish"
-                        "container_image_build"))))
+                        "container_image_build")))))
 
 (defun %help-topic-uri (topic)
   (cond
@@ -600,18 +706,28 @@
                            (or (getf result :count) 0))
                    result)))
 
-(defun %call-install-app (arguments)
-  (let* ((targets (%mcp-targets arguments))
-         (version (%json-string arguments "version"))
-         (dry-run (if (nth-value 1 (%json-get arguments "dryRun"))
-                      (%json-bool arguments "dryRun" t)
-                      t))
-         (force (%json-bool arguments "force" nil))
-         (install-dependencies
-           (if (nth-value 1 (%json-get arguments "installDependencies"))
-               (%json-bool arguments "installDependencies" t)
-               t))
-         (target-specs (%mcp-target-plists targets version)))
+(defun %package-boolean (arguments key default)
+  (let ((value (%json-get arguments key default)))
+    (unless (typep value 'boolean)
+      (error "~A must be a JSON boolean." key))
+    value))
+
+(defun %package-dry-run-p (arguments install-p preview-p)
+  (if preview-p
+      (let ((fields (%json-get (%package-schema install-p t) "properties")))
+        (maphash (lambda (key value)
+                   (declare (ignore value))
+                   (unless (gethash key fields)
+                     (error "Unexpected field on a preview-only request: ~A" key)))
+                 arguments)
+        t)
+      (%package-boolean arguments "dryRun" t)))
+
+(defun %call-install-app (arguments &key preview-p)
+  (let* ((target-specs (%package-target-specs arguments))
+         (dry-run (%package-dry-run-p arguments t preview-p))
+         (force (%package-boolean arguments "force" nil))
+         (install-dependencies (%package-boolean arguments "installDependencies" t)))
     (handler-case
         (let ((result (taf.core:hub-install-many
                        :targets target-specs
@@ -635,14 +751,10 @@
                :targets target-specs
                :error (%mcp-error-object c "install-error")))))))
 
-(defun %call-uninstall-app (arguments)
-  (let* ((targets (%mcp-targets arguments))
-         (version (%json-string arguments "version"))
-         (dry-run (if (nth-value 1 (%json-get arguments "dryRun"))
-                      (%json-bool arguments "dryRun" t)
-                      t))
-         (force (%json-bool arguments "force" nil))
-         (target-specs (%mcp-target-plists targets version)))
+(defun %call-uninstall-app (arguments &key preview-p)
+  (let* ((target-specs (%package-target-specs arguments))
+         (dry-run (%package-dry-run-p arguments nil preview-p))
+         (force (%package-boolean arguments "force" nil)))
     (handler-case
         (let ((result (taf.core:hub-uninstall-many
                        :targets target-specs
@@ -742,6 +854,8 @@
      result)))
 
 (defun call-tool (name arguments)
+  (unless (%mcp-tool-effect name)
+    (return-from call-tool (%tool-error (format nil "Unknown TAFFISH MCP tool: ~A" name))))
   (unless (%mcp-tool-allowed-p name)
     (return-from call-tool (%tool-error "Tool unavailable in this MCP mode.")))
   (when (and (not (%mcp-management-p)) (han.json:json-object-p arguments)
@@ -755,6 +869,10 @@
         (cond
           ((string= name "taffish_get_app_interface") (%call-get-app-interface args))
           ((string= name "taffish_plan_invocation") (%call-plan-invocation args))
+          ((string= name "taffish_check_execution") (%call-check-execution args))
+          ((string= name "taffish_get_plan_summary") (%call-get-plan-summary args))
+          ((string= name "taffish_request_run_review") (%call-run-plan args :review))
+          ((string= name "taffish_start_approved_run") (%call-run-plan args :start))
           ((string= name "taffish_run_plan") (%call-run-plan args))
           ((string= name "taffish_get_run_result") (%call-run-result args))
           ((string= name "taffish_get_version") (%call-get-version args))
@@ -780,6 +898,8 @@
           ((string= name "taffish_plan_install_all") (%call-plan-install-all args))
           ((string= name "taffish_plan_upgrade") (%call-plan-upgrade args))
           ((string= name "taffish_plan_prune") (%call-plan-prune args))
+          ((string= name "taffish_plan_install") (%call-install-app args :preview-p t))
+          ((string= name "taffish_plan_uninstall") (%call-uninstall-app args :preview-p t))
           ((string= name "taffish_locate_app") (%call-which args))
           ((string= name "taffish_list_history") (%call-history-list args))
           ((string= name "taffish_install_app") (%call-install-app args))

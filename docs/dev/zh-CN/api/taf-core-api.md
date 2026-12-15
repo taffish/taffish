@@ -244,10 +244,10 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 ### `taf.core:compile-isolated-invocation`
 
 ```lisp
-(taf.core:compile-isolated-invocation kind path args &key command base-command)
+(taf.core:compile-isolated-invocation kind path args &key command base-command (cpus 1))
 ```
 
-这个内部适配接口为隔离的 `/work` 环境编译程序。`args` 为不含启动命令名的参数列表。
+这个内部适配接口为隔离的 `/work` 环境编译程序。用 `:cpus` 传入生效的 CPU 预算以绑定 `*CPUS*`，取值为正整数，默认 1，独立于宿主 CPU 探测。运行时上限由调用方核验。`args` 为不含启动命令名的参数列表。
 `:file` 和 `:project` 分别接收工作目录内的 TAF 文件和项目目录。使用 `:app` 时，
 调用方须将已核验安装视图中冻结的 `:main-file` 传给 `path`，带版本的 `:artifact` 传给
 `:command`，再传入该安装版本绑定计划中的 `:base-command` 向量。

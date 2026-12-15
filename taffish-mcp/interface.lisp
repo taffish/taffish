@@ -25,9 +25,7 @@
                       schema)))
     (setf (gethash "required" schema) #("target")
           (gethash "additionalProperties" schema) nil
-          (gethash "outputSchema" tool) (%json-object (cons "type" "object"))
-          (gethash "annotations" tool) (%json-object (cons "readOnlyHint" t)
-                                                      (cons "openWorldHint" nil)))
+          (gethash "outputSchema" tool) (%json-object (cons "type" "object")))
     tool))
 
 (defun %interface-check-arguments (args)

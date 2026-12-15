@@ -562,9 +562,7 @@ exec ~A \"$@\"
                                            command-bin-dir))
       t)))
 
-(defun %hub-install-dependency
-    (dependency index scope home user-home system-home system-bin-dir
-     force-p dry-run-p prompt-p verbose)
+(defun %hub-install-resolve-dependency (dependency index)
   (let* ((query (getf dependency :query))
          (version-id (getf dependency :version-id))
          (resolved (%hub-resolve-info-target index query (%hub-version-selector version-id) "install"))
@@ -579,42 +577,95 @@ exec ~A \"$@\"
          (artifact-name
            (%hub-install-safe-path-part
             (%hub-install-artifact-name record resolved-version-id)
-            "dependency artifact name"))
-         (command-bin-dir
-           (%taffish-command-bin-dir scope home system-bin-dir)))
+            "dependency artifact name")))
+    (values package-name resolved-version-id artifact-name record)))
+
+(defun %hub-install-path-state (path expected-type)
+  ;; Only ENOENT establishes absence. A link or an unexpected type is
+  ;; not evidence that the installer would create a new file.
+  (handler-case
+      (if (eq (getf (han.host:file-info path) :type) expected-type)
+          :present :unverified)
+    (han.host:file-operation-error (e)
+      (if (eql 2 (han.host:file-operation-error-errno e)) :missing :unverified))
+    (error () :unverified)))
+
+(defun %hub-install-path-effects (paths)
+  (flet ((effect (key type)
+           (ecase (%hub-install-path-state (getf paths key) type)
+             (:missing :create) (:present :replace) (:unverified :unverified))))
+    (list :install-root (effect :install-root :directory)
+          :launcher-file (effect :launcher-file :regular)
+          :command-launcher-file (effect :command-launcher-file :regular))))
+
+(defun %hub-install-dependency-state (paths)
+  ;; The real install check may refresh an alias. Observe only the evidence
+  ;; it uses, without claiming that the installed package is healthy.
+  (let ((root (%hub-install-path-state (getf paths :install-root) :directory))
+        (launcher (%hub-install-path-state (getf paths :launcher-file) :regular)))
+    (cond ((and (eq root :missing) (eq launcher :missing)) :missing)
+          ((and (eq root :present) (eq launcher :present)
+                (eq :present (%hub-install-path-state (getf paths :metadata-file) :regular)))
+           :present)
+          (t :unverified))))
+
+(defun %hub-install-preview-dependency (dependency enabled index home bin-dir)
+  (let ((requested (list :query (getf dependency :query)
+                         :version-id (or (getf dependency :version-id) :null))))
     (cond
-      ((%hub-install-installed-p home
-                                package-name
-                                resolved-version-id
-                                artifact-name
-                                command-bin-dir
-                                :user-bin-p (eq scope :user)
-                                :command-name (%hub-install-command-name record))
-       (list :query query
-             :version-id resolved-version-id
-             :package-name package-name
-             :artifact-name artifact-name
-             :installed-p t
-             :skipped-p t))
-      (dry-run-p
-       (list :query query
-             :version-id resolved-version-id
-             :package-name package-name
-             :artifact-name artifact-name
-             :installed-p nil
-             :dry-run-p t))
+      ((not enabled) (list* :status :skipped requested))
+      ((not index) (list* :status :unverified requested))
       (t
-       (hub-install :query query
-                    :version-id (%hub-version-selector resolved-version-id)
-                    :scope scope
-                    :user-home user-home
-                    :system-home system-home
-                    :system-bin-dir system-bin-dir
-                    :force-p force-p
-                    :dry-run-p nil
-                    :prompt-p prompt-p
-                    :install-dependencies-p t
-                    :verbose verbose)))))
+       (multiple-value-bind (package version artifact)
+           (handler-case (%hub-install-resolve-dependency dependency index)
+             (error () (return-from %hub-install-preview-dependency
+                         (list* :status :unresolved requested))))
+         (let ((paths (%hub-install-paths home package version artifact :bin-dir bin-dir)))
+           (list* :status (%hub-install-dependency-state paths)
+                  :package-name package :resolved-version-id version
+                  :artifact-name artifact requested)))))))
+
+(defun %hub-install-dependency
+    (dependency index scope home user-home system-home system-bin-dir
+     force-p dry-run-p prompt-p verbose)
+  (let ((query (getf dependency :query))
+        (command-bin-dir (%taffish-command-bin-dir scope home system-bin-dir)))
+    (multiple-value-bind (package-name resolved-version-id artifact-name record)
+        (%hub-install-resolve-dependency dependency index)
+      (cond
+        ((%hub-install-installed-p home
+                                  package-name
+                                  resolved-version-id
+                                  artifact-name
+                                  command-bin-dir
+                                  :user-bin-p (eq scope :user)
+                                  :command-name (unless dry-run-p
+                                                  (%hub-install-command-name record)))
+         (list :query query
+               :version-id resolved-version-id
+               :package-name package-name
+               :artifact-name artifact-name
+               :installed-p t
+               :skipped-p t))
+        (dry-run-p
+         (list :query query
+               :version-id resolved-version-id
+               :package-name package-name
+               :artifact-name artifact-name
+               :installed-p nil
+               :dry-run-p t))
+        (t
+         (hub-install :query query
+                      :version-id (%hub-version-selector resolved-version-id)
+                      :scope scope
+                      :user-home user-home
+                      :system-home system-home
+                      :system-bin-dir system-bin-dir
+                      :force-p force-p
+                      :dry-run-p nil
+                      :prompt-p prompt-p
+                      :install-dependencies-p t
+                      :verbose verbose))))))
 
 (defun hub-install (&key
                       repair-p
@@ -759,7 +810,15 @@ exec ~A \"$@\"
         (dry-run-p
          (when verbose
            (%hub-install-print-result result))
-         result)
+         (append result
+                 (list :path-effects (%hub-install-path-effects paths)
+                       :install-dependencies-p (not (null install-dependencies-p))
+                       :dependency-preview
+                       (map 'vector
+                            (lambda (dep)
+                              (%hub-install-preview-dependency
+                               dep install-dependencies-p index home command-bin-dir))
+                            dependencies))))
         (t
          (let ((success-p nil)
                (wrote-command-launcher-p nil)

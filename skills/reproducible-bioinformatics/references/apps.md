@@ -23,6 +23,10 @@ Check the returned `version_id` or `app.version` against the original ID. On con
 3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256`. Never construct local identifiers, digests or approval state from web pages.
 4. Check `reason`. For `inspection-failed`, report which check is blocked and preserve any independent launcher evidence. Ask for a permitted check on the intended host. Never infer absence or damage from a probe failure. For missing descriptions try `taffish_summarize_app_usage` or pinned public help, checking truncation and version. Stop on unresolved identity. Do not refresh or repair during lookup.
 
+For a usage summary, check `main_analysis.status` even when `ok` is true. Only `complete` confirms successful static analysis. With `unavailable` or `error`, keep the help and verified metadata, describe the gap and leave arguments or Flow details unknown.
+
+When [investigating conflicting reports](reproducibility.md#review-taffish-behavior), separate the Index recommendation, actual launcher or alias, wrapper snapshot, installed project's declared main file and upstream entry. Preserve the full wrapper release, scope, source commit, description revision, `interfaceSha256`, `provenanceSha256` and review evidence when available. A private installation cannot inherit a public source claim from a matching name.
+
 ## Limit and continue
 
 Start with the overview. On follow-ups prefer a focused `query`, entry or parameter over a large listing. The default list limit is 10, maximum 30. For a small list, a fresh query with a larger limit may suffice.

@@ -35,12 +35,13 @@ done
     (han.host:create-directory data :mode #o755)
     (flet ((stage (parent name octets)
              (han.host:write-file-octets-exclusive (%run-path parent name) octets :mode #o444)))
-      (loop for name across (gethash "inputs" plan)
-            for raw = (%run-input name)
-            do (unless (equal (han.digest:sha256-octets raw) (gethash name files))
-                 (error "Input changed after review."))
-               (when (equal name (gethash "stdin" plan)) (setf stdin raw))
-               (stage data name raw))
+      (%run-map-inputs
+       (gethash "inputs" plan) (gethash "resources" snapshot)
+       (lambda (name raw)
+         (unless (equal (han.digest:sha256-octets raw) (gethash name files))
+           (error "Input changed after review."))
+         (when (equal name (gethash "stdin" plan)) (setf stdin raw))
+         (stage data name raw)))
       (stage dir "stdin" stdin)
       (stage dir "program" (%run-bytes (gethash "program" plan)))
       (stage dir "driver" (%run-bytes *run-container-driver*)))
@@ -48,22 +49,27 @@ done
     (han.host:set-file-permissions dir #o755)))
 
 (defun %run-command (engine dir snapshot name)
-  (append engine
-          (list "run" "--pull=never" "--rm" "--name" name
-                "--network=none" "--read-only" "--cap-drop=ALL"
-                "--security-opt=no-new-privileges" "--user=65534:65534"
-                "--pids-limit=64" "--memory=512m" "--cpus=1"
-                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"
-                "--tmpfs=/work:rw,noexec,nosuid,nodev,size=64m,mode=1777"
-                "--workdir=/work" "--mount"
-                (concatenate 'string "type=bind,src=" (string-right-trim "/" dir)
-                             ",dst=/job,readonly")
-                "--entrypoint=/bin/sh" (gethash "image" snapshot) "/job/driver")
-          (coerce (gethash "outputs" (gethash "plan" snapshot)) 'list)))
+  (let ((limits (gethash "resources" snapshot)))
+    (append engine
+            (list "run" "--pull=never" "--rm" "--name" name
+                  "--network=none" "--read-only" "--cap-drop=ALL"
+                  "--security-opt=no-new-privileges" "--user=65534:65534"
+                  (format nil "--pids-limit=~D" (gethash "pids" limits))
+                  (format nil "--memory=~Dm" (gethash "memoryMiB" limits))
+                  (format nil "--cpus=~D" (gethash "cpus" limits))
+                  "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"
+                  (format nil "--tmpfs=/work:rw,noexec,nosuid,nodev,size=~Dm,mode=1777"
+                          (gethash "scratchMiB" limits))
+                  "--workdir=/work" "--mount"
+                  (concatenate 'string "type=bind,src=" (string-right-trim "/" dir)
+                               ",dst=/job,readonly")
+                  "--entrypoint=/bin/sh" (gethash "image" snapshot) "/job/driver")
+            (coerce (gethash "outputs" (gethash "plan" snapshot)) 'list))))
 
-(defun %run-parse-frames (data outputs)
+(defun %run-parse-frames (data outputs &optional (limit +run-limit+))
   ;; The frames are binary. A newline in an artifact is data, not a separator.
   ;; Validate the entire response before creating a results directory.
+  (when (> (length data) limit) (error "Framed output exceeds the approved limit."))
   (let ((pos 0) (files nil) (missing nil))
     (labels ((number ()
                (let ((end (position 10 data :start pos :end (min (length data) (+ pos 24)))))
@@ -75,15 +81,15 @@ done
         (dolist (name (cons ".stdout" (coerce outputs 'list)))
           (let ((size (number)))
             (cond ((= size -1) (push name missing))
-                  ((or (not (<= 0 size +run-limit+)) (> (+ pos size) (length data)))
+                  ((or (not (<= 0 size limit)) (> (+ pos size) (length data)))
                    (error "Invalid or truncated artifact."))
                   (t (push (cons name (subseq data pos (+ pos size))) files)
                      (incf pos size)))))
         (unless (= pos (length data)) (error "Unexpected trailing output."))
         (values code (nreverse files) (coerce (nreverse missing) 'vector))))))
 
-(defun %run-collect (folder outputs data receipt)
-  (multiple-value-bind (code files missing) (%run-parse-frames data outputs)
+(defun %run-collect (folder outputs data receipt limit)
+  (multiple-value-bind (code files missing) (%run-parse-frames data outputs limit)
     (let ((results (%run-path folder "results")) (artifacts nil))
       (han.host:create-directory results)
       (loop for (name . body) in files
@@ -109,6 +115,7 @@ done
 
 (defun %run-supervise-container (folder snapshot engine env dir receipt)
   (let* ((name (gethash "container" receipt))
+         (limit (gethash "maxOutputBytes" snapshot))
          (cancel (%run-path folder "cancel"))
          (stderr (%run-path folder "stderr"))
          (r nil) (removed nil))
@@ -119,6 +126,7 @@ done
     (unwind-protect
          (setf r (%run-supervised (%run-command engine dir snapshot name) env
                                   :timeout (gethash "timeout" snapshot)
+                                  :output-limit limit
                                   :cancel-p (lambda () (%run-exists cancel))))
       (unless (and r (%run-command-ok-p r))
         (setf removed (%run-cleanup engine env name))))
@@ -126,7 +134,8 @@ done
     (setf (gethash "stderrPath" receipt) stderr)
     (if (%run-command-ok-p r)
         (%run-collect folder (gethash "outputs" (gethash "plan" snapshot))
-                      (han.process:result-stdout r) receipt)
+                      (han.process:result-stdout r) receipt
+                      (- limit (length (han.process:result-stderr r))))
         (setf (gethash "executionStatus" receipt)
               (if (and removed (han.process:result-reaped-p r)
                        (not (han.process:result-cleanup-error r))

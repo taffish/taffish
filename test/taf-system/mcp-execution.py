@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = Path(os.environ["TAFFISH_MCP_BIN"]).resolve()
 REAL = sys.argv[1:] == ["--oci"]
 PLAN = "taffish_plan_invocation"
+CHECK = "taffish_check_execution"
+SUMMARY = "taffish_get_plan_summary"
+REVIEW = "taffish_request_run_review"
+START = "taffish_start_approved_run"
 RUN = "taffish_run_plan"
 RESULT = "taffish_get_run_result"
 DEMO = "<taffish>\ncat 'demo reads.txt' > summary.txt\nprintf 'ok\\n'\n"
@@ -32,25 +36,34 @@ assert sys.stdin.buffer.read() == b""
 if sys.argv[1] == "context":
     print(json.dumps([{"Endpoints": {"docker": {"Host": "unix:///fixture-only"}}}]))
 elif sys.argv[1] == "image":
-    print(json.dumps([dict(Id="a"*64)]))
+    info = root / "image.json"
+    print(info.read_text() if info.exists() else json.dumps([dict(Id="a"*64, Config={})]))
 elif sys.argv[1] == "run":
     with (root/"calls").open("a") as f:
         f.write(json.dumps(sys.argv)+"\n")
     mount = sys.argv[sys.argv.index("--mount")+1].split(",")[1][4:]
     assert "--network=none" in sys.argv and "--read-only" in sys.argv
-    assert "--pull=never" in sys.argv and mount.startswith(str(root/"state"))
-    assert "--memory=512m" in sys.argv and "--user=65534:65534" in sys.argv
-    assert "--cap-drop=ALL" in sys.argv and "--pids-limit=64" in sys.argv
+    base = root / ("allowlist-state" if (root/"allowlist-state").exists() else "state")
+    assert "--pull=never" in sys.argv and Path(mount).resolve().parent.parent == base.resolve()
+    assert "--user=65534:65534" in sys.argv
+    assert "--cap-drop=ALL" in sys.argv
     assert "--security-opt=no-new-privileges" in sys.argv
     assert os.environ["DOCKER_HOST"] == "unix:///fixture-only"
     assert (Path(mount)/"program").stat().st_mode & 0o777 == 0o444
     text = (Path(mount)/"program").read_text()
+    if "CPU=2" in text:
+        assert "--cpus=2" in sys.argv and "--memory=768m" in sys.argv
+        assert "--pids-limit=72" in sys.argv
+    else:
+        assert "--cpus=1" in sys.argv and "--memory=512m" in sys.argv
+        assert "--pids-limit=64" in sys.argv
     if "broken-frame" in text: print("0\n5"); sys.exit(0)
     if "sleep" in text: time.sleep(20)
     if "huge" in text: sys.stderr.buffer.write(b"a"*9000000)
     elif "exit 5" in text: print("5\n0")
     elif "missing" in text: print("0\n0\n-1")
     elif "empty" in text: print("0\n0\n0")
+    elif sys.argv[-1] == "/job/driver": print("0\n0")
     else: sys.stdout.buffer.write(b"0\n3\nok\n11\nalpha\nbeta\n")
 '''
 
@@ -171,8 +184,18 @@ def suite(root):
         foreign.symlink_to(engine)
         other = Client(work, dict(env, TAFFISH_MCP_RUNNER=str(foreign)))
         tools = {t["name"] for t in other.request("tools/list", {})["tools"]}
-        assert RUN not in tools and RESULT not in tools
+        assert not tools.intersection({RUN, RESULT, SUMMARY, REVIEW, START})
+        assert other.call(CHECK, {})["status"] == "disabled"
+        for tool in [SUMMARY, REVIEW, START]:
+            other.call(tool, {}, error=True)
         other.close()
+        unavailable = Client(work, dict(env, TAFFISH_MCP_STATE=str(work),
+                                        TAFFISH_MCP_ENGINE="", TAFFISH_MCP_LIMITS='{"cpus":0}'))
+        check = unavailable.call(CHECK, {})
+        assert check["status"] == "blocked" and check["execution_enabled"]
+        assert {i["code"] for i in check["issues"]} == {
+            "state_unavailable", "invalid_limits", "engine_unavailable"}
+        unavailable.close()
     c = Client(work, env)
     assert not c.call(PLAN, FILE)["executionEligible"]
     if REAL:
@@ -181,23 +204,58 @@ def suite(root):
     env["TAFFISH_MCP_ALLOW_CODE"] = "1"
     c = Client(work, env)
     names = {row["name"] for row in c.request("tools/list", {})["tools"]}
-    assert RUN in names and RESULT in names and "taffish_install_app" not in names
+    assert {CHECK, RESULT, SUMMARY, REVIEW, START, RUN} <= names and "taffish_install_app" not in names
+    c.call(CHECK, {"mode":"classic"}, error=True)
+    checked = c.call(CHECK, {})
+    assert checked["status"] == "checked" and checked["issues"] == [], checked
+    assert checked["resources"]["timeout"] == 60 and checked["codeAllowed"]
+    if not REAL:
+        for invalid in [None, False, [], {"cpus":2}, {"memoryMiB":True}, {"timeout":0}, {"shell":1}]:
+            c.call(PLAN, dict(FILE, resources=invalid), error=True)
+        for bad in [{"Id":"a"*64}, {"Id":"b"*64, "Config":{}},
+                    {"Id":"a"*64, "Config":{"Volumes":{"/v":{}}}}]:
+            (root/"image.json").write_text(json.dumps([bad]))
+            assert c.call(CHECK, {})["issues"][0]["code"] == "image_unavailable"
+            assert not c.call(PLAN, FILE)["executionEligible"]
+        (root/"image.json").unlink()
+        # The session window is bounded. Reading a summary does not renew it.
+        old = c.call(PLAN, FILE)
+        stale = {k:old[k] for k in ("planId","requestKey")}
+        for _ in range(15):
+            assert c.call(PLAN, FILE)["executionEligible"]
+        assert c.call(SUMMARY, {"planId":old["planId"]})["expires"] == old["expires"]
+        assert c.call(PLAN, FILE)["executionEligible"]
+        for tool in (REVIEW, START, RUN):
+            c.call(tool, stale, error=True)
+        c.call(SUMMARY, {"planId":old["planId"]}, error=True)
     assert not list(state.iterdir())
 
-    def stage(args, deny=False):
+    def stage(args, deny=False, via=RUN):
         p = c.call(PLAN, args)
         assert p["executionEligible"] and not p["executed"], p
         pair = dict(planId=p["planId"], requestKey=p["requestKey"])
-        c.call(RUN, dict(pair, approved=True), error=True)
-        first = c.call(RUN, pair)
-        assert first["executionStatus"] == "awaiting_approval", first
-        assert c.call(RUN, pair)["executionStatus"] == "awaiting_approval"
+        summary = c.call(SUMMARY, {"planId":p["planId"]})
+        assert summary["planDigest"] == p["planDigest"] and summary["policy"] == p["policy"]
+        assert "program" not in summary and summary["argv"] == p["argv"]
+        assert summary["policy"]["resources"] == p["resources"]
+        for tool in [RUN, START, REVIEW]:
+            c.call(tool, dict(pair, approved=True), error=True)
+        c.call(START, pair, error=True)
+        assert not (state/p["planId"]).exists()
+        first = c.call(via, pair)
+        assert first["executionStatus"] == "awaiting_approval" and first["approvalStatus"] == "pending", first
+        assert first["resources"] == p["resources"]
+        for tool in [RUN, START, REVIEW]:
+            assert c.call(tool, pair)["executionStatus"] == "awaiting_approval"
         # Test-only private state in this new temporary directory. Never
         # interact with a real user's approval state or terminal.
         path = state / first["runId"]
         frozen = json.loads((path / "request.json").read_bytes())
         assert frozen["digest"] == p["planDigest"] == first["planDigest"]
         assert frozen["expires"] == p["expires"] == first["expires"]
+        if args["kind"] == "app":
+            assert frozen["snapshot"]["plan"]["entry"] == summary["entry"] == "#main"
+            assert frozen["snapshot"]["plan"]["scenario"] == summary["scenario"] == "count"
         assert not (path / "claimed").exists()
         if deny:
             proc = subprocess.run([RUNNER, "approve", first["runId"]], input=b"yes\n",
@@ -207,6 +265,9 @@ def suite(root):
             with (path / "approved").open("x") as f:
                 os.fchmod(f.fileno(), 0o600)
                 f.write(first["planDigest"])
+            assert c.call(REVIEW, pair)["approvalStatus"] == "approved"
+            assert c.call(RESULT, {"runId":p["planId"]})["approvalStatus"] == "approved"
+            assert not (path / "claimed").exists()
         return pair
 
     if not REAL:
@@ -236,7 +297,8 @@ def suite(root):
         finally:
             os.close(slave)
             os.close(master)
-        assert c.call(RUN, declined, error=True)["executionStatus"] == "denied"
+        for tool in [RUN, REVIEW, START]:
+            assert c.call(tool, declined, error=True)["executionStatus"] == "denied"
         assert not (state / review_id / "approved").exists()
         assert not c.call(PLAN, dict(FILE, stdin="other.txt"))["executionEligible"]
         assert not c.call(PLAN, dict(FILE, outputs=["DEMO READS.TXT"]))["executionEligible"]
@@ -255,9 +317,10 @@ def suite(root):
         expired["expires"] = 0
         frozen.write_text(json.dumps(expired))
         c.call(RUN, pending, error=True)
-    changed = stage(FILE)
+    changed = stage(FILE, via=REVIEW)
     data.write_bytes(b"replaced")
     c.call(RUN, changed, error=True)
+    c.call(START, changed, error=True)
     assert not (state / changed["planId"] / "claimed").exists()
     data.write_bytes(PAYLOAD)
     if not REAL:
@@ -267,12 +330,13 @@ def suite(root):
         jobs += [dict(kind="project", startDir="demoflow", inputs=FILE["inputs"],
                       outputs=FILE["outputs"]), app]
     for job in jobs:
-        pair = stage(job)
+        pair = stage(job, via=REVIEW)
         rid = pair["planId"]
-        assert c.call(RUN, pair)["executionStatus"] == "running"
+        assert c.call(START, pair)["executionStatus"] == "running"
         report = done(c, rid, "completed")
         assert report["exitCode"] == 0 and report["artifactStatus"] == "collected"
-        assert c.call(RUN, pair) == report
+        for tool in [RUN, START, REVIEW]:
+            assert c.call(tool, pair) == report
         folder = Path(report["resultDirectory"])
         expected = b"contract-demo 0.1.0-r1\n" if job["kind"] == "app" else b"ok\n"
         assert (folder / ".stdout").read_bytes() == expected
@@ -284,8 +348,23 @@ def suite(root):
     c = Client(work, env)
     assert c.call(RESULT, dict(runId=rid)) == report
     c.call(RUN, pair, error=True)
+    c.call(START, pair, error=True)
+    c.call(SUMMARY, {"planId":rid}, error=True)
     if not REAL:
         assert len((root / "calls").read_text().splitlines()) == 1
+        c.close()
+        limits = {"cpus":3, "memoryMiB":768, "timeout":150, "pids":72}
+        c = Client(work, dict(env, TAFFISH_MCP_LIMITS=json.dumps(limits)))
+        text.write_text(DEMO + "echo CPU=::*CPUS*::\n")
+        reduced = dict(FILE, resources={"cpus":2, "timeout":130})
+        pair = stage(reduced)
+        snapshot = json.loads((state/pair["planId"]/"request.json").read_bytes())["snapshot"]
+        assert "CPU=2" in snapshot["plan"]["program"] and snapshot["timeout"] == 130
+        c.call(START, pair)
+        rec = done(c, pair["planId"], "completed")
+        assert rec["resources"] == snapshot["resources"] and rec["resources"]["cpus"] == 2
+        c.close()
+        c = Client(work, env)
         for command, status, output, artifact in [
                 ("exit 5", "failed", [], "partial"), ("echo missing", "completed", ["missing"], "missing"),
                 ("echo empty", "completed", ["empty"], "collected"),
@@ -335,6 +414,15 @@ def suite(root):
         preview = c.call(PLAN, args)
         assert preview.get("image") == image and preview["executionEligible"], preview
         assert preview["argv"][1:] == ["echo", "fixed", "--count", "1"]
+        # All three selectors resolve to the declared ID. Planning and
+        # reading each summary require neither review nor a launch.
+        implicit = {key: value for key, value in args.items() if key != "entry"}
+        for plan in (preview, c.call(PLAN, implicit), c.call(PLAN, dict(args, entry="#main"))):
+            summary = c.call(SUMMARY, {"planId": plan["planId"]})
+            assert summary["entry"] == "#main" and summary["scenario"] == "count", summary
+            assert summary["argv"] == preview["argv"]
+            assert summary["program_sha256"] == preview["program_sha256"]
+            assert not (state / plan["planId"]).exists()
         if REAL:
             pair = stage(args)
             c.call(RUN, pair)
@@ -342,6 +430,30 @@ def suite(root):
             assert (Path(rec["resultDirectory"]) / ".stdout").read_bytes() == b"fixed --count 1\n"
             print("verified installed tool with code permission off", rec["artifacts"])
         c.close()
+        if not REAL:
+            # An allowlist cannot stand in for an undeclared image. An
+            # in-policy tag change still invalidates this specific approval.
+            del env["TAFFISH_MCP_IMAGE"]
+            state = root / "allowlist-state"
+            state.mkdir(mode=0o700)
+            env["TAFFISH_MCP_STATE"] = str(state)
+            env["TAFFISH_MCP_IMAGES"] = "a"*64 + "," + "b"*64
+            c = Client(work, dict(env, TAFFISH_MCP_ALLOW_CODE="1"))
+            assert c.call(CHECK, {})["status"] == "needs_plan"
+            assert not c.call(PLAN, FILE)["executionEligible"]
+            c.close()
+            c = Client(work, env)
+            pair = stage(args, via=REVIEW)
+            for new_id, config in [("b",{}), ("a",{"Entrypoint":["other"]}), ("c",{})]:
+                (root/"image.json").write_text(json.dumps([dict(Id=new_id*64, Config=config)]))
+                c.call(START, pair, error=True)
+                assert not (state / pair["planId"] / "claimed").exists()
+            assert not (state / "active.json").exists()
+            (root/"image.json").unlink()
+            valid = stage(args)
+            c.call(START, valid)
+            assert done(c, valid["planId"], "completed")["image"] == "a"*64
+            c.close()
 
 
 with tempfile.TemporaryDirectory(dir=Path(os.environ["TAFFISH_TEST_TMP_ROOT"]).resolve()) as tmp:

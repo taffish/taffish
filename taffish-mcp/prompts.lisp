@@ -87,8 +87,8 @@
 
 (defun %authoring-guidance (kind)
   (if (%mcp-management-p)
-      (format nil "For a new project ask before writing, use taffish_create_project with kind=~A, then pass its project_dir as startDir. Edit through the host and verify saved files." kind)
-      "This session cannot create or build projects. Supply a draft or a reviewable patch. Do not claim files were written."))
+      (format nil "On this connection, ask for any missing authorization before writing. For a new project use taffish_create_project with kind=~A, then pass its project_dir as startDir. Edit through the host and verify saved files." kind)
+      "This connection cannot create or build projects. Supply a draft or a reviewable patch. Do not claim files were written."))
 
 (defun get-prompt (name arguments)
   (cond
@@ -107,8 +107,8 @@
               (%prompt-focus-line "Goal" (%prompt-arg-string arguments "goal"))
               (%authoring-guidance "flow")
               (if (%mcp-management-p)
-                  "If only dependency synchronization is needed, ask before using taffish_build_project. It may rewrite [dependencies] in taffish.toml and update the wrapper and snapshot. Check again afterward."
-                  "Report any required dependency synchronization."))))
+                  "For dependency synchronization, ask before using taffish_build_project unless all writes are authorized. It may rewrite [dependencies] in taffish.toml and update the wrapper and snapshot. Check again afterward."
+                  "Report any required dependency synchronization outside this connection."))))
     ((string= name "debug-taffish-project")
      (%prompt-result
       "Debug a TAFFISH project."
@@ -140,8 +140,8 @@
       "Prepare a TAFFISH project for publish."
       (format nil "Use taffish_inspect_project and taffish_check_project. Review versions, dependencies, help, license, applicable release notes and smoke metadata. Check that the intended commit includes a matching ready docs/interface.cwl. A template can pass development checks. ~A Never publish from MCP."
               (if (%mcp-management-p)
-                  "Ask before using taffish_build_project. Besides the wrapper and snapshot, it may rewrite [dependencies] in a Flow's taffish.toml."
-                  "Report any local build still required."))))
+                  "On this connection ask before using taffish_build_project unless all writes are authorized. Besides the wrapper and snapshot, it may rewrite [dependencies] in a Flow's taffish.toml."
+                  "Report any local build still required outside this connection."))))
     (t
      (%json-object
       (cons "description" "Unknown prompt")

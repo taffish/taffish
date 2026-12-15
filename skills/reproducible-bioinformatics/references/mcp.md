@@ -4,13 +4,21 @@
 
 If the host already exposes TAFFISH tools, use them directly. Check the connected server's version, mode, features and tool schemas. Its working directory and installation may differ from the terminal's. An installed executable alone tells you nothing about a host connection.
 
+In clients with several services, identify each tool by **service and name**. For example, `taffish_manage` might run in `classic` and `taffish_run` in `execute`. Verify both. A message about disabled execution or management applies to its own service. If the host hides duplicate tools, only use calls whose destination is clear.
+
+- For ordinary lookups, issue only queries on one suitable connection. If the user explicitly requires a read-only connection, verify `readonly` before proceeding. If the requirement covers the entire client, check all active connections.
+- Before relying on a [management result](local.md#requested-maintenance) for a run, compare the actual workspace, installation roots, scope and any directory overrides. Check `connection` when supplied and `taffish_get_config_paths` as needed. A custom home passed to a classic tool does not carry over.
+- On the execution service resolve the App's launcher and [interface](apps.md#resolve-the-exact-interface) again, especially after a change. If either identity is missing or differs, discard assumptions from the other service and verify the intended target independently. Keep planning, review and launch on that one live connection. Never transfer cursors, plan identifiers or approvals across services.
+- If only one service is available, complete its permitted part and name the missing capability. Do not start a more privileged process to work around a restriction.
+
 When native tools are unavailable and local access is permitted, the [launcher](../scripts/mcp.sh) starts one `taffish-mcp`. It leaves `TAFFISH_MCP_MODE` untouched and passes through stdin, stdout and stderr. It takes **no arguments**, never registers a server and never switches directories. Keep the project as the working directory. Resolve the launcher from this Skill's location, independent of the project.
 
 ## Requested client setup
 
 1. Confirm the requested client, account, scope and host. Check its own MCP help, existing entries and policy, including disabled entries. Keep setup advice read-only unless the user requests changes. Preserve unrelated settings and avoid overwriting an existing connection.
 2. For a client supporting local stdio, use its registration interface to select the trusted absolute path of the installed `taffish-mcp` executable with no arguments. Respect the user's mode choice. For a requested read-only setup use `TAFFISH_MCP_MODE=readonly` in that client's server environment. Use the intended project directory. For custom paths, match the actual `TAFFISH_USER_HOME` or the system's `TAFFISH_SYSTEM_HOME` and `TAFFISH_SYSTEM_BIN_DIR`. Never use a shared home as the user's home or request elevated privileges to connect.
-3. After reconnecting, [check the connection](#check-the-connection) **through that client**, then query `taffish_get_config_paths` for [installation scopes](local.md#shared-installations). Report registration and verified access separately. A successful script probe only verifies the script connection.
+3. For paired access, use distinct service names. Show each service’s working directory, installation roots and mode. For one project, confirm that both services use the intended workspace and installation scope. Preserve existing choices. Keep approval state and trusted configuration outside the agent's write access, including through other services. If this cannot be established, limit work to verified queries and previews. A second process and a private directory alone cannot guarantee independence.
+4. After reconnecting, [check each connection](#check-the-connection) **through that client**, then query `taffish_get_config_paths` for [installation scopes](local.md#shared-installations). Report registration and verified access separately. A successful script probe only verifies the script connection.
 
 ## Check the connection
 
@@ -33,6 +41,10 @@ Match the response IDs. Read `mode`, `execution_enabled` and `supported_protocol
 | `execute` | No management. Only consider [reviewed execution](workflows.md#reviewed-execution) when execution is enabled and independent approval is possible. |
 
 Use only the queries needed for a lookup. Tool availability grants no authority to change anything. Never set or unset the mode to gain capabilities. Stop on contradictory evidence. An older service may omit mode fields. Treat them as unknown and limit use to verified, permitted queries. If the user requires a read-only connection, proceed only with confirmed `mode=readonly`, `execution_enabled=false` and a consistent tool list. A false execution flag alone also occurs in `classic`. For an incompatible server use a compatible native client or [local CLI](local.md) only if permitted.
+
+Check `management_enabled` when available. Annotations help the client assess possible effects. A tool such as `taffish_install_app` can write even if it defaults to a preview. A client approval covers only the operation it authorizes. It cannot approve a TAFFISH run for the user.
+
+For execution questions, call `taffish_check_execution` with `{}` when listed. Report relevant issues with their `code`, `message` and `next`. Distinguish `disabled` from `blocked`. With `needs_plan`, a specific plan is needed to check the image. Even `checked` leaves the task, human decision and results unverified. Confirm host isolation separately. Use the effective resources returned by the service. If preflight is absent, report the gap and inspect the actual plan under the available contract. Never infer readiness from `execution_enabled` alone.
 
 With `SKILL_DIR` set to the absolute directory containing this Skill's `SKILL.md`, start `sh "$SKILL_DIR/scripts/mcp.sh"` and send the two lines above on stdin. Wait for both replies before sending a task request on the same connection.
 

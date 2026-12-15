@@ -141,9 +141,10 @@
     (finish-output *standard-output*)))
 
 (defun run-stdio-server ()
-  (unwind-protect
-       (loop for line = (read-line *standard-input* nil nil)
-             while line
-             unless (string= line "")
-               do (%write-response (%decode-request-line line)))
-    (%stop-plan-runs)))
+  (let ((*mcp-startup-file* (%mcp-startup-file)))
+    (unwind-protect
+         (loop for line = (read-line *standard-input* nil nil)
+               while line
+               unless (string= line "")
+                 do (%write-response (%decode-request-line line)))
+      (%stop-plan-runs))))

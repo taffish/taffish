@@ -186,19 +186,23 @@
                             "taffish://mcp/safety" "taffish://hub/install-model")
                       :test #'equal))
          (%resource-result uri "text/markdown"
-                           (format nil "~A~%~%Use tools/list for available tools in this mode. Repair is CLI-only. Do not emulate it with forced installs or uninstalls." (%mode-instructions))))
+                           (format nil "~A~%~%On this connection taffish_plan_install and taffish_plan_uninstall only preview local changes. Repair is CLI-only. Do not emulate it with forced installs or uninstalls.~A"
+                                   (%mode-instructions)
+                                   (if (%mcp-execution-enabled-p)
+                                       " Use taffish_get_plan_summary to recover the sealed review summary. The legacy taffish_run_plan stages review and can start the same task when called again after independent approval."
+                                       ""))))
         ((string= uri "taffish://mcp/help")
          (%resource-result
           uri
           "text/markdown"
           "# TAFFISH MCP Help
 
-TAFFISH MCP exposes conservative tools for AI clients.
+This connection uses classic mode. It supports local management and previews without execution.
 For offline syntax and project standards use taffish_get_help topic reference.
 Use taffish_get_app_interface for precise local usage and taffish_plan_invocation to preview.
 
 Tool groups:
-- Metadata: taffish_get_version, taffish_get_help.
+- Metadata: taffish_get_version, taffish_get_help, taffish_check_execution.
 - Compiler: taffish_validate_source, taffish_compile_source, taffish_summarize_source, and their file variants.
 - Hub: taffish_update_index, taffish_search_apps, taffish_get_app_info, taffish_list_apps, taffish_locate_app, taffish_check_outdated.
 - Hub plans: taffish_plan_install_all, taffish_plan_upgrade, and taffish_plan_prune are dry-run only.
@@ -213,7 +217,7 @@ Recommended flows:
 - Debug current project: taffish_inspect_project, taffish_check_project, then taffish_compile_project to validate arguments and generated shell without execution.
 - Understand installed options with taffish_get_app_interface. For wrapper help use taffish_summarize_app_usage. Use taffish_resolve_app for index metadata.
 - Check app arguments with taffish_get_app_interface and taffish_plan_invocation. Use taffish_compile_app_invocation only for a source preview.
-- Find/install apps: taffish_search_apps or taffish_get_app_info, then taffish_install_app with dryRun=true before any real install.
+- Find/install apps: taffish_search_apps or taffish_get_app_info, then taffish_plan_install before any real install. Use taffish_plan_uninstall to preview removal.
 - Maintain local apps: taffish_check_outdated, taffish_plan_upgrade, and taffish_plan_prune before asking the user to run CLI mutating commands.
 - Review containerized trust metadata: inspect smoke, trust, container.digest, and container.platforms when they are available. MCP does not run smoke tests.
 
@@ -232,7 +236,8 @@ Read taffish://mcp/safety before performing writes, installs, uninstalls, or ind
           "# TAFFISH MCP Tool Groups
 
 Metadata:
-- taffish_get_version: discover server and feature version metadata.
+- taffish_get_version: inspect this connection's workspace, homes, mode and embedded versions. Use includeIdentity=true for local file and receipt evidence.
+- taffish_check_execution: check prerequisites. Execution is disabled on this connection.
 - taffish_get_help: use topic reference to browse the embedded language, argument, Flow and project documentation.
 - taffish_get_app_interface: query the active description of an installed version.
 - taffish_plan_invocation: check inputs and preview an invocation without execution.
@@ -246,7 +251,7 @@ Hub and local package state:
 - taffish_update_index writes index files. Include syncInterfaceCatalog=true to synchronize the parameter catalog too.
 - taffish_search_apps, taffish_get_app_info, taffish_list_apps, taffish_locate_app are read-oriented.
 - taffish_check_outdated compares installed apps with index latest.
-- taffish_plan_install_all, taffish_plan_upgrade, and taffish_plan_prune are dry-run only package-management planners.
+- taffish_plan_install, taffish_plan_uninstall, taffish_plan_install_all, taffish_plan_upgrade and taffish_plan_prune are dry-run only package-management planners.
 - Index latest selects the online target; local version precedence does not override it. Automatic downgrade is not performed.
 - Prune requires a valid same-source installed index latest; private, newer, unknown-source and unorderable versions are protected. A skipped prune plan is not permission to delete manually.
 - taffish_install_app and taffish_uninstall_app default to dryRun=true.
@@ -277,10 +282,10 @@ System:
           "text/markdown"
           "# TAFFISH MCP Safety
 
-Default-safe behavior:
+This connection uses classic mode. No execution.
 - Compiler source/file tools never execute generated shell code.
 - App invocation compile tools never execute generated shell code.
-- Install and uninstall tools default to dryRun=true.
+- taffish_plan_install and taffish_plan_uninstall only preview changes. Install and uninstall tools default to dryRun=true.
 - Install-all, upgrade, and prune tools are exposed only as dry-run plan tools.
 - Ask before using taffish_build_project. Flow builds may rewrite [dependencies] in taffish.toml and remove stale entries before checking whether the wrapper and snapshot are up to date.
 - Project inspection and project usage tools read local project files but do not execute generated shell code.
@@ -289,7 +294,7 @@ Default-safe behavior:
 - Repair is CLI-only. Do not emulate it with forced installs, uninstalls, or manually generated manifests.
 - Publish, run, and container image build are not exposed.
 
-AI clients should ask before any tool that writes files, installs apps, uninstalls apps, downloads indexes, or modifies local TAFFISH state."))
+Ask for missing authorization before local changes. Recheck the exact installation on the execution connection after any change."))
         ((string= uri "taffish://compiler/help")
          (%resource-result
           uri
@@ -358,7 +363,7 @@ Use compiler tools to validate, summarize or compile these examples. Treat the i
           "text/markdown"
           "# TAFFISH Hub Install Model
 
-TAFFISH uses a local index to resolve app names, command aliases, and version-pinned artifact commands.
+This connection uses classic mode. TAFFISH uses a local index to resolve app names, command aliases, and version-pinned artifact commands.
 
 List modes:
 - taffish_list_apps accepts local/installed and online/index.
@@ -370,8 +375,8 @@ Recommended AI flow:
 3. Use taffish_search_apps or taffish_get_app_info to resolve app/version information.
 4. Use taffish_check_outdated for local update status.
 5. Use taffish_plan_install_all, taffish_plan_upgrade, or taffish_plan_prune for safe package-management plans.
-6. Use taffish_install_app with dryRun=true first for a specific install.
-7. Ask the user before dryRun=false or before recommending CLI --yes commands.
+6. Use taffish_plan_install or taffish_plan_uninstall for specific targets. Review dependencies, scope and paths.
+7. With explicit authorization use taffish_install_app or taffish_uninstall_app with dryRun=false. Recheck the actual installation afterward.
 
 For incomplete installation evidence, use taffish_check_environment with check=hub and optional targets. Its JSON retains full issue details even when CLI text is summarized. CLI install --repair is a separate opt-in operation, not an MCP input or permission to overwrite a private or unknown installation. For a human repair preview including historical installed versions, use taf install --all-installed --repair with the matching scope; --all --repair still selects installed index.latest only. Neither repair mode upgrades or installs missing versions.
 

@@ -95,7 +95,7 @@ protocol-only stdout 的已知例外。全局信号处理器和 SIGTERM 行为�
 | --- | --- |
 | `classic`（默认） | 保留既有本地管理工具。更新索引、创建及构建项目会写入文件。安装和卸载默认 dry-run。 |
 | `readonly` | 无。 |
-| `execute` | 设置绝对路径 `TAFFISH_MCP_RUNNER` 后提供 `taffish_run_plan` 和 `taffish_get_run_result`。管理工具仍禁用。 |
+| `execute` | `TAFFISH_MCP_RUNNER` 以绝对路径指向本程序时，可查计划摘要、送审、启动已批计划和查询回执。管理工具仍禁用。 |
 
 `taffish_update_index` 在调用方显式传入 `syncInterfaceCatalog: true` 时同步获准
 采用的参数库。此操作不改已安装的 App。需要修复时另行授权并使用 CLI。
@@ -106,11 +106,9 @@ protocol-only stdout 的已知例外。全局信号处理器和 SIGTERM 行为�
 来源。运行本地代码还需要单独启用 `TAFFISH_MCP_ALLOW_CODE=1`。申请执行前核对
 准确目标、输入、输出和限制。
 
-[内置执行器](../../../../taffish-mcp/runner.lisp)使用同一个 `taffish-mcp` 程序，
-需另行配置本机 Docker 或 Linux Podman，并固定本地镜像 ID。用返回的 `planId` 和 `requestKey` 申请审阅。用户在独立终端
-审阅冻结的程序、文件和运行策略，批准仅适用于该计划。批准后再次提交同一对标识才
-启动运行。通过 `runId` 或 `requestKey` 查询状态和产物，断开重连后也先查询。
-仅有预览或等待批准的记录时，无法证明运行成功。
+通过 `taffish_get_version` 的 `includeIdentity=true` 对照本机文件和收据。模式只描述当前连接，参见[双连接配置](usage.md#在同一对话准备和运行)。所有模式均可用 `taffish_plan_install` 和 `taffish_plan_uninstall` 预演，两个工具没有写入选项。
+
+[内置执行器](../../../../taffish-mcp/runner.lisp)使用同一个可执行文件和本机 Docker 或 Linux Podman，每份计划固定一个本地镜像。先用 `taffish_check_execution` 预检，再确认具体计划的 `executionEligible`。核对[有效资源限额](usage.md#设定资源预算)和 `taffish_get_plan_summary`。将原始 `planId` 和 `requestKey` 传给 `taffish_request_run_review` 送审。经用户在独立终端批准后，用同一对标识调用 `taffish_start_approved_run`。兼容入口 `taffish_run_plan` 仍可处理两个阶段。断开重连后先用 `taffish_get_run_result` 查回执并核对产物。
 
 编译工具仍不执行返回的 shell。工具接口始终不提供直接 `taf run`、`taf publish`、
 镜像构建和推送、任意宿主机 shell 执行。
@@ -206,7 +204,7 @@ Tool 名字统一使用稳定的 `taffish_` 前缀。名字应该足够短，方
    MCP 应先用它们生成计划，再建议用户执行有副作用的 CLI 命令。
 6. `taffish_check_environment` 复用 core doctor result，只暴露只读结构化诊断，
    不能获得 init/repair 输入。
-7. 用 `taffish_get_app_interface` 查询已安装 App 的参数，用 `taffish_plan_invocation` 预览调用。只有已配置执行器的 `execute` 会话提供 `taffish_run_plan` 和 `taffish_get_run_result`。每个符合条件的计划都须经人工单独批准后才能执行。
+7. 用 `taffish_get_app_interface` 查询已安装 App 的参数，用 `taffish_plan_invocation` 预览调用。只有配置好执行器的 `execute` 连接才提供[送审、启动和回执工具](../../../standards/zh-CN/mcp-interface-spec.md#受控执行)。每个符合条件的计划都须经人工单独批准后才能执行。
 
 错误结果应尽量使用结构化输出：
 

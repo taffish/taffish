@@ -61,9 +61,11 @@
       (error "Select a regular file in the MCP working directory."))
     file))
 
-(defun compile-isolated-invocation (kind path args &key command base-command)
+(defun compile-isolated-invocation (kind path args &key command base-command (cpus 1))
   "Compile a checked source for a fresh /work. The caller, never the model,
-supplies a frozen App path from INSTALLED-INTERFACE-VIEW."
+supplies a frozen App path from INSTALLED-INTERFACE-VIEW. CPUS reflects the
+effective isolated runtime budget, independent of host CPU detection."
+  (check-type cpus (integer 1 *))
   (let* ((project (when (eq kind :project)
                     (%invocation-workspace-file (han.path:join-path path "taffish.toml"))
                     (%read-checked-project path)))
@@ -76,7 +78,7 @@ supplies a frozen App path from INSTALLED-INTERFACE-VIEW."
          (context (list (cons :user "nobody") (cons :homedir "/tmp")
                         (cons :workdir "/work") (cons :loaddir "/work")
                         (cons :cmd (or command (getf project :command-name) "taffish"))
-                        (cons :cpus 1) (cons :argv args)))
+                        (cons :cpus cpus) (cons :argv args)))
          (bound (taffish.core:bind-taf program args context)))
     (when (search "[[taf:" source :test #'char-equal)
       (error "Nested App calls require a verified dependency runtime. Use compile preview."))

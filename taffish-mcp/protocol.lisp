@@ -239,11 +239,12 @@ Safety:
                 (cons "version" *taffish-mcp-version*)))
 
 (defun %mode-instructions ()
-  (format nil "TAFFISH MCP (~A). ~A For syntax use taffish_get_help topic reference. For installed options start with taffish_get_app_interface(target), then select returned IDs. Never invent IDs or hashes. Use taffish_plan_invocation with kind=app and typed values to check a scenario. For exact raw argv and a shell preview only, use taffish_compile_app_invocation even without an interface. Compilation is preview only. It cannot validate App options or authorize a run. Publishing, arbitrary shell and image builds are unavailable."
+  (format nil "TAFFISH MCP (~A). This connection: ~A Check taffish_get_version and tools/list per connection. Recheck workspace, scope, installation and exact version after management changes. Keep cursors and plans on the issuing connection. For syntax use taffish_get_help topic reference. For installed options start with taffish_get_app_interface(target), then select returned IDs. Never invent IDs or hashes. Use taffish_plan_invocation with kind=app and typed values to check a scenario. For exact raw argv and a shell preview only, use taffish_compile_app_invocation even without an interface. Compilation cannot validate App options or authorize a run. Publishing, arbitrary shell and image builds are unavailable."
           (%mcp-mode)
           (cond ((%mcp-execution-enabled-p)
-                 "Use taffish_run_plan to request independent human review. After approval, reuse the same keys. Check taffish_get_run_result before retrying. Management writes are disabled.")
-                ((%mcp-management-p) "No execution. Ask before changing local state.")
+                 "Management writes are disabled. Check taffish_check_execution, then executionEligible on the exact plan. Use taffish_request_run_review for independent human review and taffish_start_approved_run only after approval of that plan. Check taffish_get_run_result before retrying. Never approve for the user.")
+                ((%mcp-management-p) "No execution. Preview with taffish_plan_install or taffish_plan_uninstall. Ask before changing state unless already authorized for this action.")
+                ((equal (%mcp-mode) "execute") "No management writes or execution. Check taffish_check_execution for missing prerequisites.")
                 (t "Read-only. No writes or execution."))))
 
 (defun %initialize-result (params)

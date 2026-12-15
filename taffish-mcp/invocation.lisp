@@ -6,16 +6,12 @@
 (defvar *mcp-running* nil)
 (defvar *replay-number-tokens* nil)
 
-(defun %action-tool (name title description required properties writep)
+(defun %action-tool (name title description required properties)
   (let* ((schema (apply #'%schema-object properties))
          (tool (%tool name title description schema)))
     (setf (gethash "additionalProperties" schema) nil
           (gethash "required" schema) required
-          (gethash "outputSchema" tool) (%json-object (cons "type" "object"))
-          (gethash "annotations" tool)
-          (%json-object (cons "readOnlyHint" (not writep))
-                        (cons "destructiveHint" writep)
-                        (cons "openWorldHint" writep)))
+          (gethash "outputSchema" tool) (%json-object (cons "type" "object")))
     tool))
 
 (defun %invocation-tools ()
@@ -44,19 +40,31 @@
             (cons "args" (%schema-string-array "File/project arguments only."))
             (cons "inputs" (%schema-string-array "File/project only. Workspace files to stage read-only."))
             (cons "outputs" (%schema-string-array "File/project only. Expected files to collect from isolated scratch."))
-            (cons "stdin" (%schema-string "Declared file for file/project stdin. Never MCP stdin.")))
-      nil)
-     (%action-tool "taffish_run_plan" "Submit one sealed plan"
-                   "Stage for separate human review. After approval submit the SAME pair once. Query the receipt; never approve for the user."
-                   #("planId" "requestKey") (list id key) t)
+            (cons "stdin" (%schema-string "Declared file for file/project stdin. Never MCP stdin."))
+            (cons "resources" (%run-resource-schema))))
+     (%action-tool "taffish_check_execution" "Check execution prerequisites"
+                   "Check this connection, limits and trusted local configuration. No writes, pull, approval or launch. Always check the specific plan separately."
+                   #() nil)
+     (%action-tool "taffish_get_plan_summary" "Read a sealed plan summary"
+                   "Recover the original review summary for a current planId on this connection. This is not approval or a fresh check of the inputs."
+                   #("planId") (list id))
+     (%action-tool "taffish_request_run_review" "Request independent review"
+                   "Stage the exact plan for independent human review. Repeating this request never starts work. Show the original summary first."
+                   #("planId" "requestKey") (list id key))
+     (%action-tool "taffish_start_approved_run" "Start an independently approved plan"
+                   "Recheck and start the same independently approved plan at most once. Cannot stage a plan or grant approval. Check the receipt after disconnect."
+                   #("planId" "requestKey") (list id key))
+     (%action-tool "taffish_run_plan" "Submit one sealed plan (compatibility)"
+                   "Prefer taffish_request_run_review, then taffish_start_approved_run after human approval. This tool requests review and can start the run on retry with the same pair. Never approve for the user or poll this tool. Check taffish_get_run_result instead."
+                   #("planId" "requestKey") (list id key))
      (%action-tool "taffish_get_run_result" "Read a run receipt"
                    "Get status and artifact checks by runId or requestKey. Do not resubmit on disconnect."
-                   #() (list (cons "runId" (%schema-string)) key) nil))))
+                   #() (list (cons "runId" (%schema-string)) key)))))
 
 (defun %invocation-fields (args allowed)
   (maphash (lambda (k v)
              (unless (and (member k allowed :test #'equal)
-                          (cond ((member k '("values" "context") :test #'equal) (han.json:json-object-p v))
+                          (cond ((member k '("values" "context" "resources") :test #'equal) (han.json:json-object-p v))
                                 ((member k '("args" "inputs" "outputs") :test #'equal)
                                  (and (han.json:json-array-p v) (<= (length v) 4096)
                                       (every #'stringp v)))
@@ -75,6 +83,55 @@
                                        "expired" "cancelled") :test #'equal)
                      (equal (gethash "artifactStatus" data) "missing"))))
     (%tool-result (%compact-json data) data :is-error failed)))
+
+(defun %call-check-execution (args)
+  ;; Inspect only trusted settings of this connection. Do not try another
+  ;; daemon or select an arbitrary image from a list.
+  (%invocation-fields args nil)
+  (let* ((enabled (%mcp-execution-enabled-p))
+         (result (%json-object (cons "mode" (%mcp-mode))
+                               (cons "execution_enabled" enabled)
+                               (cons "workspace" (%compiler-work-dir))
+                               (cons "hostIsolation" "requires_host_verification")
+                               (cons "executed" nil)))
+         (issues nil) (ids nil) (checked nil))
+    (flet ((issue (code message next)
+             (push (%json-object (cons "code" code) (cons "message" (princ-to-string message))
+                                 (cons "next" next)) issues)))
+      (cond
+        ((not enabled)
+         (if (equal "execute" (%mcp-mode))
+             (issue "runner_unavailable" "The configured runner does not match this server."
+                    "Check the absolute runner path and reconnect.")
+             (issue "execution_disabled" "This connection does not offer execution."
+                    "Use preview, or ask the owner about a separate execution connection.")))
+        (t
+         (unless (%mcp-runner-current-p)
+           (issue "runner_changed" "The startup file can no longer be verified."
+                  "Check receipts, verify the installation and reconnect before planning."))
+         (setf (gethash "codeAllowed" result) (equal "1" (han.host:getenv "TAFFISH_MCP_ALLOW_CODE")))
+         (handler-case (setf (gethash "resources" result) (%run-limits))
+           (error (e) (issue "invalid_limits" e "Check TAFFISH_MCP_LIMITS in the trusted launcher.")))
+         (handler-case (%run-state)
+           (error (e) (issue "state_unavailable" e "Check private state ownership and workspace separation.")))
+         (handler-case
+             (multiple-value-bind (approved fixed) (%run-image-ids)
+               (setf ids approved (gethash "imageCount" result) (length ids)
+                     (gethash "imagePolicy" result) (if fixed "fixed" "allowlist")))
+           (error (e) (issue "invalid_images" e "Check the pinned image ID or the list of local image IDs.")))
+         (handler-case
+             (multiple-value-bind (engine name) (%run-engine)
+               (setf (gethash "engine" result) name)
+               (let ((env (%run-environment engine name)))
+                 (when (and ids (null (cdr ids)))
+                   (handler-case
+                       (progn (%run-inspect-image-id engine env (first ids)) (setf checked t))
+                     (error (e) (issue "image_unavailable" e "Verify local engine access and the pinned image."))))))
+           (error (e) (issue "engine_unavailable" e "Check the trusted local engine path and endpoint."))))))
+    (setf (gethash "status" result) (cond ((not enabled) "disabled") (issues "blocked")
+                                          (checked "checked") (t "needs_plan"))
+          (gethash "issues" result) (coerce (nreverse issues) 'vector))
+    (%action-result result)))
 
 (defun %app-preview-context (args doc values process)
   ;; Environment assumptions can illustrate constraints, never authorize,
@@ -107,8 +164,8 @@
             (taf.core:interface-default-lexemes process)))
     ctx))
 
-(defun %prepare-app (args)
-  (%invocation-fields args '("kind" "appRef" "scope" "interfaceSha256" "entry" "scenario" "values" "context"))
+(defun %prepare-app (args limits)
+  (%invocation-fields args '("kind" "appRef" "scope" "interfaceSha256" "entry" "scenario" "values" "context" "resources"))
   (unless (and (member (gethash "scope" args "user") '("user" "system") :test #'equal)
                (gethash "appRef" args) (gethash "interfaceSha256" args))
     (error "Copy appRef, scope and interfaceSha256 from taffish_get_app_interface. Stop if the description is unavailable."))
@@ -124,8 +181,11 @@
            (values (gethash "values" args (%json-object)))
            (process (when (equal "help-v1" (gethash "taffish:profile" doc))
                       (%interface-selection (gethash "$graph" doc (vector doc)) args t)))
+           ;; Freeze the same entry ID used for binding, including an
+           ;; implicit #main. Legacy previews retain the caller's selector.
+           (entry (if process (gethash "id" process) (gethash "entry" args)))
            (binding (taf.core:plan-interface-invocation
-                     doc (if process (gethash "id" process) (gethash "entry" args))
+                     doc entry
                      (gethash "scenario" args) values (%app-preview-context args doc values process)))
            (argv (getf binding :argv)))
       (unless (equal (getf binding :status) "ready")
@@ -158,7 +218,7 @@
                      (when (getf binding :collection-restriction)
                        (error "~A" (getf binding :collection-restriction)))
                      (taf.core:compile-isolated-invocation
-                      :app (getf view :main-file) params :command ref
+                      :app (getf view :main-file) params :command ref :cpus (gethash "cpus" limits)
                       :base-command (getf binding :base-command)))
                  (error (c)
                    (setf (gethash "status" summary) "preview_only"
@@ -169,6 +229,8 @@
         (values
          (append compiled
                  (list :app-ref ref :version (getf view :version) :commit (or (getf view :commit) :null)
+                       :scope (gethash "scope" args "user")
+                       :entry entry :scenario (gethash "scenario" args :null)
                        :revision (getf view :revision) :interface-sha256 (getf view :sha256)
                        :provenance-sha256 (getf view :provenance-sha256)
                        :launcher-sha256 (han.digest:sha256-file (getf view :launcher))
@@ -178,16 +240,16 @@
                        :argv (coerce pinned 'vector)))
          summary)))))
 
-(defun %prepare-code (args kind)
+(defun %prepare-code (args kind limits)
   (let* ((file-p (equal kind "file"))
          (field (if file-p "path" "startDir"))
          (path (gethash field args))
          (params (gethash "args" args #())))
-    (%invocation-fields args (list "kind" field "args" "inputs" "outputs" "stdin"))
+    (%invocation-fields args (list "kind" field "args" "inputs" "outputs" "stdin" "resources"))
     (unless (and path (or (not file-p) (%string-suffix-p ".taf" path)))
       (error "Provide the workspace ~A." field))
     (let ((compiled (taf.core:compile-isolated-invocation
-                     (if file-p :file :project) path (coerce params 'list))))
+                     (if file-p :file :project) path (coerce params 'list) :cpus (gethash "cpus" limits))))
       (values (append compiled
                       (list :argv params :inputs (gethash "inputs" args #())
                             :outputs (gethash "outputs" args #()) :stdin (gethash "stdin" args :null)))
@@ -195,17 +257,23 @@
                             (cons "notice" "Local code requires separate review. Only explicitly staged inputs are available."))))))
 
 (defun %prepare-invocation (args)
-  (let ((kind (gethash "kind" args)))
+  (let* ((kind (gethash "kind" args))
+         (requested (gethash "resources" args (%json-object)))
+         (limits (if (%mcp-execution-enabled-p)
+                     (%run-limits requested)
+                     (%run-limits requested nil))))
     (multiple-value-bind (compiled summary)
-        (cond ((equal kind "app") (%prepare-app args))
-              ((member kind '("file" "project") :test #'equal) (%prepare-code args kind))
+        (cond ((equal kind "app") (%prepare-app args limits))
+              ((member kind '("file" "project") :test #'equal) (%prepare-code args kind limits))
               ((not (nth-value 1 (gethash "kind" args)))
                (error "Missing kind. Send kind=\"app\" with appRef, kind=\"file\" with path or kind=\"project\" with startDir. Preserve the requested values."))
               (t (error "kind must be app, file or project.")))
-      (let ((plan (%mcp-json-value (list* :kind kind :compiler *taffish-mcp-version* compiled))))
+      (let ((plan (%mcp-json-value (list* :kind kind :compiler *taffish-mcp-version*
+                                         :resources limits compiled))))
         (dolist (field '("kind" "program_sha256" "source_sha256" "inputs" "outputs" "image" "backend"))
           (setf (gethash field summary) (gethash field plan)))
-        (setf (gethash "isolatedDirectory" summary) "/work"
+        (setf (gethash "resources" summary) limits
+              (gethash "isolatedDirectory" summary) "/work"
               (gethash "workspace" summary) (%compiler-work-dir)
               (gethash "status" summary) "preview_only"
               (gethash "executionEligible" summary) nil
@@ -225,18 +293,29 @@
          (id (gethash "planId" review))
          (until (+ (%run-now) 600)))
     (unless (%valid-plan-key-p id) (error "Invalid review identifier."))
-    (setf *mcp-plans*
-          (cons (list id until (gethash "digest" review) (%compact-json args)
-                      (taf.core:interface-number-lexemes (gethash "values" args)))
-                (subseq *mcp-plans* 0 (min 15 (length *mcp-plans*))))
-          (gethash "status" summary) "ready"
+    (setf (gethash "status" summary) "ready"
           (gethash "planId" summary) id
           (gethash "expires" summary) until
           (gethash "requestKey" summary) id
           (gethash "planDigest" summary) (gethash "digest" review)
           (gethash "policy" summary) (gethash "policy" review)
           (gethash "authorizationRequired" summary) t
-          (gethash "executionEligible" summary) t)))
+          (gethash "executionEligible" summary) t)
+    ;; Keep the original, bounded summary, not the source program or file
+    ;; contents. An observation of this copy never refreshes an approval.
+    (let ((copy (%json-object (cons "planId" id) (cons "planDigest" (gethash "digest" review))
+                              (cons "policy" (gethash "policy" review)) (cons "expires" until)
+                              (cons "outputPolicy" "new_private_results")
+                              (cons "authorizationRequired" t))))
+      (dolist (name '("kind" "file" "compiler" "app_ref" "scope" "version" "entry" "scenario"
+                      "commit" "revision" "interface_sha256" "provenance_sha256" "argv"
+                      "source_sha256" "program_sha256" "manifest_sha256" "outputs" "stdin" "image"))
+        (when (nth-value 1 (gethash name plan)) (setf (gethash name copy) (gethash name plan))))
+      (setf *mcp-plans*
+            (cons (list id until (gethash "digest" review) (%compact-json args)
+                        (taf.core:interface-number-lexemes (gethash "values" args))
+                        (%compact-json copy))
+                  (subseq *mcp-plans* 0 (min 15 (length *mcp-plans*))))))))
 
 (defun %call-plan-invocation (args)
   (%action-result
@@ -251,6 +330,16 @@
 (defun %check-run-key (key)
   (unless (%valid-plan-key-p key) (error "Use the exact key issued with the plan."))
   key)
+
+(defun %current-plan (id)
+  (let ((record (assoc (%check-run-key id) *mcp-plans* :test #'equal)))
+    (unless (and record (< (%run-now) (second record)))
+      (error "Plan expired or belongs to a different session. Query its receipt before re-planning."))
+    record))
+
+(defun %call-get-plan-summary (args)
+  (%invocation-fields args '("planId"))
+  (%action-result (taf.core:parse-unique-json (sixth (%current-plan (gethash "planId" args))))))
 
 (defun %call-run-result (args)
   (%invocation-fields args '("runId" "requestKey"))
@@ -267,14 +356,18 @@
       (setf *mcp-running* nil)))
   *mcp-running*)
 
-(defun %call-run-plan (args)
+(defun %call-run-plan (args &optional (intent :submit))
   (%invocation-fields args '("planId" "requestKey"))
   (let* ((id (%check-run-key (gethash "planId" args)))
-         (record (assoc id *mcp-plans* :test #'equal)))
+         (record (%current-plan id)))
     (unless (equal id (gethash "requestKey" args))
       (error "Request key does not belong to this plan."))
-    (unless (and record (< (%run-now) (second record)))
-      (error "Plan expired or belongs to a different session. Query its receipt before re-planning."))
+    (let ((prior (%runner-rpc "existing" :key id)))
+      (when (and prior (or (eq intent :review)
+                           (not (equal "awaiting_approval" (gethash "executionStatus" prior)))))
+        (return-from %call-run-plan (%action-result prior)))
+      (when (and (eq intent :start) (not prior))
+        (error "No pending review. Request independent review first.")))
     (when (and (%active-plan) (not (equal id (cdr *mcp-running*))))
       (error "Another plan is active. Query its receipt before submitting more work."))
     (let* ((*replay-number-tokens* (fifth record))
@@ -282,13 +375,15 @@
                    (%prepare-invocation (taf.core:parse-unique-json (fourth record))))))
       (unless (gethash "program" plan) (error "The plan is no longer eligible."))
       (let ((receipt (%runner-rpc
-                      "submit" :data (%json-object (cons "planId" id)
+                      (ecase intent (:submit "submit") (:review "review") (:start "start"))
+                      :data (%json-object (cons "planId" id)
                                                   (cons "expires" (second record))
                                                   (cons "digest" (third record))
                                                   (cons "plan" plan)))))
         (when (and (not *mcp-running*) (equal "running" (gethash "executionStatus" receipt)))
           (setf *mcp-running* (cons *mcp-request-id* id)))
-        (when (equal "awaiting_approval" (gethash "executionStatus" receipt))
+        (when (and (equal "awaiting_approval" (gethash "executionStatus" receipt))
+                   (not (equal "approved" (gethash "approvalStatus" receipt))))
           (setf (gethash "next" receipt)
                 "A human must review the pending plan independently. Never approve it for the user."))
         (%action-result receipt)))))

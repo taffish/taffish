@@ -49,6 +49,37 @@
 
 模式由启动环境决定。无法识别的值按只读处理。切回 `readonly` 并重连即可关闭运行。工作目录由 MCP 进程启动时确定，普通文件读取工具仍沿用自己的权限边界。
 
+## 在同一对话准备和运行
+
+已获准在本机工作时，可先用 `taffish_plan_install` 和 `taffish_plan_uninstall` 预演单个或多个目标。这两个工具在所有模式下都可用，不接收 `dryRun`。单个 App 用 `target`，列表用 `targets`，二者只能选一个。仅在锁定单个目标的版本时传 `version`，其余情况省略。要分别锁定多个 App 的版本，请逐个预演。目标和版本不能留空或只填空白。布尔选项用 JSON 布尔值，例如 `"force": false`。需要写入时，核对范围、实际选中的版本和[安装影响](../../../standards/zh-CN/mcp-interface-spec.md#安装与卸载预演)，再由已获授权的 `classic` 连接处理。纯查询任务只需一条连接。
+
+支持多服务的客户端可为同一工作目录配置两条独立连接。以下是使用 `mcpServers` 格式的示例。先阅读[运行条件](#仅在需要时启用本地执行)，替换所有路径和镜像 ID，并在宿主侧隔离权限。两个服务名本身不能保护审批目录。若助手或管理连接能改写审批记录、受信程序或策略，请勿启用运行连接。要求只读时仅接入 `readonly`。
+
+```json
+{
+  "mcpServers": {
+    "taffish_manage": {
+      "command": "/absolute/trusted/taffish-mcp",
+      "env": {"TAFFISH_MCP_MODE": "classic"}
+    },
+    "taffish_run": {
+      "command": "/absolute/trusted/taffish-mcp",
+      "env": {
+        "TAFFISH_MCP_MODE": "execute",
+        "TAFFISH_MCP_RUNNER": "/absolute/trusted/taffish-mcp",
+        "TAFFISH_MCP_STATE": "/absolute/private/taffish-review",
+        "TAFFISH_MCP_ENGINE": "/absolute/path/to/docker",
+        "TAFFISH_MCP_IMAGE": "REPLACE_WITH_64_HEX_IMAGE_ID"
+      }
+    }
+  }
+}
+```
+
+1. 分别调用 `taffish_get_version` 和 `tools/list`。用服务名和工具名一起路由。核对 `connection` 中的工作区、安装范围和实际目录。安装后或两边证据不一致时，在运行连接上重新定位、核对精确版本并查询接口。游标和计划标识只用于签发它们的进程。
+2. 在 `taffish_run` 上调用 `taffish_check_execution`，查看 `status` 和 `issues`。按每项的 `next` 处理缺失条件。`checked` 只表明已完成基础检查，`needs_plan` 表示需结合具体声明核对镜像。两者都要继续检查计划。
+3. 向同一运行连接提交计划、申请审阅并查回执。只支持单服务时沿用单连接配置。缺少管理或执行能力时说明限制，切换后重新核对身份并重新规划。不要借其他入口绕过拒绝。
+
 ## 三种用法
 
 1. **已安装 App**。可以问“只查我安装的这个版本，说明这个用法需要什么输入、会输出到哪里，先不运行”。根据任务选择工具。
@@ -77,7 +108,7 @@
    描述较长时按[分页规则](README.md#已安装-app-的-interface)继续查询。仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
 
 2. **一次性脚本**。通过 `taffish_get_help` 查询 `reference` 目录，再按需查 `language`、`arguments`、`shell`。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
-3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时切换到单独的 `execute` 会话，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
+3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时使用独立的 `execute` 连接，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
 
 ```text
 <taffish>
@@ -118,9 +149,7 @@ cat 'demo reads.txt' > summary.txt
 
 先在工作区以外新建仅本人可访问的状态目录。将以下变量配置到客户端启动环境。路径为示意，状态目录须用真实绝对路径，镜像使用本机检查得到的完整镜像 ID。选择一个有 `/bin/sh`、`ln`、`wc`、`cat` 的本地镜像。镜像、引擎和 PATH 由维护者控制，不能由项目提供。
 
-执行器拒绝 `Config.Volumes` 非空的镜像。若计划声明了镜像引用，该引用须在本机解析到
-`TAFFISH_MCP_IMAGE` 指定的 ID，且镜像的 `Config.Entrypoint` 必须为空或未设置。
-若计划没有声明镜像引用，执行器直接使用配置的镜像 ID。两种方式都以 `/bin/sh` 启动。
+执行器检查本机镜像的 `Config`，拒绝隐式卷。显式声明的镜像须解析到获准的完整 ID，且 `Config.Entrypoint` 为空或未设置。可设置单一 `TAFFISH_MCP_IMAGE`，或用 `TAFFISH_MCP_IMAGES` 列出 1–64 个以英文逗号分隔、不重复的完整小写十六进制 ID（可带 `sha256:` 前缀）。两者互斥。没有声明镜像时必须使用单一固定 ID。每份计划只用一个镜像，以 `/bin/sh` 启动。标签指向改变后须重新规划，即使新 ID 也在名单里。
 
 ```sh
 export TAFFISH_MCP_MODE=execute
@@ -133,16 +162,36 @@ mkdir -m 700 "$TAFFISH_MCP_STATE"
 
 通过 App 接口送审需要 `help-v1` 且入口为 `dispatch=program`。`host` 和 `flow` 入口仅供预览。默认只允许来源提交确定、声明单一匹配镜像的已安装工具送审。自编文件（包括上面的 `demo.taf`）、本地项目（`kind=project`）、已安装 Flow 包中的合格程序入口，以及无来源提交或无镜像声明的 App 还需在启动时设置 `TAFFISH_MCP_ALLOW_CODE=1`。这个开关不解除入口、绑定或审批限制。计划受限时先读 `restriction` 或 `diagnostics`，不要改用宿主 shell 绕过。
 
-1. 检查计划和输入。`executionEligible=true` 才可申请。首次 `taffish_run_plan` 只传服务签发的 `planId`、`requestKey`，得到 `awaiting_approval`。保留会话，最多保留最近 16 个计划，每个自签发起有效 10 分钟。
+1. 在运行连接上用 `taffish_plan_invocation` 规划。确认 `executionEligible=true` 后，用 `planId` 调用 `taffish_get_plan_summary`，核对版本、参数、输入摘要、输出、镜像、有效资源和截止时间。只把原样的 `planId` 和 `requestKey` 传给 `taffish_request_run_review`。重复送审不会启动任务。保持连接，服务仅保留最近 16 份计划，每份从签发起有效十分钟。
 2. **由用户本人**在同一工作目录的独立终端设置同一 `TAFFISH_MCP_STATE` 和 `TAFFISH_MCP_RUNNER`，核对 ID 后运行以下命令。检查完整程序、输入摘要、镜像、输出和权限，确认无误才按提示键入摘要前缀。拒绝时输入其他内容并回车。禁止将此步骤交给模型或放进自动化。
 
 ```sh
 "$TAFFISH_MCP_RUNNER" approve REPLACE_WITH_PLAN_ID
 ```
 
-3. 通过后再次提交相同两项标识。输入、源码或策略变化时重新规划。用 `taffish_get_run_result` 按 `runId` 或 `requestKey` 查回执。执行中保持连接，断开时服务会尝试取消，重连先查回执。`unknown` 时核实容器和进程已停止再由维护者处理状态，禁止自动重跑。
-4. 分别核对 `executionStatus`、`exitCode`、`artifactStatus`。`resultDirectory` 中的 `.stdout` 与显式输出有长度和 SHA-256，`stderrPath` 指向诊断文件。退出零仍可能缺文件。空文件可以是有效结果。产物收集仅验证已声明的文件，不判断结果的业务正确性。状态目录留有源码、参数、日志和结果，由用户在确认结束、导出和留证后清理。
+3. 在原连接用 `requestKey` 调用 `taffish_get_run_result`。若 `executionStatus=awaiting_approval`，查看 `approvalStatus`。值为 `pending` 时请等待。值为 `approved` 时，把同一对标识传给 `taffish_start_approved_run`。同一计划最多启动一次。旧客户端可沿用 `taffish_run_plan`，首次送审，获批后再次调用可启动。输入、源码或策略变化时重新规划。按 `runId` 或 `requestKey` 查回执。切勿用旧的启动工具轮询。执行中保持连接，断开时服务会尝试取消，重连先查回执。`unknown` 时核实容器和进程已停止再由维护者处理状态，禁止自动重跑。
+4. 分别核对 `executionStatus`、`exitCode`、`artifactStatus`。`resultDirectory` 中的 `.stdout` 与显式输出有长度和 SHA-256，`stderrPath` 指向诊断文件。退出零仍可能缺文件。空文件可以是有效结果。产物收集仅验证已声明的文件，不判断结果的业务正确性。状态目录留有源码、参数、日志和结果。
 
-首版每个状态目录同时运行一项。只支持独立的 `/work`、单镜像或简单 shell 片段，无网络、不拉镜像、不挂载宿主项目或 home。输入副本只读。限时 60 秒、1 CPU、512 MiB 内存、64 个进程，工作区 64 MiB。输入输出合计最多 32 个简单的非隐藏 ASCII 文件名，忽略大小写后也不能重复；单个输入最多 8 MiB，总输入 32 MiB，回传的输出和诊断共用 8 MiB 预算（含封装）。不支持依赖目录树、任意挂载、嵌套容器、动态多文件收集或 Apptainer 执行。CLI 原有语义不变。
+**保留最近一次运行的回执。** 即使任务已经完成，下次启动仍要核对 `active.json` 指向的回执。单独删除它所在的任务目录可能导致后续任务无法启动。需要更换状态目录时，先确认没有等待审批、运行中或状态未知的任务。停止使用该目录的所有服务，将整个目录归档，再启用新的私有目录。归档也应仅本人可访问。
+
+每个状态目录同时运行一项。独立的 `/work` 仅支持单镜像或简单 shell 片段，禁用网络、镜像拉取和宿主项目或家目录挂载。输入副本只读。输入和输出文件名限 1–128 个字符，忽略大小写后也不能重复。首字符为 ASCII 字母、数字或下划线，后续还允许空格、点、加号和连字符。输入须为硬链接数为 1 的普通文件，不接受符号链接。目录树、任意挂载、嵌套容器、动态多文件收集和 Apptainer 执行仍不支持。CLI 原有语义不变。
+
+### 设定资源预算
+
+受信启动环境可用 `TAFFISH_MCP_LIMITS` 指定 JSON 对象，例如 `{"cpus":4,"memoryMiB":2048,"timeout":300}`。JSON 最长 1024 个字符，不得有重复键。未设置的字段沿用默认值。调用 `taffish_plan_invocation` 时可用 `resources` 收紧其中的限额，例如 `{"cpus":2}`。只有正整数有效，超限或未知字段会报错。实际可用资源还取决于本机和引擎。普通 CLI 编译不受影响。
+
+| 字段 | 默认值 | 允许配置的范围 |
+| --- | ---: | ---: |
+| `cpus` | 1 | 1–16 |
+| `memoryMiB` | 512 | 64–16384 |
+| `pids` | 64 | 8–512 |
+| `timeout` | 60 | 1–3600 |
+| `scratchMiB` | 64 | 1–4096 |
+| `maxFiles` | 32 | 1–256 |
+| `inputMiB` | 8 | 1–64 |
+| `totalInputMiB` | 32 | 1–512 |
+| `outputMiB` | 8 | 1–64 |
+
+`timeout` 以秒为单位，`scratchMiB` 限制工作目录，`maxFiles` 为输入和输出文件总数。`inputMiB` 和 `totalInputMiB` 分别限制单个输入和全部输入。`outputMiB` 包括标准输出、声明的产物、诊断和传输封装。
 
 参见[接口契约](../../../standards/zh-CN/mcp-interface-spec.md)、[开发说明](README.md)和 TAFFISH 提供的可选 Skill [Reproducible Bioinformatics](../../../../skills/reproducible-bioinformatics/SKILL.md)。
