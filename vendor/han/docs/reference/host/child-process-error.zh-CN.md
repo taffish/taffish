@@ -16,6 +16,8 @@ han.host:child-process-error → condition type
 
 [进程监管](../../user/process.zh-CN.md)
 
+x86-64 Linux 上，如果系统加载器拒绝内嵌模块，操作为 `:launcher`，errno 可能为 nil。此时目标尚未启动。[运行要求](../../upgrade-0.5.zh-CN.md)
+
 ## 示例
 
 检查相对路径。

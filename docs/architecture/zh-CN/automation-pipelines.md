@@ -1,29 +1,26 @@
 # 自动化流水线架构
 
-本页记录 TAFFISH 生态中几个自动化如何分工：app 仓库构建容器镜像，`taffish-index` 扫描组织并生成静态索引，Web Hub 展示索引，Gitee 只作为仓库镜像和访问优化层，`hubctl` 负责维护者侧的 upstream 监测。
+各 App 仓库负责构建所需的容器镜像。`taffish-index` 检查发行版，为 `taf` 和 Web Hub
+发布静态索引。Gitee 提供仓库镜像。维护者在本地用 `hubctl` 审查更新。
 
-这里描述的是系统链路，不替代具体 workflow 文件、`taffish.toml` 规范或 index schema。字段细节仍以 standards 文档为准。
+本页说明各组件如何配合。具体字段和选项见相应工作流、[项目规范](../../standards/zh-CN/taffish-project-spec.md)
+和[索引规范](../../standards/zh-CN/hub-index-spec.md)。
 
 ## 当前状态
 
-从 TAFFISH 主项目和隔壁 `taffish-hub` 的当前实现看，自动化状态可以分为三类：
-
-| 类别 | 当前状态 | 说明 |
+| 任务 | 负责方 | 触发方式和结果 |
 | --- | --- | --- |
-| app 镜像 workflow | TAFFISH 端已具备生成能力 | `taf new --docker` 会生成 `.github/workflows/build-image.yml`，由每个 app 仓库自己运行。 |
-| index 生成 workflow | `taffish-index` 已有实现 | `.github/workflows/build-index.yml` 支持手动触发和每日定时扫描 `taffish` 组织。 |
-| maintainer upstream 检测 | `taffish-hub` 已有本地工具 | `hubctl check --all` 生成 `update/updates.md`，只报告 upstream 版本变化。 |
+| App 镜像 | 各 App 仓库 | `taf new NAME --tool --docker` 生成 `.github/workflows/build-image.yml`。推送版本标签或手动触发即可启动构建。 |
+| 索引 | `taffish-index` | 定时检查或手动请求可启动更新。只有聚合任务有权发布变更。 |
+| 更新审查 | Hub 维护者 | `hubctl` 检查上游来源并协助维护队列。全量检查可能改变队列记录。 |
 
-自动化是有意拆分的：`hubctl` 自动发现 upstream 更新，而 app 迁移或精修、生物学审查、
-测试判断、release 批准和归档快照仍由维护者把关。维护者发布所需源码与 tag 后，每个 app
-仓库的 GitHub Actions 可以自动构建容器镜像，`taffish-index` 也可以自动重建公开 index。
-文档必须区分这些仓库自动化任务和触发、批准它们的人类判断。
+维护者负责审查迁移、许可证、测试结果和科学有效性，决定是否发布并归档源码。
 
 ## 总体数据流
 
 ```mermaid
 flowchart TD
-    A["maintainer<br/>taf new / edit / taf check"] --> B["taf publish<br/>commit + tag + push"]
+    A["maintainer<br/>taf new / edit / taf check"] --> B["taf publish --yes<br/>commit + tag + push"]
     B --> C["taffish/&lt;app&gt;<br/>canonical app repository"]
     C --> D["app image workflow<br/>build-image.yml"]
     D --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
@@ -33,10 +30,10 @@ flowchart TD
     G --> I["taffish.github.io<br/>Web Hub"]
     C --> J["Gitee mirror<br/>taffish-org/&lt;app&gt;"]
     G --> K["Gitee mirror<br/>taffish-org/taffish-index"]
-    L["hubctl check --all<br/>upstream monitor"] --> M["update/updates.md<br/>maintainer queue"]
+    L["hubctl<br/>update review"] --> M["update/updates.md<br/>maintainer queue"]
 ```
 
-核心原则是：每条自动化只负责自己的产物，不跨层修改其他仓库。
+箭头表示数据依赖。推送 App 标签不会直接触发索引更新。
 
 ## 自动化一：app 镜像发布
 
@@ -51,7 +48,7 @@ taffish/<app>/
   .github/workflows/build-image.yml
 ```
 
-TAFFISH 当前的 `taf new --docker` 会生成这个 workflow。它的基本行为是：
+将 `NAME` 换成 App 名称，运行 `taf new NAME --tool --docker`。生成的工作流按以下步骤构建镜像。
 
 1. 在 push tag `v*` 或手动 `workflow_dispatch` 时运行。
 2. checkout 触发 workflow 的 ref；手动恢复时也可以显式传入 `source_ref`。
@@ -104,93 +101,40 @@ app workflow 不应做这些事：
 TAFFISH 升级不会自动改写已经提交到现有 app 仓库的 workflow。已有 app 迁移到新版生成
 workflow，必须作为独立、经过审查的维护变更处理。
 
-如果未来增加“app 发布完成后立即触发 index rebuild”，应把触发点放在镜像 workflow 成功之后，而不是 tag push 之后立即触发。否则 index 可能先记录了一个容器化 app，而 GHCR 镜像还没有构建成功或还不是 public。
-
 ## 自动化二：index 扫描与生成
 
-`taffish-index` 是静态索引仓库。它的 workflow 位置是：
+[索引工作流](https://github.com/taffish/taffish-index/blob/main/.github/workflows/build-index.yml)
+每 **4 小时**检查一次。计时从 `main` 上最近一次修改 `index/reports/latest.json`
+的提交开始。如果距该次发布不足 **20 小时**，定时任务会跳过 App 处理和参数库校验。
+因此，工作流成功也可能没有更新索引。
 
-```text
-taffish-index/.github/workflows/build-index.yml
-```
+手动运行不受时间间隔限制。保留默认值即可进行常规更新，也可选择下列互斥选项中的一项。
 
-当前触发方式：
+| 输入 | 作用 |
+| --- | --- |
+| `catalog_only=true` | 仅校验参数库，跳过 App 扫描和索引发布。校验本身不会更新参数库指针。 |
+| `backfill_limit` | 填写 1–50，限制本批次为补齐检查证据而额外选取的历史版本数。 |
+| `retry_failed=true` | 仅重试与当前输入精确匹配的失败或未检查记录。 |
 
-```yaml
-on:
-  workflow_dispatch:
-    inputs:
-      include_default_branch:
-        type: boolean
-        default: false
-  schedule:
-    - cron: "17 1 * * *"
-```
+生产工作流通过 `scripts/index-phase.lisp` 分四个阶段构建索引。
 
-也就是手动触发和每日定时触发。当前 workflow 使用：
+1. `plan` 扫描 `taffish` 组织中的不可变发行标签。默认分支快照不进入正式索引。
+2. `inspect` 按计划核对已发布容器镜像的摘要和平台。
+3. `smoke` 分别记录 Docker、Podman 和 Apptainer 的检查结果。镜像由 App 仓库提供。
+4. `aggregate` 汇总并校验结果。只有该任务获得 `contents: write` 权限，可将 `index/` 下的改动提交并推送到 `main`。
 
-```yaml
-permissions:
-  contents: write
+计划没有容器任务时，规划任务会生成空结果，工作流仍会校验聚合产物。
+完整流程见[索引仓库说明](https://github.com/taffish/taffish-index/blob/main/README.cn.md)。
 
-concurrency:
-  group: taffish-index
-  cancel-in-progress: false
-```
-
-核心命令：
-
-```sh
-sbcl --script scripts/build-index.lisp -- --org "taffish" --output index
-```
-
-workflow 会：
-
-1. checkout `taffish-index`。
-2. 安装 SBCL。
-3. 扫描 `taffish` GitHub organization。
-4. 读取每个候选 app 仓库的 `taffish.toml`、`docs/help.md` 和 release tag。
-5. 生成 `index/index.json`、`index/packages/<package>.json` 和 `index/commands/<command>.json`。
-6. 如果 `index/` 发生变化，自动 commit 并 push。
-
-token 规则：
-
-```text
-TAFFISH_BOT_TOKEN -> 优先使用
-GITHUB_TOKEN      -> 没有 bot token 时回退
-```
-
-index builder 的责任是发现、校验和记录 app 元数据。它不构建镜像，也不替 app 发布 release。
-它可以把 `[meta]`、`[upstream]`、`[container].image`、镜像 digest/platform 元数据和
-`[smoke]` 结果写入 index，但镜像本身必须由 app 仓库 workflow 负责发布。
-
-对于 release tag 记录，index builder 还应把解析出的源码 commit 记录为
-`source.commit`。`taf install` 会使用该字段在构建安装 command 前校验 resolved
-source，因此 mirror 和 source rewrite 不会削弱源码可追踪性。
-
-默认情况下，index 应优先索引 release tag。默认分支 snapshot 只适合开发和调试，应通过手动触发的 `include_default_branch` 显式打开。
+索引记录每个发行标签对应的源码提交。存在 `source.commit` 时，`taf install` 会在构建命令前
+核对实际取得的源码提交。从镜像仓库获取源码时也会做这项检查。
 
 ## 自动化三：Web Hub 展示
 
 `taffish.github.io` 是展示层。它消费 `taffish-index` 的静态 JSON，为用户提供搜索、筛选、详情页和安装命令。
 
-如果 Web Hub 是纯静态前端，并在浏览器中直接读取：
-
-```text
-https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
-```
-
-那么 index 更新后不一定需要重新部署网页。网页只需要在运行时读取最新 index。
-
-如果未来 Web Hub 改成静态预渲染站点，则可以增加第三条 GitHub Actions：
-
-1. `taffish-index` 更新后触发。
-2. checkout `taffish.github.io`。
-3. 读取 index。
-4. 生成静态页面。
-5. 部署 GitHub Pages。
-
-这条流水线即使失败，也不应影响 `taf update` 和 `taf install`，因为 CLI 的机器可读入口是 `taffish-index`，不是网页。
+浏览器在访问时读取索引。常规索引更新无需重新部署网站。实时请求失败时，网页可能显示缓存副本和警告。
+复制安装命令前，请核对所选版本和同步状态。CLI 通过 `taf update` 维护自己的缓存，使用时无需访问网页。
 
 ## 自动化四：Gitee 镜像同步
 
@@ -226,41 +170,29 @@ GitHub Actions workflow 文件即使被镜像到 Gitee，也不意味着 Gitee �
 
 ## 维护者自动化：hubctl
 
-`hubctl` 是 `taffish-hub` 中的维护者侧工具。它不是用户侧 CLI，也不是 app 仓库 workflow。
+Hub 维护者用 `hubctl` 检查上游来源，管理 `update/updates.md`。
+全量检查 `hubctl check --all` 可以写入队列。支持发布核对的版本还可记录已登记候选的核对结果。
+仅凭条目已关闭，无法确认 App 已经发布。
 
-`taffish-hub` 工作区的整体目录和维护者数据流见 [taffish-hub 架构](taffish-hub-architecture.md)。
-
-当前它只做一件自动化工作：
+在 **Hub 工作区根目录** 使用本地构建的程序预览单个 App 时，将示例路径换成目标项目目录。
 
 ```sh
-hubctl/target/hubctl check --all
+hubctl/target/hubctl check --app-root repos/apps/bio/tools/augustus --no-write
 ```
 
-它递归扫描 `repos/apps/` 下的 taf-app，读取 `[upstream]`，用 `git ls-remote` 检查上游 GitHub tags，并把待处理项写入：
-
-```text
-update/updates.md
-```
-
-`hubctl` 明确不做这些事：
-
-1. 不编辑 taf-app 项目。
-2. 不构建 Docker 镜像。
-3. 不发布 GitHub 仓库。
-4. 不创建 app release。
-5. 不归档 release snapshot。
-
-这很重要：upstream 版本发现可以半自动化，但生信 app 的迁移、参数校验、许可证检查、引用信息、镜像构建和复现实测仍需要维护者判断。
+进入该 App 目录后，如果 `hubctl` 已加入 `PATH`，可直接运行 `hubctl check --no-write`。
+详见 [Hub 工作区和队列](taffish-hub-architecture.md)及所用版本附带的 `hubctl/README.md`。
+App 变更仍需维护者审查并另行发布。
 
 ## 推荐触发矩阵
 
 | 自动化 | 所在仓库 | 触发方式 | 写入对象 | 失败影响 |
 | --- | --- | --- | --- | --- |
 | app image build | `taffish/<app>` | tag push `v*` / 手动 | GHCR package | 影响该 app 的容器运行。 |
-| index build | `taffish/taffish-index` | 每日定时 / 手动 | `index/` JSON 文件 | 影响 app 发现、搜索和安装元数据更新。 |
-| Web Hub deploy | `taffish.github.io` | 可选，index 更新或手动 | GitHub Pages | 只影响网页展示。 |
+| index build | `taffish/taffish-index` | 定时检查更新间隔或手动触发 | `index/` JSON 文件 | 影响 app 发现、搜索和安装元数据更新。 |
+| Web Hub deploy | `taffish.github.io` | 站点文件变化或手动触发 | GitHub Pages | 只影响网页展示。 |
 | Gitee mirror sync | 镜像维护流水线 | 定时或手动 | `gitee.com/taffish-org/*` | 只影响中国镜像访问路径。 |
-| upstream check | 本地 `taffish-hub` | 定时或手动 | `update/updates.md` | 只影响维护者更新队列。 |
+| 更新审查 | 本地 `taffish-hub` | 维护者发起 | `update/updates.md` | 只影响维护者更新队列。 |
 
 ## 为什么要拆成多条自动化
 
@@ -278,26 +210,24 @@ update/updates.md
 
 正式发布一个容器化 app 时，建议顺序是：
 
-1. 本地完成 `taf check`、`taf build --all` 和必要的科学有效性检查。
+1. 本地完成 `taf check` 和必要的科学有效性检查。用 `taf build --all` 构建本地命令和镜像，再分别测试。发布命令本身无需预先生成构建产物。
 2. 使用 `taf publish --release --dry-run` 查看发布计划。
-3. 使用 `taf publish --release --yes` 推送 commit、tag 和 GitHub Release。
+3. 使用 `taf publish --release --yes` 推送提交和标签，并创建 GitHub Release。
 4. 等待 app 仓库的 `build-image.yml` 完成，并确认 GHCR package 是 public。
-5. 手动运行或等待 `taffish-index` 的 `build-index.yml`；容器化 app 应通过声明的 `[smoke]`。
-6. 用 `taf update` 和 `taf install <app>` 从 index 路径验证用户侧安装。
-7. 同步 Gitee mirror，并用 China profile 验证 `taf update` / `taf install`。
+5. 手动触发或等待 `taffish-index` 的 `build-index.yml` 执行常规更新。按完整版本核对收录结果和 `[smoke]` 检查记录。
+6. 运行 `taf update` 和 `taf install <app> <version-id>` 并核对来源提交。再用带版本的命令运行最小示例，检查输出和退出状态。
+7. 同步 Gitee 镜像，另用测试 home 和 China profile 验证同一版本的安装。
 
-如果未来需要更快的用户可见性，可以在第 4 步成功后让 app workflow 触发 `taffish-index` 的 rebuild。这个增强应作为可选事件驱动优化，而不是替代每日定时扫描。
-
-完整 app 发布状态、人工检查点和失败恢复见 [app 发布生命周期](app-release-lifecycle.md)。
+完整的 App 发布状态、人工检查点和失败恢复步骤见 [App 发布生命周期](app-release-lifecycle.md)。
 
 ## 维护检查清单
 
 修改自动化体系时，应检查：
 
-1. `taf new --docker` 生成的 workflow 是否仍读取 `[container]` 字段。
+1. `taf new NAME --tool --docker` 生成的 workflow 是否仍读取 `[container]` 字段。
 2. app image tag 是否仍等于 `<version>-r<release>`。
-3. `taf publish` 是否仍生成 `v<version>-r<release>` tag。
+3. `taf publish --yes` 是否仍确保存在对应的 `v<version>-r<release>` tag。
 4. `taffish-index` 是否仍扫描 GitHub `taffish` 组织。
 5. `taffish-index` 是否仍只写静态 JSON，不构建镜像。
 6. Gitee mirror 是否仍保留 canonical GitHub 身份。
-7. `hubctl` 是否仍只是 upstream 检测和维护队列，不自动修改 app。
+7. `hubctl` 的检查是否保留 App 源码和已发布版本的原状。

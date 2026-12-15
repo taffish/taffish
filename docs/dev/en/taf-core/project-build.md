@@ -58,6 +58,9 @@ Command-wrapper build computes a stable SHA-256 identity over `taffish.toml`,
 also computes the exact wrapper digest. A second build is reported as
 `up-to-date` and does not rewrite the wrapper or snapshot only when the wrapper,
 snapshot, executable bit, and `.taf-build.json` all match.
+For Flows, the build synchronizes `[dependencies]` in the project's `taffish.toml`
+before computing that digest. Even an `up-to-date` result can therefore follow
+a write to that file.
 
 Missing or corrupt manifests, changed source, missing artifacts, or extra
 snapshot files/directories cause one exact rebuild. This includes abnormal
@@ -96,7 +99,7 @@ The wrapper records runtime history to JSONL, asynchronously by default. Environ
 | --- | --- |
 | `TAFFISH` | Path to the matching `taffish` executable for compilation and runtime history. |
 | `TAF_HISTORY_MODE` | `async` (default), `sync`, or `off`. `0` also disables recording. |
-| `TAF_HISTORY_FILE` | Specify history file. |
+| `TAF_HISTORY_FILE` | Redirect wrapper events to this file. `taf history` still reads the default file. |
 | `TAFFISH_USER_HOME` | Default history home. |
 
 The async branch redirects the background subshell's standard streams before calling
@@ -119,9 +122,9 @@ Backend selection:
 2. Available Docker in the system.
 3. Available Podman in the system.
 
-The build command is roughly:
+The following Docker example shows the argument order. Angle brackets mark placeholders.
 
-```sh
+```text
 docker build -t <image> -f <dockerfile> <root>
 ```
 
@@ -141,8 +144,9 @@ When changing build, check:
 3. Whether the snapshot contains all files required at runtime.
 4. Whether flow dependency sync remains consistent with `project-check` rules.
 5. Whether the container image tag still matches `[package].version/release`.
-6. Whether repeated command builds remain write-free and failed replacement
-   preserves the last valid artifact.
+6. Whether an `up-to-date` command build leaves the wrapper and snapshot
+   unchanged after Flow dependency synchronization, and whether a failed
+   replacement preserves the last valid pair.
 
 ## Operation Status
 

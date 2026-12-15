@@ -2069,6 +2069,24 @@ echo after"))
            :verbose nil)))
        t))))
 
+(deftest test-taf-hub-lookup-damaged-custom-command ()
+  (with-taf-hub-temp-dir (home)
+    (let* ((dir (han.path:join-path home "apps/demo/v1-r1/"))
+           (receipt (han.path:join-path dir "install.json"))
+           (wrapper (han.path:join-path dir "source/target/taf-custom-vv1-r1")))
+      (flet ((reason (name &optional version)
+               (getf (taf.core:installed-interface-view name :version version :user-home home)
+                     :reason)))
+        (%taf-hub-write-string (han.path:join-path home "bin/taf-custom") "unowned")
+        (check-equal "not-installed" (reason "taf-custom"))
+        (%taf-hub-write-string wrapper "wrapper name only")
+        (check-equal "installation" (reason "taf-custom-vv1-r1"))
+        (%taf-hub-write-string receipt "{")
+        (check-equal "installation" (reason "demo" "vv1-r1"))
+        (check-equal "installation" (reason "taf-custom" "vv1-r1"))
+        (check-equal "not-installed" (reason "taf-custom" "v1-r1"))
+        (check-equal "not-installed" (reason "other"))))))
+
 (deftest test-taf-shared-version-order-mixed-numeric-regression ()
   (dolist (pair '(("2.0.0-a.7.10" "2.0.0-a.7.3")
                   ("2.0.0-rc.10" "2.0.0-rc.2")
@@ -2392,24 +2410,55 @@ echo after"))
         (han.os:run-program (list (han.os:find-executable "chmod") "644" (namestring file)))))))
 
 (deftest test-taf-hub-probe-rejects-incomplete-response ()
-  (let ((original (symbol-function 'han.os:run-program)))
+  ;; Feed malformed frames through the real pipes, including a complete
+  ;; prefix followed by an incomplete child and invalid UTF-8.
+  (dolist (script '("printf truncated" ":" "printf 'F\\000/test\\000111111\\000'"
+                    "printf 'F\\000/test\\000111111\\000D\\000/test\\000\\000C\\000/test\\000/test/a\\000'"
+                    "printf 'F\\000/test\\000111111\\000D\\000/test\\000\\000\\377'"
+                    "printf 'F\\000/test\\000111111\\000D\\000/test\\000\\000'; exit 1"))
+    (let ((taf.core::*hub-diagnostic-probe-script* script))
+      (taf.core::%with-hub-diagnostic-probes
+        (check-error (taf.core::%catalog-error)
+          (taf.core::%hub-diagnostic-probe "children" '("/test")))
+        (check-equal 0 (hash-table-count taf.core::*hub-diagnostic-properties*))
+        (check-equal 0 (hash-table-count taf.core::*hub-diagnostic-listings*))))))
+
+(deftest test-taf-hub-probe-failure-is-not-absence ()
+  (with-taf-hub-temp-dir (root)
+    (flet ((lookup () (taf.core:installed-interface-view "unknown-app" :user-home root)))
+      (check-equal "not-installed" (getf (lookup) :reason))
+      (let ((taf.core::*hub-diagnostic-probe-script* "exit 2"))
+        (let ((view (lookup)))
+          (check-equal :unavailable (getf view :status))
+          (check-equal "inspection-failed" (getf view :reason)))
+        (check-true
+         (%taf-hub-string-contains-p
+          (%taf-hub-error-string
+           (lambda () (taf.core:hub-which :query "unknown-app" :user-home root :verbose nil)))
+          "inspection-failed")))
+      (check-equal "not-installed" (getf (lookup) :reason))))
+  ;; The expected first byte must never be accepted after truncation.
+  (let ((taf.core::*catalog-path-probe* "printf 00"))
+    (check-error (taf.core::%catalog-error) (taf.core::%catalog-safe-file "/test" t)))
+  (let ((taf.core::*catalog-path-probe* "printf 0; printf warning >&2"))
+    (check-error (taf.core::%catalog-error) (taf.core::%catalog-safe-file "/test" t))))
+
+(deftest test-taf-hub-probe-timeout-is-not-absence ()
+  ;; Exercise a real timeout without waiting for the production deadline.
+  (let ((original (symbol-function 'han.process:run-program-supervised))
+        (taf.core::*catalog-path-probe* "while :; do :; done")
+        (seen nil))
     (unwind-protect
-         (dolist (reply (list "truncated" "" (format nil "F~C/test~C111111~C"
-                                                     (code-char 0) (code-char 0) (code-char 0))))
-           (setf (symbol-function 'han.os:run-program)
-                 (lambda (command &key output)
-                   (declare (ignore output))
-                   (with-open-file (out (nth 4 command) :direction :output :if-exists :supersede
-                                               :external-format :utf-8)
-                     (write-string reply out))
-                   (values nil "" 0)))
-           (taf.core::%with-hub-diagnostic-probes
-             (let ((failed nil))
-               (handler-case (taf.core::%hub-diagnostic-probe "children" '("/test"))
-                 (error () (setf failed t)))
-               (check-true failed)
-               (check-equal 0 (hash-table-count taf.core::*hub-diagnostic-properties*)))))
-      (setf (symbol-function 'han.os:run-program) original))))
+         (progn
+           (setf (symbol-function 'han.process:run-program-supervised)
+                 (lambda (command &rest options)
+                   (setf (getf options :timeout) 0)
+                   (let ((result (apply original command options)))
+                     (setf seen (han.process:result-reason result))
+                     result)))
+           (check-error (taf.core::%catalog-error) (taf.core::%catalog-safe-file "/test" t))
+           (check-equal :timeout seen))
+      (setf (symbol-function 'han.process:run-program-supervised) original))))
 
 (deftest test-taf-hub-probe-batch-limits ()
   (let ((original (symbol-function 'taf.core::%hub-diagnostic-probe))
@@ -2440,17 +2489,17 @@ echo after"))
       (declare (ignore index package))
       (%taf-hub-order-install home "2.0.0-a.7.10-r1")
       (let* ((entry (first (taf.core::%hub-uninstall-installed-entries home)))
-             (original (symbol-function 'han.os:run-program)) (calls 0))
+             (original (symbol-function 'han.process:run-program-supervised)) (calls 0))
         (unwind-protect
              (progn
-               (setf (symbol-function 'han.os:run-program)
+               (setf (symbol-function 'han.process:run-program-supervised)
                      (lambda (&rest args) (incf calls) (apply original args)))
                (taf.core::%hub-call-with-diagnostic-batch
                 (make-list 300 :initial-element entry)
                 (lambda ()
                   (dotimes (i 300)
                     (check-equal :verified (getf (taf.core::%hub-diagnose-entry entry) :state)))))
-               (check-true (<= calls 3))
+               (check-true (<= 1 calls 3))
                ;; A new operation must observe permission and content changes.
                (han.os:run-program (list (han.os:find-executable "chmod") "644" (getf entry :command-file)))
                (check-true (member "not-executable"
@@ -2462,7 +2511,7 @@ echo after"))
                (let ((codes (%taf-hub-diagnostic-codes (taf.core::%hub-diagnose-entry entry))))
                  (check-true (member "wrapper-digest" codes :test #'equal))
                  (check-false (member "not-executable" codes :test #'equal))))
-          (setf (symbol-function 'han.os:run-program) original))))))
+          (setf (symbol-function 'han.process:run-program-supervised) original))))))
 
 (deftest test-taf-hub-doctor-batch-probe-budget-and-target ()
   (with-taf-hub-temp-dir (root)
@@ -3453,6 +3502,36 @@ echo after"))
                      (check-true (getf result :current-file)))))))
         (setf (symbol-function 'taf.core::%hub-read-index-source) original))
       (check-equal 2 calls))))
+
+(deftest test-hub-flow-exact-version-selector ()
+  ;; A slot contains the ID obtained from the artifact, not a user-supplied tag.
+  (dolist (id '("0.1.0-r1" "v0.1.0-r1" "V0.1.0-r1" "vv1-r2"))
+    (multiple-value-bind (command version exact-p)
+        (taf.core::%parse-artifact-dependency-query (format nil "taf-child-v~A" id))
+      (check-true exact-p)
+      (check-equal "taf-child" command)
+      (check-equal id version)
+      (check-equal id (taf.core::%hub-normalize-version-id
+                       (taf.core::%hub-version-selector version)))))
+  (check-equal nil (taf.core::%hub-version-selector nil))
+  (check-equal "0.1.0-r1" (taf.core::%hub-normalize-version-id "v0.1.0-r1")))
+
+(deftest test-hub-dependency-ids-retain-literal-v ()
+  (check-equal '("v1-r1" "1-r1" "V1-r1" nil nil nil nil)
+               (taf.core::%hub-install-dependency-version-ids
+                (han.json:json-array "v1-r1" "1-r1" "V1-r1" "latest" "*" "" :null))))
+
+(deftest test-hub-repair-exact-version-identity ()
+  (let ((record (han.json:json-object
+                 (cons "name" "demo") (cons "version" "v1") (cons "release" 1)
+                 (cons "command" (han.json:json-object (cons "name" "taf-demo"))))))
+    (check-equal "v1-r1"
+                 (getf (taf.core::%hub-repair-resolve nil "demo" "v1-r1" record) :version-id))
+    (check-false (taf.core::%hub-repair-resolve nil "demo" "1-r1" record)))
+  (let ((hint (taf.core::%hub-diagnostic-remediation
+               '(:package-name "demo" :version-id "v1-r1" :origin-kind "hub-index"
+                 :issues ((:code "manifest-missing"))) :user)))
+    (check-true (search "vv1-r1" hint))))
 
 (deftest test-hub-flow-observation-boundaries ()
   (let* ((doc (han.json:read-json-file

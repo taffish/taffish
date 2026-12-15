@@ -53,6 +53,8 @@ system/config.lisp
 
 `vendor/han` 应完整对应[核验过的同一提交](han/README.md)。核对两份 ASDF 系统声明的最低版本，用新 Lisp 进程重建，分别运行 [Han 自测](build-from-source.md)和 TAFFISH 测试。迁移到 0.5 时，加入包含方括号、反斜杠的路径。在 CLI、项目编译和 MCP 中核对实际选中的文件，另测历史追加、锁竞争及回调报错。即便退出码为零，也可能选错文件。
 
+在 x86-64 Linux 上验收 Han 0.5.1 时，分别核对[构建要求](build-from-source.md#需求)和[目标主机的运行条件](../../../install/README-CN.md#linux-运行条件)。验证进程启动、已安装 App 查询和调用预览。逐项核对结果，尤其要区分 `not-installed` 和 `inspection-failed`。
+
 升级和回退测试使用独立的 home。切换前停止旧写入进程，恢复写入前核对原有历史文件与锁的名称。见[升级检查](../../../install/README-CN.md#升级和移除)。
 
 ## 修改后的自查问题
@@ -79,10 +81,22 @@ sbcl --load load-taffish.dev.lisp \
 如果改动影响 CLI、生成 shell、项目、Hub、进程或交付程序，从仓库根目录构建三个命令后，用它们的实际路径运行完整外测。
 
 ```sh
+work=$(mktemp -d) &&
+sh test/ci-build.sh "$work/bin" &&
 ./test/run-tests.sh \
-  --taf ./target/taf \
-  --taffish ./target/taffish \
-  --taffish-mcp ./target/taffish-mcp
+  --taf "$work/bin/taf" \
+  --taffish "$work/bin/taffish" \
+  --taffish-mcp "$work/bin/taffish-mcp"
+```
+
+`test/ci-build.sh` 使用独立的 SBCL 构建流程。若修改了 `load-taffish.lisp` 或配套构建脚本，还应在各平台运行对应的[加载器测试](../../../test/loader-build.py)。测试在临时源码副本中构建，检查同轮缓存复用、单个命令重建，以及编译出错后原有程序是否保留。
+
+```sh
+# macOS 上使用 SBCL
+python3 -I test/loader-build.py sbcl
+
+# Linux 上使用 LispWorks
+python3 -I test/loader-build.py lispworks
 ```
 
 宿主、进程、路径或流的改动需要在 macOS/SBCL 和 Linux/LispWorks 上验证。公开 CI 还会在 Apple Silicon macOS 上用 CCL 构建并测试三个命令。维护者在 Linux 上另行验证商业 LispWorks 构建。
@@ -95,11 +109,15 @@ sbcl --load load-taffish.dev.lisp \
 
 ## 发布证据
 
-为 0.13.0 验收正式载荷时，按[构建指南](build-from-source.md)校验已签名的包外清单，用严格 GPG 模式安装本机平台包，再对安装所得的三个程序运行完整外测。在两个平台分别验证从 0.12.0 同前缀升级。记录测试平台、程序摘要、测试结果与安装收据，供本版本发布验收使用。
+为 0.13.0 验收正式载荷时，按[构建指南](build-from-source.md#二进制冒烟测试)校验已签名的包外清单，用严格 GPG 模式安装本机平台包，再对安装所得的三个程序运行完整外测。在两个平台分别验证从 0.12.0 同前缀升级。记录测试平台、程序摘要、测试结果与安装收据，供本版本发布验收使用。
+
+验收[随包 Skill](../../../test/README.md#bundled-skill) 时，分别检查自定义前缀安装和标准个人安装。核对各链接实际指向的副本，并通过启动脚本确认服务模式。共享系统还需用普通账户验证能否访问。
 
 程序和压缩包的校验和随各自的签名清单分发。公开 Release 正文说明用户可见的变化和升级注意事项。打标签前核对候选提交的 CI，发布后再从 GitHub 和 Gitee 的实际标签入口验证安装。
 
 ## 文档同步
+
+[taffish.asd](../../../taffish.asd) 列出的五份英文规范会编入 [MCP 参考资源](../../../taffish-mcp/reference.lisp)。修改其中任何一份时，同步核对译文，重新构建 `taffish-mcp`，在上面的外测命令中加上 `--filter taf-system/mcp-reference`，用新程序与同一份源码核对。
 
 新增文件或改变模块职责时，请同步更新：
 

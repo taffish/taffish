@@ -16,6 +16,8 @@ An `error` for invalid launch data, an invalid token state or a failed OS operat
 
 [Process supervision](../../user/process.md)
 
+On x86-64 Linux, the `:launcher` operation can have no errno if the system loader refused the embedded module. The target has not started. [Runtime requirements](../../upgrade-0.5.md)
+
 ## Examples
 
 Check a relative path.

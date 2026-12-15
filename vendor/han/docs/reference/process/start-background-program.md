@@ -19,6 +19,10 @@ If the pending wait cannot be handed off, retrieve `han.host:child-error-token` 
 
 [Process supervision](../../user/process.md)
 
+On x86-64 Linux a failure to prepare the embedded launcher signals a child error with operation `:launcher` before the target runs. A missing executable or directory reports `:spawn`. This interface returns no exit status. [Runtime requirements](../../upgrade-0.5.md)
+
+On ECL the first transfer of a pending wait starts one shared Lisp thread. It stays available until Lisp exits and sleeps while idle.
+
 ## Examples
 
 Start a silent worker.

@@ -23,6 +23,8 @@ TIMEOUT 以秒为单位，自启动成功起计，默认 `nil` 不设置运行�
 
 若取得部分结果，还要检查 [`result-close-error`](result-close-error.zh-CN.md)。后续移交失败的条件可能携带唯一可继续等待的句柄。
 
+x86-64 Linux 上，准备内嵌模块失败时会报告 `:launcher`，缺少程序或工作目录时报告 `:spawn`。程序成功启动后主动退出 127 时，返回结果的 `result-code` 为 127。[运行要求](../../upgrade-0.5.zh-CN.md)
+
 ## 示例
 
 读取有上限的二进制结果。

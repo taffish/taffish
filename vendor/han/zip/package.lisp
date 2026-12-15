@@ -14,7 +14,7 @@
 (in-package :han.zip)
 
 (defun help (&optional (stream *standard-output*))
-  (let ((text "han.zip v0.5.0
+  (let ((text "han.zip v0.5.1
 Read regular STORE and DEFLATE members in a single-disk classic ZIP.
 Use with-open-archive, list-entries and find-entry for metadata.
 Check archive-comment-length and entry-external-attributes for stricter policies.
@@ -26,7 +26,7 @@ distinguishes a closed archive from a read already in progress.
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.5.0"))
+  (let ((version "0.5.1"))
     (when stream (format stream "han.zip v~A~%" version))
     version))
 

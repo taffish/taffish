@@ -129,6 +129,9 @@ _installer_case_template_and_dry_run() {
       'installer language command guidance' || exit 1
     assert_contains "$help" 'source selection does not select the CLI language' \
       'installer separates mirror and language' || exit 1
+    for flag in --with-skill --no-skill --skill-links; do
+      assert_contains "$help" "$flag" "installer help includes $flag" || exit 1
+    done
   done
 
   output=$("$TAFFISH_TEST_REPO_ROOT/install/install-taffish.sh" \
@@ -164,6 +167,10 @@ _installer_case_user_bundle_verification_and_idempotence() {
   cp "$TAFFISH_TEST_REPO_ROOT/completion/fish/taf.fish" "$bundle/completion/fish/"
   cp "$TAFFISH_TEST_REPO_ROOT/vim-highlight/syntax/taf.vim" "$bundle/vim-highlight/syntax/"
   cp "$TAFFISH_TEST_REPO_ROOT/vim-highlight/ftdetect/taf.vim" "$bundle/vim-highlight/ftdetect/"
+  # A custom archive only authenticates the program bytes. A matching release
+  # version and a bundled skill must not trigger automatic installation.
+  mkdir -p "$bundle/skills"
+  cp -R "$TAFFISH_TEST_REPO_ROOT/skills/reproducible-bioinformatics" "$bundle/skills/"
   archive=$dir/bundle.tar.gz
   _installer_archive_bundle "$bundle" "$archive"
 
@@ -198,6 +205,8 @@ _installer_case_user_bundle_verification_and_idempotence() {
   done
   assert_eq '# unchanged' "$(cat "$dir/os-home/.bashrc")" 'installer keeps bashrc' || exit 1
   assert_eq '" unchanged' "$(cat "$dir/os-home/.vimrc")" 'installer keeps vimrc' || exit 1
+  [ ! -e "$dir/output/home/share/skills/reproducible-bioinformatics" ] || exit 1
+  [ ! -e "$dir/os-home/.agents" ] && [ ! -e "$dir/os-home/.claude" ] || exit 1
   "$dir/output/bin/taf" --version | grep -F "$TAFFISH_TEST_VERSION" >/dev/null || exit 1
   "$dir/output/bin/taffish" --version | grep -F "$TAFFISH_TEST_VERSION" >/dev/null || exit 1
   "$dir/output/bin/taffish-mcp" --version | grep -F "$TAFFISH_TEST_VERSION" >/dev/null || exit 1
@@ -575,6 +584,41 @@ EOF
 
 }
 
+# Keep the existing installation as a reference for each failed upgrade.
+_installer_check_staged_commands() (
+  reference=$1
+  stage_root=$2
+  for candidate in taf taffish taffish-mcp; do
+    _installer_make_fake_bundle "$stage_root/$candidate" "$TAFFISH_TEST_VERSION" "$candidate" || exit 1
+    _installer_archive_bundle "$stage_root/$candidate" "$stage_root/$candidate.tar.gz" || exit 1
+    for provider in install-taffish.sh install-taffish.gitee.sh; do
+      for scenario in fresh upgrade; do
+        dest=$stage_root/$provider-$candidate-$scenario
+        if [ "$scenario" = upgrade ]; then
+          cp -R "$reference" "$dest" || exit 1
+        fi
+        capture_command "$TAFFISH_TEST_REPO_ROOT/install/$provider" \
+          --archive "$stage_root/$candidate.tar.gz" --version "$TAFFISH_TEST_VERSION" \
+          --os "$OS" --arch "$ARCH" --bin-dir "$dest/bin" --taffish-home "$dest/home" \
+          --no-doctor --no-update --config-profile none
+        assert_capture_failure "$provider $scenario $candidate" || exit 1
+        assert_contains "$TAFFISH_CAPTURE_OUTPUT" "candidate smoke test failed: $candidate --version" \
+          "$provider $scenario $candidate" || exit 1
+        [ ! -e "$dest/home/.installer.lock" ] || exit 1
+        _installer_assert_no_transaction_debris "$dest/bin" || exit 1
+        for item in bin/taf bin/taffish bin/taffish-mcp home/install-receipt.toml; do
+          if [ "$scenario" = upgrade ]; then
+            cmp "$reference/$item" "$dest/$item" || exit 1
+          else
+            [ ! -e "$dest/$item" ] || exit 1
+          fi
+        done
+        printf '[staging] %s %s %s: clean\n' "$provider" "$scenario" "$candidate"
+      done
+    done
+  done
+)
+
 _installer_case_collision_lock_and_rollback() {
   dir=$TAFFISH_TEST_TMP_ROOT/installer-transaction
   bundle=$dir/bundle
@@ -666,6 +710,24 @@ EOF
       "$name" 0.10.1 0 old
   done
   printf 'old receipt\n' > "$dir/receipt-rollback/home/install-receipt.toml"
+  # An unrecognizable receipt must stop an upgrade before the first swap.
+  capture_command _installer_run_archive "$archive" \
+    "$dir/receipt-rollback/bin" "$dir/receipt-rollback/home"
+  assert_capture_failure 'installer malformed previous receipt' || exit 1
+  assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'refusing to replace non-TAFFISH command' \
+    'installer malformed previous receipt' || exit 1
+  assert_eq 'old receipt' "$(cat "$dir/receipt-rollback/home/install-receipt.toml")" \
+    'installer preserves malformed receipt' || exit 1
+  # Exercise the failure after all three known commands have been replaced.
+  {
+    printf 'format_version = 1\nversion = "0.10.1"\nscope = "user"\n'
+    for name in taf taffish taffish-mcp; do
+      hash=$(_installer_sha256 "$dir/receipt-rollback/bin/$name") || exit 1
+      key=$(printf '%s' "$name" | tr '-' '_')
+      printf '%s_sha256 = "%s"\n' "$key" "$hash"
+    done
+  } > "$dir/previous.toml"
+  cp "$dir/previous.toml" "$dir/receipt-rollback/home/install-receipt.toml" || exit 1
   capture_command env TAFFISH_TEST_MV_FAILURE=receipt PATH="$dir/mv-wrapper:$PATH" \
     "$TAFFISH_TEST_REPO_ROOT/install/install-taffish.sh" \
     --archive "$archive" --version "$TAFFISH_TEST_VERSION" \
@@ -679,15 +741,14 @@ EOF
   for name in taf taffish taffish-mcp; do
     "$dir/receipt-rollback/bin/$name" --version | grep -F '0.10.1' >/dev/null || exit 1
   done
-  assert_eq 'old receipt' \
-    "$(cat "$dir/receipt-rollback/home/install-receipt.toml")" \
-    'installer restores previous receipt' || exit 1
+  cmp "$dir/previous.toml" "$dir/receipt-rollback/home/install-receipt.toml" || exit 1
   if find "$dir/receipt-rollback/home" -maxdepth 1 \
       -name '.install-receipt.*' -print | grep . >/dev/null 2>&1; then
     printf 'installer left receipt staging debris after rollback\n' >&2
     exit 1
   fi
   _installer_assert_no_transaction_debris "$dir/receipt-rollback/bin" || exit 1
+  _installer_check_staged_commands "$dir/receipt-rollback" "$dir/staging" || exit 1
 }
 
 _installer_case_post_install_warnings() {

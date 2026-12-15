@@ -1,6 +1,6 @@
 # TAFFISH 开发者手册
 
-这份手册解释 TAFFISH 自身如何实现。它不是“如何写 taf-app”的教程，而是“如何维护 TAFFISH 这个系统”的开发者说明。
+本手册介绍 TAFFISH 的实现与维护。编写 App 请看 [Tool 和 Flow 示例](../standards/zh-CN/help-v1-examples.md)，连接 AI 客户端请看 [MCP 使用指南](zh-CN/taffish-mcp/usage.md)。
 
 ## 推荐阅读顺序
 
@@ -44,7 +44,7 @@ TAFFISH 当前可以理解为七层：
 | TAF 命令行入口 | `taffish-cli` | 提供面向 TAF 编译器的 CLI 入口。 |
 | 项目与 hub 工具 | `taf-core` | 支持 `taf` 命令的项目、hub、系统配置、历史和诊断功能。 |
 | taf 命令入口 | `taf-cli` | 提供面向用户和 app 作者的 `taf` CLI 入口。 |
-| AI 协议层 | `taffish-mcp` | 为 MCP 兼容 AI 客户端暴露保守的 tools/resources/prompts，不增加新的业务逻辑。 |
+| AI 协议层 | `taffish-mcp` | 提供工具、资源和提示，按模式限制权限，核验计划审批并管理隔离执行。 |
 
 ## 维护规则
 

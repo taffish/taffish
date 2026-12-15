@@ -516,7 +516,7 @@
 (defun %hub-upgrade-install-item (item scope user-home system-home system-bin-dir force-p prompt-p verbose)
   (when *operation-total* (incf *operation-item*))
   (let ((result (hub-install :query (getf item :package-name)
-                             :version-id (getf item :latest-version-id)
+                             :version-id (%hub-version-selector (getf item :latest-version-id))
                              :scope scope
                              :user-home user-home
                              :system-home system-home
@@ -815,7 +815,7 @@
                            (loop for item in (%hub-upgrade-index-items index
                                                (%hub-upgrade-normalize-kind kind "install") "install")
                                  collect (list :query (getf item :package-name)
-                                               :version-id (getf item :latest-version-id)))
+                                               :version-id (%hub-version-selector (getf item :latest-version-id))))
                            (%hub-normalize-targets targets "install")))
              (seen (make-hash-table :test #'equal))
              (resolved-targets

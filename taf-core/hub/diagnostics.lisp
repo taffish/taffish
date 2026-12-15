@@ -97,71 +97,44 @@ done
                 (setf previous phase))
             (error () (setf enabled nil))))))))
 
-(defun %hub-diagnostic-capture (shell mode paths)
-  ;; Capture the protocol as UTF-8 explicitly, not the host's default text encoding.
-  (loop repeat 100
-        for path = (han.path:join-path
-                    (han.host:temporary-directory)
-                    (format nil "taffish-probe-~D-~36R-~36R.tmp"
-                            (han.host:current-process-id) (get-internal-real-time)
-                            (random (expt 2 64))))
-        for stream = (open path :direction :output :if-exists nil
-                                :if-does-not-exist :create :external-format :utf-8)
-        when stream do
-          (return-from %hub-diagnostic-capture
-            (unwind-protect
-                 (progn
-                   (close stream)
-                   (multiple-value-bind (out err code)
-                       (han.os:run-program
-                        (append (list shell "-c"
-                                      (format nil "exec > \"$1\"~%shift~%~A"
-                                              *hub-diagnostic-probe-script*)
-                                      "taffish-file-probe" (namestring path) mode)
-                                paths)
-                        :output nil)
-                     (declare (ignore out err))
-                     (unless (eql code 0) (error "Cannot inspect installation paths."))
-                     (with-open-file (in path :external-format :utf-8)
-                       (han.host:with-character-output-to-string (text)
-                         (loop for char = (read-char in nil nil) while char do
-                           (write-char char text))))))
-              (when (open-stream-p stream) (close stream))
-              (delete-file path))))
-  (error "Cannot allocate an installation probe capture file."))
-
 (defun %hub-diagnostic-probe (mode paths)
-  ;; Fixed script, argv-only paths, and NUL framing: filenames are never code.
-  (let ((shell (%hub-diagnostic-program "sh")))
-    (unless shell (error "The POSIX shell is unavailable."))
-    (let ((out (%hub-diagnostic-capture shell mode paths)))
-      (let ((fields nil) (start 0)
-            (properties (make-hash-table :test #'equal))
-            (listings (make-hash-table :test #'equal)))
-        (loop for end = (position (code-char 0) out :start start) while end do
-          (push (subseq out start end) fields)
-          (setf start (1+ end)))
-        (unless (and (= start (length out)) (zerop (mod (length fields) 3)))
-          (error "Incomplete installation probe response."))
-        (loop for (type path value) on (nreverse fields) by #'cdddr do
+  ;; A tree can be much larger than its argv. Bound each response separately
+  ;; and parse one NUL-framed triple at a time before publishing any evidence.
+  (let ((out (%hub-path-probe-output *hub-diagnostic-probe-script* "taffish-file-probe"
+                                     (cons mode paths) (* 16 1024 1024)))
+        (properties (make-hash-table :test #'equal))
+        (listings (make-hash-table :test #'equal))
+        (start 0))
+    (labels ((invalid ()
+               (%catalog-fail "inspection-failed" "Incomplete installation probe response."))
+             (field ()
+               (let ((end (or (position (code-char 0) out :start start) (invalid))))
+                 (prog1 (subseq out start end) (setf start (1+ end))))))
+      (loop while (< start (length out)) do
+        (let* ((type (field)) (path (field)) (value (field)))
           (cond
             ((and (equal type "F") (= (length value) 6)
                   (every (lambda (c) (find c "01")) value))
              (setf (gethash path properties) value))
             ((and (equal type "D") (equal value "")) (setf (gethash path listings) nil))
-            ((equal type "E") (setf (gethash path listings) :error))
+            ((and (equal type "E") (equal value "access")) (setf (gethash path listings) :error))
             ((equal type "C")
              (multiple-value-bind (children present-p) (gethash path listings)
-               (unless (and present-p (listp children)) (error "Invalid directory probe response."))
+               (unless (and present-p (listp children)) (invalid))
                (push value (gethash path listings))))
-            (t (error "Invalid installation probe response."))))
-        (dolist (path paths)
-          (unless (and (gethash path properties)
-                       (or (equal mode "properties") (nth-value 1 (gethash path listings))))
-            (error "Missing installation probe result.")))
-        ;; Publish only complete responses, never partially parsed evidence.
-        (maphash (lambda (k v) (setf (gethash k *hub-diagnostic-properties*) v)) properties)
-        (maphash (lambda (k v) (setf (gethash k *hub-diagnostic-listings*) v)) listings))))
+            (t (invalid)))))
+      (dolist (path paths)
+        (unless (and (gethash path properties)
+                     (or (equal mode "properties") (nth-value 1 (gethash path listings))))
+          (invalid)))
+      (maphash (lambda (path children)
+                 (unless (and (gethash path properties)
+                              (or (eq children :error)
+                                  (every (lambda (child) (gethash child properties)) children)))
+                   (invalid)))
+               listings))
+    (maphash (lambda (k v) (setf (gethash k *hub-diagnostic-properties*) v)) properties)
+    (maphash (lambda (k v) (setf (gethash k *hub-diagnostic-listings*) v)) listings))
   (%hub-diagnostic-progress-tick))
 
 (defun %hub-diagnostic-prime (mode paths)
@@ -528,6 +501,24 @@ done
                   :metadata-file (han.path:->namestring file))
             index)))
 
+(defun %hub-damaged-command-match-p (dir version targets)
+  ;; A broken receipt can hide a custom command. A local wrapper name can
+  ;; associate a problem with a query, never establish a usable installation.
+  ;; Enumerate literal names, without constructing a path from the query.
+  (let* ((source (han.path:join-path dir "source/"))
+         (output (han.path:join-path source "target/")))
+    (and (not (%hub-diagnostic-test "-L" source))
+         (not (%hub-diagnostic-test "-L" output))
+         (%hub-diagnostic-test "-d" output)
+         (loop for file in (%hub-diagnostic-children output)
+               for name = (file-namestring file)
+               for base = (%hub-uninstall-command-base name version)
+               thereis (and base
+                            (or (member name targets :test #'equal)
+                                (member base targets :test #'equal))
+                            (not (%hub-diagnostic-test "-L" file))
+                            (%hub-diagnostic-test "-f" file))))))
+
 (defun %hub-diagnose-installations (home &optional targets records-only-p)
   (let ((*hub-diagnostic-programs* (or *hub-diagnostic-programs* (make-hash-table :test #'equal)))
         (*hub-diagnostic-properties* (make-hash-table :test #'equal))
@@ -550,7 +541,11 @@ done
          (report-problem (name version path issues)
            (when (find :unknown issues :key (lambda (issue) (getf issue :state)))
              (setf unresolved (find :unknown issues :key (lambda (issue) (getf issue :state)))))
-           (when (selected-p name version)
+           (when (or (selected-p name version)
+                     (and records-only-p version
+                          (eq :invalid (%hub-diagnostic-state issues))
+                          (%hub-damaged-command-match-p
+                           (han.path:parent-directory-pathname path) version targets)))
              (push (%hub-diagnostic-result
                     (list :package-name name :version-id version :metadata-file (namestring path))
                     issues) results)))
@@ -582,7 +577,8 @@ done
                              (report-problem name version file
                               (list (%hub-diagnostic-issue "identity-mismatch" :invalid file)))))
                          (when entry (push entry entries))
-                         (when (selected-p name version entry)
+                         (when (or (selected-p name version entry)
+                                   (and records-only-p (not entry)))
                            (if entry
                                (push entry selected-entries)
                                (multiple-value-bind (object problem)
@@ -628,7 +624,7 @@ done
     ;; Repair shares the safe inventory, including records that could not be read.
     ;; Do not run integrity checks twice when its planner will inspect each entry.
     (when records-only-p
-      (return-from %hub-diagnose-installations (values entries results)))
+      (return-from %hub-diagnose-installations (values entries results unresolved)))
     (%hub-call-with-diagnostic-batch
      selected-entries
      (lambda ()
@@ -723,7 +719,8 @@ done
             (not (eq (getf result :source-status) :mismatch)))
        (%hub-message "diagnostic.remedy.reinstall"
                      :command (format nil "taf install ~A ~A ~A --repair --dry-run"
-                                      (han.os:escape-sh-token name) (han.os:escape-sh-token version) scope-arg)))
+                                      (han.os:escape-sh-token name)
+                                      (han.os:escape-sh-token (%hub-version-selector version)) scope-arg)))
       (t (%hub-message "diagnostic.remedy.inspect")))))
 
 (defun %hub-diagnostic-text (result scope)

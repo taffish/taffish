@@ -1,23 +1,20 @@
 # TAFFISH 文档
 
-这个目录记录 TAFFISH 的实现、规范和生态设计知识。它面向维护者、贡献者、需要理解底层契约的 taf-app 作者，以及希望理解本地 CLI、Hub index、容器、镜像源和 MCP 接口如何协同工作的用户。
-
-普通用户可以先阅读根目录的 [README-CN](../README-CN.md) 和公开的
-[TAFFISH 文档](https://github.com/taffish/taffish-docs)。这里的文档会比安装和基础命令使用更深入。
+[English](README.en.md) · [项目首页](../README-CN.md) · [0.13.0 发布说明（英文）](releases/v0.13.0.md)
 
 ## 从这里开始
 
-- 第一次使用：先[安装核心命令](../README-CN.md#快速安装)，再[试用带版本的 app](../README-CN.md#首次使用)。
-- 希望按教程操作：阅读公开的
-  [TAFFISH 快速开始](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)。
-- 从源码构建或参与开发：从[开发者手册](dev/README.zh-CN.md)和
-  [从源码构建](dev/zh-CN/build-from-source.md)开始。
-- 编写 Flow：组合普通参数、`@:`、`*ARGV*` 和 taf-app 命令模式之前，先阅读
-  [参数替换、转发与展示](standards/zh-CN/argument-passing.md)。
-- 维护安装器：阅读贴近源码的[安装器手册](../install/README-CN.md)，其中说明 provider
-  生成、载荷校验、事务、权限和 conformance test 契约。
-- App 作者发布新版本前，可参考 [英文 `help-v1` CWL 描述规范与示例](standards/zh-CN/taffish-project-spec.md#app-参数描述)。
-- 核验下载的平台包时，参阅安装指南的[发布验签说明](../install/README-CN.md#发布验签)。
+使用 TAFFISH 0.13.0 时请以本版仓库内的说明为准。独立维护的[快速开始教程](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)可能仍以早期版本为例。
+
+| 我想做什么 | 建议从哪里开始 |
+| --- | --- |
+| 第一次使用 | 先[安装核心命令](../README-CN.md#快速安装)，再[试用带版本的 App](../README-CN.md#首次使用)。 |
+| 校验或升级 | 先[核验平台包](../install/README-CN.md#发布验签)，再[升级核心命令](../install/README-CN.md#升级和移除)。刷新索引与升级已安装的 App 见[更新与升级](../README-CN.md#更新与升级)。 |
+| 请 AI 助手查工具或核对结果 | 用 [Reproducible Bioinformatics Skill](dev/zh-CN/taffish-mcp/usage.md#直接使用随包-skill) 查询指定版本的用法、比对结果或整理交接材料。参见[个人和共享 Skill 链接](../install/README-CN.md#agent-skill)。 |
+| 通过 MCP 连接 AI 客户端 | [配置只读连接](dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)，查看已安装 App 的帮助并预览调用。运行符合条件的计划还需单独配置执行环境，并逐项人工批准。 |
+| 封装 Tool 或 Flow | 对照[项目规范](standards/zh-CN/taffish-project-spec.md)练习编写 [help-v1 参数描述](standards/zh-CN/help-v1-examples.md)。开放步骤参数槽前，先核对[参数转发](standards/zh-CN/argument-passing.md)。 |
+| 发布 App | 按[发布流程](architecture/zh-CN/app-release-lifecycle.md)和[合规性检查清单](standards/zh-CN/conformance-checklist.md)逐项验收。 |
+| 维护 TAFFISH | 阅读[开发者手册](dev/README.zh-CN.md)、[从源码构建](dev/zh-CN/build-from-source.md)或[安装器手册](../install/README-CN.md)。 |
 
 ## 文档范围
 

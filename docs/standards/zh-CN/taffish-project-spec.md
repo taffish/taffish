@@ -47,7 +47,11 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
 | `taf new` | 生成的 `template` 标明封装命令，入口覆盖范围为未知。发布前须补齐描述。 |
 | `taf check` | 离线核对所声明的 profile 与项目身份。缺少文件或使用合法模板可通过。描述无效或格式不受支持时失败。旧版 draft2 至 draft5 描述仍可按各自的原规则检查。 |
 | `taf publish` | 要求 `taffish:profile` 为 `help-v1`，`taffish:status` 为 `ready`。预演也要检查。选定的提交须包含匹配的描述。允许明确标注覆盖缺口。状态为 `ready` 的旧草案仍不符合发布条件。 |
-| `taf update` 与 `taf install` | 更新时同步可选的[参数库](hub-index-spec.md#可选的-interface-参数库)。安装时优先采用随包文件，仅在确认缺失后按完整版本和源码提交查询本地库。已装版本使用 `taf install APP VERSION --repair`。 |
+| `taf update` 与 `taf install` | 更新时同步可选的[参数库](hub-index-spec.md#可选的-interface-参数库)。安装时优先采用随包文件，仅在确认缺失后按完整版本和源码提交查询本地库。 |
+
+已安装的版本使用 `taf install APP VERSION --repair` 补齐描述。如需刷新本地参数库，先运行 `taf update`。
+两步都要沿用原安装范围。系统级安装的 App 在两条命令中都要加 `--system`。
+如需预览修复结果，只在修复命令中加 `--dry-run`。
 
 描述须是 1 至 33,554,432 字节（32 MiB）的普通文件，存放在项目自己的 `docs/` 目录中。旧项目的 `docs/` 如果是指向可访问目录的符号链接，且其中没有描述，仍按缺少文件处理。悬空链接或通过链接提供的描述会使检查失败。
 
@@ -112,9 +116,12 @@ v<version>-r<release>
 
 | 字段 | 类型 | 约束 |
 | --- | --- | --- |
-| `url` | string | 当前必须是 GitHub 仓库 URL。 |
+| `url` | string | 项目的 Git 仓库 URL。 |
 
-当前接受的 GitHub URL 形式：
+`taf new` 和 `taf check` 接受 GitLab 等其他 Git 托管服务的地址。在本地检查
+URL 格式（`https://`、`http://`、`ssh://` 或 `git@host:owner/repo`），不检查远端是否可用。
+
+`taf publish` 目前要求使用以下形式之一的 GitHub URL。
 
 1. `https://github.com/<owner>/<repo>`
 2. `git@github.com:<owner>/<repo>`
@@ -149,7 +156,7 @@ taf-demo-v0.1.0-r1
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `pipe` | boolean | 表示该工具是否按管道工具方式设计。 |
-| `command_mode` | boolean | 表示 taf-app 包装时是否启用命令模式。 |
+| `command_mode` | boolean | 作者声明的命令模式支持情况。编译器不使用此标志。 |
 
 `taf new --tool` 当前默认：
 
@@ -166,6 +173,15 @@ command_mode = true
 pipe = false
 command_mode = false
 ```
+
+这两个字段说明预期用法。判断是否进入命令模式，要看 TAF 块和上下文中的首个参数。
+若首个参数去除首尾空格和制表符后非空且不以 `-` 开头，`<taf-app:...>` 块就会进入
+命令模式，用空格连接全部参数来替代块内原文。
+
+| `<taf-app:shell>` 块的首个参数 | `command_mode = false` | `command_mode = true` |
+| --- | --- | --- |
+| 命令，例如 `printf` | 进入命令模式 | 进入命令模式 |
+| 选项（如 `-v`）、空白参数或无参数 | 使用块内原文 | 使用块内原文 |
 
 ## `[meta]`
 
@@ -322,7 +338,7 @@ Smoke 元数据面向 Hub/index 自动化。最终 index builder 可以针对已
 1. key 必须以 `taf-` 开头。
 2. value 可以是字符串，也可以是字符串数组。
 3. 空数组不合法。
-4. 值通常是 `latest` 或 `<version>-r<release>`。
+4. 值通常是 `latest` 或完整版本 ID（`<version>-r<release>`）。例如 `taf-demo-vv0.1.0-r1` 对应 `taf-demo = "v0.1.0-r1"`，保留版本自身的 `v`。
 
 示例：
 
@@ -332,7 +348,10 @@ taf-fastqc = "0.12.1-r1"
 taf-samtools = ["1.20-r1", "latest"]
 ```
 
-flow 中的 `[[taf:...]]` 依赖引用会在 `taf build` 时同步回 `[dependencies]`。如果主 TAF 文件引用了依赖但 TOML 未声明，`taf check` 应报错并提示运行 `taf build` 同步。
+为 Flow 构建命令时，`taf build` 会先将 `[[taf:...]]` 引用同步到项目
+`taffish.toml` 的 `[dependencies]` 节，再检查构建缓存。即使命令已是最新，
+同步也可能重写该节，移除过期依赖和节内注释。若 `taf check` 提示存在未声明的依赖，
+先核对引用，再构建命令并重新检查。
 
 ## 构建产物
 

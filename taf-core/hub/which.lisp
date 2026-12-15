@@ -13,12 +13,17 @@
             (%hub-uninstall-installed-entries home))))
     (cond
       ((null matches)
-       (%hub-error "installed-missing"
-                   :command "which"
-                   :query query
-                   :version (if normalized-version-id
-                                (format nil " ~A" normalized-version-id)
-                                "")))
+       ;; The fast list skips unreadable and malformed receipts. Confirm
+       ;; absence with the same read-only inventory as the interface query.
+       (let* ((view (%view-guard (lambda () (%view-select-installation home query version-id))))
+              (reason (getf view :reason)))
+         (%hub-error (cond ((equal reason "not-installed") "installed-missing")
+                           ((equal reason "installation") "installed-invalid")
+                           (t "installed-unknown"))
+                     :command "which" :query query
+                     :version (if normalized-version-id
+                                  (format nil " ~A" normalized-version-id)
+                                  ""))))
       ((> (length matches) 1)
        (%hub-error "installed-multiple"
                    :command "which"

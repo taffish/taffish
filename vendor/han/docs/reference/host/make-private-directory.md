@@ -14,6 +14,8 @@
 
 Create a new directory with mode 0700 under `parent`. Supply an existing trusted directory as a literal Unix name or concrete physical pathname. Han obtains 16 bytes of system randomness for the name and uses exclusive directory creation. A collision or random source failure signals a file error. Existing entries are never reused.
 
+On x86-64 Linux, name generation can wait for `getrandom` to initialize. A random source failure signals `file-operation-error` with operation `:entropy` before directory creation.
+
 The single result is a literal string ending in `/`. A relative parent gives a relative name. Save the result and arrange cleanup with `unwind-protect`. Protect intermediate components and directory entries against concurrent replacement during use and cleanup.
 
 ## Examples

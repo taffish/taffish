@@ -19,7 +19,7 @@ Arguments:
 | Argument | Type | Meaning |
 | --- | --- | --- |
 | `taf-code` | string | TAF source code. |
-| `input-args` | list | Argument list such as `("cmd" "--name" "x")`. |
+| `input-args` | list | Arguments without the launcher name, such as `("--name" "x")`. |
 | `context` | alist or `taf-context` | Runtime context. |
 
 Return: shell string.
@@ -38,6 +38,16 @@ Common errors:
 4. No emitter matches a tag.
 
 ## Compilation Stage APIs
+
+### `taffish.core:lex-taf`
+
+```lisp
+(taffish.core:lex-taf taf-code)
+```
+
+This semi-stable entry reads a source string in memory and returns a list of
+positioned `taf-line` objects. A non-string signals an error. See the
+[lexer](../taffish-core/lexer.md) for lexical diagnostics.
 
 ### `taffish.core:parse-taf`
 
@@ -59,6 +69,29 @@ Suitable for:
 
 Not suitable for: argument binding or shell generation.
 
+### `taffish.core:analyze-taf-flow`
+
+```lisp
+(taffish.core:analyze-taf-flow program)
+```
+
+This semi-stable export supports static Flow analysis across TAFFISH modules.
+Pass the `taf-program` from `parse-taf`. The analyzer scans `[[taf: ...]]` calls
+in `<taffish>` blocks without binding arguments, performing I/O or executing code.
+
+The result is a plist with `:phase "compile-before-body"` and two vectors.
+
+- `:steps` numbers occurrences from 1 in source order. Each step records its
+  location, command, arguments and any recognized redirects or pipes. A dynamic
+  command can be `:null`. Treat `:shell "partial"` as incomplete evidence.
+  Step IDs cannot predict runtime order or which branches will run.
+- `:issues` records the line, column and message of each `taffish-error`
+  caught while scanning a line. Analysis continues on later lines. A parse
+  failure before this call still needs handling at `parse-taf`.
+
+Pass one step to [`taf.core:flow-step-help`](taf-core-api.md#tafcoreflow-step-help)
+to look up a child App in a local installation.
+
 ### `taffish.core:normalize-input-args`
 
 Stability: semi-stable.
@@ -69,7 +102,9 @@ Stability: semi-stable.
 
 Role: convert list input into `han.args:args-input`.
 
-Note: TAFFISH fills a default command name `taffish`. Upper layers usually do not need to call this directly unless debugging argument input.
+The [normalizer](../taffish-core/input.md) prepends `taffish` for Han and
+keeps the entire caller-supplied list in `raw-argv`. The caller provides
+`:cmd` and `:argv` separately in the context.
 
 ### `taffish.core:normalize-input-context`
 
@@ -186,13 +221,17 @@ Internal modules can use it to signal positioned errors. Note that some ordinary
 ## Call Example
 
 ```lisp
-(let* ((taf-code "RUN
+(let* ((taf-code "ARGS
+<!(--/-n)name>
+RUN
 <shell>
 echo ::name::")
        (shell (taffish.core:taffish-to-shell
                taf-code
-               '("demo" "--name" "Alice")
-               '((:user . "alice")
+               '("--name" "Alice")
+               '((:cmd . "demo")
+                 (:argv . ("--name" "Alice"))
+                 (:user . "alice")
                  (:workdir . "/tmp")
                  (:loaddir . "/tmp")))))
   shell)

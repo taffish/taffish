@@ -85,9 +85,13 @@ ecl -norc -shell scripts/check-suite.lisp
 
 ## 验证进程监管
 
-在仓库根目录执行 `python3 scripts/check-supervision.py sbcl`，让[外部驱动](../../scripts/check-supervision.py)构建并运行独立程序。其他后端可换用 `ecl`、`ccl` 或 `lispworks`，并通过 `--lisp` 指定可执行文件。发版时在两个平台的 SBCL、ECL、CCL 和 Linux LispWorks Professional 上验证独立程序。macOS LispWorks Personal 的 Listener 结果单列。六组公开 CI 都通过库套件执行真实的子进程测试，两组 SBCL 还会运行该驱动。
+在仓库根目录执行 `python3 scripts/check-supervision.py sbcl`，让[外部驱动](../../scripts/check-supervision.py)构建并运行独立程序。其他后端可换用 `ecl`、`ccl` 或 `lispworks`，并通过 `--lisp` 指定可执行文件。发版时在两个平台的 SBCL、ECL、CCL 和 Linux LispWorks Professional 上验证独立程序。macOS LispWorks Personal 的 Listener 结果单列。六组公开 CI 都通过库套件执行真实的子进程测试，三个 Linux 作业和 macOS 的 SBCL 作业还会运行该驱动。
 
 [示例程序](../../scripts/supervision-demo.lisp)只使用 Common Lisp 和 Han 的公开接口。Python 负责组织构建和从外部观察程序。全部通过时，驱动打印 `PASS supervised delivery` 并以状态 0 退出。需要检查产物时用 `--keep` 指定尚未使用的目标文件名。在目标平台核对输出中的动态库信息。
+
+在 x86-64 Linux 的四种实现上都要有 `cc` 和系统开发头文件。外部驱动另需 `readelf`，会核对实际嵌入模块的依赖及 glibc 符号版本，删除检查用副本后，在 HOME 和临时目录不可用的条件下运行交付程序。
+
+用 `--keep /path/to/han-demo` 保留程序，记录 SHA-256，在各目标环境执行 `HAN_DEMO_ACTION=compatibility /path/to/han-demo`，核对状态 0 和唯一输出 `PASS Han compatibility`。该模式需要 `/bin/pwd` 和 `/bin/sh`。发行前另在 glibc 2.17、2.28、2.31、2.33、2.34 和当前构建环境用同一 LispWorks 产物检查会话、进程回收、并发描述符和真实错误条件。记录内核版本，单列共享内核的用户空间验证。
 
 - 既要试启动失败，也要试成功启动后退出 127。比较真实信号和恰好同值的退出码。分别测试继承、合并、精确替换和空环境，核对父进程的目录及环境保持原样。
 - 让两路同时输出超过管道容量的数据，核对字节、摘要和每路完整性。覆盖正好达到上限和超过一个字节、取消时无输出或连续输出，以及子进程和管道先后结束的两种顺序。[进程监管](../user/process.zh-CN.md)
@@ -152,6 +156,8 @@ python3 scripts/check-docs.py --implementation ccl --lisp "$CCL_BIN"
 README 和手册中的 `lisp` 示例须在两种语言中保持一致。每个示例独立运行，末行沿用下节的结果或错误标注。需要手工设置路径或在指定 Listener 中执行的准备步骤使用 `lisp manual` 围栏。检查器比对两版的准备代码，但不在批处理中执行它。
 
 ## 验证符号参考
+
+手册和符号示例的检查器都要求工作进程以 0 退出，且标准输出末行有唯一的通过标记。两者都会在标准输出和标准错误中检查[已知运行时异常](../../scripts/example-diagnostics.txt)，包括 ECL 退出异常和 CCL Mach 异常。普通编译提示可以保留。即使示例得到预期返回值，工作进程失败时也要检查两路输出。
 
 在仓库根目录分别运行 `sbcl --script scripts/check-reference.lisp`、`ecl -norc -shell scripts/check-reference.lisp` 和 `"$CCL_BIN" --no-init --batch --quiet --load scripts/check-reference.lisp`。[校验脚本](../../scripts/check-reference.lisp)根据实际导出符号核对两种语言的条目，以及每个语言版本的包索引和字母索引。脚本逐对比较符号名、签名、示例代码及预期结果。每次运行校验脚本时，每个相同的示例只执行一次，由选定的 Lisp 实现另启进程加载当前仓库并运行。
 

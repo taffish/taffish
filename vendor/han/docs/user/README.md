@@ -4,6 +4,8 @@
 
 ## Load the library in your program
 
+On x86-64 Linux, keep the entire `host/` directory including `child-linux.c`. All four Lisps need a C11 compiler named `cc`, system development headers, writable cache and temporary directories, and access to `getrandom` to name a private build directory. This applies even if you use just one Han package. A delivered program can launch controlled children without a compiler or writable temporary directory. [Runtime requirements](../upgrade-0.5.md)
+
 The following commands load all eleven packages. Run the shell commands from the Han checkout, in the directory containing `han.asd`.
 
 | Lisp | How to load Han |

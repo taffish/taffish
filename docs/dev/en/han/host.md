@@ -30,7 +30,7 @@ Unsupported implementations load `unsupported.lisp`; calling related functions s
 6. delete-directory-tree.
 7. temporary-directory.
 8. POSIX shell token escaping.
-9. Temporary input/output file mechanism needed by synchronous process execution.
+9. Temporary input and output files for synchronous text capture.
 
 ## Runtime I/O And Terminal Detection
 
@@ -99,6 +99,10 @@ Use the exported macro only at an executable entry point. Library functions cont
 
 ### Supervised children
 
+On x86-64 Linux, Han 0.5.1 embeds its [process launcher](../../../../vendor/han/host/child-linux.lisp) at build time. The [build environment](../build-from-source.md#requirements) needs a C11 compiler. The [target host](../../../../install/README.md#linux-runtime-requirements) needs the kernel features and permissions to load the embedded module. macOS keeps its existing launch mechanism.
+
+TAFFISH uses supervised processes to [probe CPU availability](../../../../taf-core/project/compile.lisp) and [inspect installation directories](../../../../taf-core/hub/diagnostics.lisp). These probes capture output through pipes. They can still fail if the host blocks process startup.
+
 Use [`han.process:run-program-supervised`](../../../../vendor/han/docs/user/process.md) with an absolute program path, separate arguments and an output budget. Check the stop reason, exit or signal, and completeness of each captured byte stream. A `:completed` result can have a nonzero exit code. Reaping covers the direct child only. The caller checks the container or descendants separately.
 
 On `supervision-error`, inspect the partial result, cleanup error and close error. A live `child-error-token` needs follow-up before retrying. Background launches use `start-background-program`. A PID alone cannot confirm completion. See [runner policy](../../../../taffish-mcp/runner-policy.lisp) and [run receipts](../../../../taffish-mcp/runner.lisp).
@@ -113,7 +117,7 @@ SBCL uses:
 4. `sb-ext:run-program`
 5. `O_APPEND` with `write(2)` for complete UTF-8 log records
 
-Synchronous execution captures stdout/stderr to temporary files and then reads strings back or replays them to streams.
+The synchronous text interface can use temporary files to capture stdout and stderr before returning strings or replaying output to streams.
 
 ## LispWorks Implementation
 

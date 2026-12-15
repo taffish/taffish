@@ -82,7 +82,11 @@
   (%catalog-parse (%catalog-decode bytes)))
 
 (defun %catalog-read-bytes (path limit)
-  (with-open-file (input path :direction :input :element-type '(unsigned-byte 8))
+  ;; Some delivered runtimes report an open failure as SIMPLE-ERROR.
+  ;; Limit this conversion to opening the stream, never the format checks.
+  (with-open-stream (input (handler-case
+                               (open path :direction :input :element-type '(unsigned-byte 8))
+                             (simple-error () (%catalog-fail "io" "Cannot open ~A." path))))
     (let ((n (file-length input)))
       (%catalog-ensure (and n (<= n limit)) "size" "File exceeds ~D bytes." limit)
       (let ((bytes (make-array n :element-type '(unsigned-byte 8))))
@@ -102,6 +106,12 @@
   (han.path:directory-pathname
    (%hub-installed-path-key (han.path:absolute-pathname root) t)))
 
+(defun %hub-path-probe-output (script label arguments limit)
+  ;; Only the three fixed filesystem probes call this. Paths are literal argv.
+  (or (%probe-command-output (list* "/bin/sh" "-c" script label arguments)
+                             limit 30 :environment '(("LC_ALL" . "C")))
+      (%catalog-fail "inspection-failed" "Could not complete ~A." label)))
+
 ;; A single fixed POSIX probe checks the endpoint and every ancestor, including
 ;; dangling links. Never interpolate filenames into a command. On macOS /tmp,
 ;; /var and /etc are system aliases. Check their exact targets before use.
@@ -117,7 +127,10 @@ while [ \"$p\" != / ] && [ -n \"$p\" ]; do
       *) return 2 ;;
     esac
   fi
-  if [ \"$p\" != \"$leaf\" ] && [ -e \"$p\" ] && [ ! -d \"$p\" ]; then return 2; fi
+  if [ \"$p\" != \"$leaf\" ] && [ -e \"$p\" ]; then
+    [ -d \"$p\" ] || return 2
+    [ -x \"$p\" ] || exit 3
+  fi
   p=${p%/*}
 done
 [ -e \"$leaf\" ] || return 1
@@ -133,14 +146,11 @@ for path do
 done")
 
 (defun %catalog-probe-paths (paths kind)
-  (multiple-value-bind (out err code)
-      (han.os:run-program
-       (list* "/bin/sh" "-c" *catalog-path-probe* "taf-catalog" kind paths)
-       :output :string :error-output :string :ignore-error-status t)
-    (declare (ignore err))
-    (%catalog-ensure (and (eql code 0) (= (length out) (length paths))
+  (let ((out (%hub-path-probe-output *catalog-path-probe* "taf-catalog"
+                                     (cons kind paths) (length paths))))
+    (%catalog-ensure (and (= (length out) (length paths))
                           (every (lambda (c) (find c "012")) out))
-                     "path" "Incomplete path probe.")
+                     "inspection-failed" "Incomplete path probe.")
     out))
 
 ;; Only bound around the read-only phase of a repair plan. Never reuse

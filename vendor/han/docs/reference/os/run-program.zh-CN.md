@@ -14,6 +14,8 @@
 
 通过 `han.host:run-program-sync` 同步执行。字符串列表表示 argv，命令字符串按 shell 语法解释。默认 stdin 读到 EOF，两路输出各自捕获为字符串。发送文本时可传入字符输入流。默认返回非零整数退出码，将 `ignore-error-status` 设为 `nil` 时则触发错误。指定输出流时会在运行完成后重放文本。
 
+省略 `:input` 或传入 `nil` 时，Han 通过空临时文件提供 EOF。即使两个输出通道都直接写入指定文件，这种输入方式也需要可写的临时目录。
+
 传入 `:input t` 时，LispWorks、ECL 和 CCL 会等到标准输入结束才启动子进程。CCL 按 UTF-8 解码捕获的输出，其他适配器沿用宿主默认外部编码。流的处理方式见[宿主函数](../host/run-program-sync.zh-CN.md)。
 
 在 ECL 和 CCL 上，给同步输入输出的任一通道传 `:stream` 会在启动前发出 `simple-error`。要取得实时管道，使用 [han.host:run-program](../host/run-program.zh-CN.md)。

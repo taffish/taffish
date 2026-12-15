@@ -1,6 +1,29 @@
 # 用 AI 查询、编写和运行 TAFFISH
 
+## 直接使用随包 Skill
+
+[Reproducible Bioinformatics Skill](../../../../skills/reproducible-bioinformatics/SKILL.md) 可帮助兼容的 AI 助手选择工具、比对结果并[整理复现所需的交接材料](../../../../skills/reproducible-bioinformatics/assets/handoff.md)。助手能访问该 Skill 后，查阅公开资料或分析你提供的记录都无需在本机安装 TAFFISH 或注册 MCP。
+
+- **查公开资料。** “只查 Hub。FastQC 0.12.1-r1 怎么指定输出目录？请附上该版本的资料来源。”
+- **查本机安装。** “请分别查看我的个人安装和系统共享安装，告诉我哪里装了这个版本，不要运行 FastQC。”
+
+**找到 Skill。** 按标准路径安装 0.13.0 时，安装器默认创建[个人或共享链接](../../../../install/README-CN.md#agent-skill)。在 AI 助手所在的机器上刷新 Skill 列表或重启客户端。若发现多个副本，请核对客户端实际加载的路径。安装器保留客户端原有的 MCP 配置。
+
+要单独使用 Skill，请按客户端的导入方式加载[完整的 `reproducible-bioinformatics` 目录](../../../../skills/reproducible-bioinformatics/)，保留 `SKILL.md` 及其配套脚本和参考资料。TAFFISH 安装器不会更新独立副本。
+
+**核对本机记录。** 经授权，助手可以通过已有的 MCP 连接或[本机 CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations) 查询。获准使用 Shell 时，也可以通过 [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) 启动 `taffish-mcp`，经 stdio 通信，无需注册。脚本不接收命令行参数，原样转发消息。
+
+**逐条核对连接。** Skill 启动脚本从自身环境读取 `TAFFISH_MCP_MODE`。客户端另行注册的服务可能使用其他模式。0.13.0 默认使用 `classic`，允许管理写入，关闭执行功能。助手可以在这条连接上只做查询。修改前须获得授权，不得擅自切换模式或代用户批准计划。
+
+使用前和回退版本后，都应通过 `taffish_get_version` 和 `tools/list` [核对服务](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection)。如果要求**连接本身为只读模式**，需确认 `mode=readonly`、`execution_enabled=false`，且工具列表与该模式相符。0.12.0 等旧服务可能不报告模式，仍列出管理工具。无法确认所需模式时，请停用该连接。
+
+启动脚本优先使用 `TAFFISH_MCP_BIN` 指定的可信绝对路径，其次读取 `<TAFFISH_HOME>/share/skills/.taffish-local` 中的安装路径。独立副本会搜索 `PATH` 中的绝对目录。指定路径或绑定无效时，先修复再重试。
+
+系统安装的服务仍以调用者身份运行。查询 App 时默认为个人范围 `scope: "user"`。共享 App 需另用 `scope: "system"` 查询。仅凭 Hub 上的版本信息无法确认本机是否已安装。
+
 ## 先以只读模式连接
+
+若要求 Skill 建立只读连接，请在启动脚本的环境中设置 `TAFFISH_MCP_MODE=readonly`。下例单独配置客户端的原生 MCP 连接。
 
 在支持本地 stdio 的 MCP 客户端中，把启动程序设为已安装的 `taffish-mcp` 的绝对路径，参数留空，工作目录选本次项目。配置项名称以客户端为准。例如使用 `mcpServers` 的客户端可以这样配置，替换示例路径后重连。
 
@@ -16,7 +39,7 @@
 }
 ```
 
-请 AI 调用 `taffish_get_version`、`taffish_check_environment` 和 `taffish_get_config_paths`，确认它实际看到的模式、安装范围和后端。请勿把密钥或密码写进参数。只读模式仍能读取本地资料，须在合适的系统账户下使用。首次安装、本体升级和运行时条款见[安装说明](../../../../install/README-CN.md)。
+先在这条连接上用 `taffish_get_version` 和 `tools/list` [确认只读模式](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection)，再调用 `taffish_check_environment` 和 `taffish_get_config_paths` 核对后端与安装范围。请勿把密钥或密码写进参数。只读模式仍能读取本地资料，须在合适的系统账户下使用。首次安装、本体升级和运行时条款见[安装说明](../../../../install/README-CN.md)。
 
 | 模式 | 能做什么 |
 | --- | --- |
@@ -34,13 +57,27 @@
    | --- | --- |
    | 查询选项、默认值和限制 | 调用 `taffish_get_app_interface`，传入 `target`，核对 `scope` 和含 `-rN` 的完整版本。后续查询保留 `target`，从返回值中选 `entry` ID，再选 `scenario` 键或 `parameter` ID。 |
    | 检查参数组合 | 调用 `taffish_plan_invocation`，传入 `kind=app`、`appRef`、`scope`、`interfaceSha256`、`entry`、`scenario` 和以输入 ID 为键的 `values`。保留 `0`、`false` 等值的 JSON 类型，省略用户未提供的参数。 |
-   | 缺少 interface 时查封装帮助 | 尝试 `taffish_summarize_app_usage`。说明证据缺口，不能编造 ID、摘要或选项。 |
+   | 缺少 interface 时查封装帮助 | 给 `taffish_summarize_app_usage` 传入 `target`。需要匹配的本地 Index 条目。说明证据缺口，不能编造 ID、摘要或选项。 |
    | 已有确切参数，只想预览封装展开结果 | 调用 `taffish_compile_app_invocation`，传入 `target` 和原始字符串数组 `args`。需要能在本地 Index 解析目标，并有已安装的源码。编译只检查 TAF 绑定，底层工具是否接受这些选项仍未知。 |
+
+   查询已安装的 interface 无需可写的临时目录。`not-installed` 只针对本次查询的版本和安装范围。
+   若返回 `inspection-failed`，请保留单独查到的启动器信息，
+   核对安装范围、读取权限及宿主是否允许启动本地检查进程。
+   先排除检查失败的原因，再判断是否需要安装或修复 App。
+
+   定位安装、查询 interface 和用法摘要、预览封装时，沿用同一 `scope` 和版本。
+   优先将 `taffish_locate_app` 返回的 `artifact_name` 作为 `target` 并省略 `version`。
+   使用包名时，`version` 需包含打包修订号。版本 ID 为 `v1.2.3-r1` 时，传入
+   [完整标签](../../../standards/zh-CN/mcp-interface-spec.md#阅读-app-和项目摘要)
+   `vv1.2.3-r1`。核对返回的 `version_id` 或 `app.version` 后再继续。
+
+   引用安装来源提交前先核对 `trust.source_commit_verified`。若 `main_analysis.status`
+   不是 `complete`，先看原因。此时即使参数列表为空，也不能推断没有必填输入。
 
    描述较长时按[分页规则](README.md#已安装-app-的-interface)继续查询。仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
 
 2. **一次性脚本**。通过 `taffish_get_help` 查询 `reference` 目录，再按需查 `language`、`arguments`、`shell`。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
-3. **可共享 Flow**。用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。宿主编辑器修改源文件，MCP 用返回的项目目录作为 `startDir` 检查、构建命令并再检查。固定依赖，补齐帮助和 interface。需要运行时切换到单独的 `execute` 会话，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
+3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时切换到单独的 `execute` 会话，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
 
 ```text
 <taffish>
@@ -51,7 +88,18 @@ cat 'demo reads.txt' > summary.txt
 {"kind":"file","path":"demo.taf","inputs":["demo reads.txt"],"outputs":["summary.txt"]}
 ```
 
-文件和项目的 `args` 是字符串数组。`stdin` 可指定一个已列入 `inputs` 的文件，省略时为 EOF。不会读取协议输入。缺少旧 App 描述时，在授权后运行 `taf update`，再对准确版本执行 `taf install APP VERSION --repair`。`classic` 的 `taffish_update_index` 默认只更新索引，主动传 `syncInterfaceCatalog: true` 才同步参数库，须另查 `interface_catalog.status`。修复和发布仍由 CLI 负责。
+文件和项目的 `args` 是字符串数组。`stdin` 可指定一个已列入 `inputs` 的文件，省略时为 EOF。不会读取协议输入。
+
+## 缺少 App 描述时
+
+先核对已安装的完整版本（含 `-rN`）和安装范围。若查询返回 `inspection-failed`，请检查访问权限后重试。若已安装的 App 确实缺少描述（`missing`），可在获得授权后按下表更新并修复，两步都要沿用原安装范围。给修复命令加上 `--dry-run` 可预览变更。
+
+| 安装范围 | 更新 | 修复已安装版本 |
+| --- | --- | --- |
+| 用户级 | `taf update` | `taf install APP VERSION --repair` |
+| 系统级 | `taf update --system` | `taf install --system APP VERSION --repair` |
+
+`classic` 模式的 `taffish_update_index` 默认只更新索引。如需同步参数库，在对应的 `scope` 下传入 `syncInterfaceCatalog: true`，并单独检查 `interface_catalog.status`。修复和发布仍由 CLI 负责。
 
 ## 只读检查 Flow
 
@@ -69,6 +117,10 @@ cat 'demo reads.txt' > summary.txt
 确认程序可执行（用 `test -x "$TAFFISH_MCP_RUNNER"` 检查）。确认默认引擎连接的是本机，Docker 须使用本地 Unix 套接字。MCP 进程环境中的 `DOCKER_HOST`、`DOCKER_CONTEXT`、`CONTAINER_HOST` 和 `CONTAINER_CONNECTION` 必须未设置或为空，即使它们指向本机。
 
 先在工作区以外新建仅本人可访问的状态目录。将以下变量配置到客户端启动环境。路径为示意，状态目录须用真实绝对路径，镜像使用本机检查得到的完整镜像 ID。选择一个有 `/bin/sh`、`ln`、`wc`、`cat` 的本地镜像。镜像、引擎和 PATH 由维护者控制，不能由项目提供。
+
+执行器拒绝 `Config.Volumes` 非空的镜像。若计划声明了镜像引用，该引用须在本机解析到
+`TAFFISH_MCP_IMAGE` 指定的 ID，且镜像的 `Config.Entrypoint` 必须为空或未设置。
+若计划没有声明镜像引用，执行器直接使用配置的镜像 ID。两种方式都以 `/bin/sh` 启动。
 
 ```sh
 export TAFFISH_MCP_MODE=execute
@@ -93,4 +145,4 @@ mkdir -m 700 "$TAFFISH_MCP_STATE"
 
 首版每个状态目录同时运行一项。只支持独立的 `/work`、单镜像或简单 shell 片段，无网络、不拉镜像、不挂载宿主项目或 home。输入副本只读。限时 60 秒、1 CPU、512 MiB 内存、64 个进程，工作区 64 MiB。输入输出合计最多 32 个简单的非隐藏 ASCII 文件名，忽略大小写后也不能重复；单个输入最多 8 MiB，总输入 32 MiB，回传的输出和诊断共用 8 MiB 预算（含封装）。不支持依赖目录树、任意挂载、嵌套容器、动态多文件收集或 Apptainer 执行。CLI 原有语义不变。
 
-参见[接口契约](../../../standards/zh-CN/mcp-interface-spec.md)、[开发说明](README.md)和[可选 AI 使用指引](../../../../skills/taffish/SKILL.md)。
+参见[接口契约](../../../standards/zh-CN/mcp-interface-spec.md)、[开发说明](README.md)和 TAFFISH 提供的可选 Skill [Reproducible Bioinformatics](../../../../skills/reproducible-bioinformatics/SKILL.md)。

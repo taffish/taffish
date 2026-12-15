@@ -1,6 +1,10 @@
 # GitHub Organization Architecture
 
-This document records the TAFFISH GitHub organization structure, repository responsibilities, release flow, and Gitee mirror relationship. It describes ecosystem topology. It does not replace the field-level specifications for `taffish.toml`, Hub index, or install metadata. For GitHub Actions, index jobs, GHCR publishing, and Gitee synchronization, see [Automation Pipeline Architecture](automation-pipelines.md). For the lifecycle of a single app from creation to user-installable state, see [App Release Lifecycle](app-release-lifecycle.md). For the maintainer-side local factory, see [taffish-hub Architecture](taffish-hub-architecture.md).
+This page maps the TAFFISH repositories on GitHub and their Gitee mirrors.
+For the responsibilities of each workflow, see [Automation Pipeline Architecture](automation-pipelines.md).
+[App Release Lifecycle](app-release-lifecycle.md) follows one App from project
+creation to installation. [Hub Architecture](taffish-hub-architecture.md)
+describes the local maintainer workspace.
 
 ## Core Principles
 
@@ -22,8 +26,8 @@ These two names must not be mixed. GitHub `taffish` is the canonical identity; G
 
 ```mermaid
 flowchart TD
-    A["taffish/taffish<br/>core CLI distribution"] --> B["taf new / taf publish"]
-    B --> C["taffish/<app><br/>one taf-app per repository"]
+    A["taffish/taffish<br/>core CLI distribution"] --> B["taf new / taf publish --yes"]
+    B --> C["taffish/&lt;app&gt;<br/>one taf-app per repository"]
     C --> D["Git tag<br/>v&lt;version&gt;-r&lt;release&gt;"]
     C --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
     C --> F["taffish/taffish-index<br/>static index.json"]
@@ -41,10 +45,10 @@ flowchart TD
 
 | Repository | Role | Notes |
 | --- | --- | --- |
-| `taffish/taffish` | Core source and command release repository | Contains source code, `taf`, `taffish`, `taffish-mcp`, install scripts, shell completion, Vim files, docs, and binary release payloads. |
+| `taffish/taffish` | Core source and releases | Maintains the source for `taf`, `taffish` and `taffish-mcp`, the [Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md), installers, shell completions, Vim files, documentation and platform packages. |
 | `taffish/.github` | Organization profile repository | GitHub organization profile and project overview. |
 
-`taffish/taffish` is the source repository and the entry point for local CLI artifacts. It should remain the main user entry for installing `taf`, `taffish`, and `taffish-mcp`.
+Start with [the core repository](../../../README.md#quick-install) to install the three commands. Both 0.13.0 platform packages include the same Skill files. The [installer](../../../install/README.md#agent-skill) manages local discovery links and leaves the client's MCP configuration unchanged.
 
 ### Documentation And Presentation Repositories
 
@@ -59,7 +63,8 @@ The `docs/` directory in this repository records implementation, specification, 
 
 | Repository | Role | Notes |
 | --- | --- | --- |
-| `taffish/taffish-index` | Static app index | Publishes `index/index.json` for `taf update`. |
+| `taffish/taffish-index` | Static App index | Publishes `index/index.json` for `taf update`. |
+| `taffish/interface-catalog` | Versioned App parameter descriptions | When the index advertises a catalog snapshot, `taf update` verifies it before local use. |
 
 Default index URL:
 
@@ -67,7 +72,7 @@ Default index URL:
 https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
 ```
 
-The index is the directory layer between local `taf` and the remote app ecosystem. `taf search`, `taf info`, and `taf install` consume the local cached index instead of scanning the GitHub organization directly.
+The index is the directory layer between local `taf` and the remote app ecosystem. `taf search`, `taf info` and indexed installs read the cached index. A private install with `taf install --from .` uses the local project directly.
 
 ### App Repositories
 
@@ -103,17 +108,20 @@ taf-<app-name>-v<version>-r<release>
 
 ## App Repository Responsibilities
 
-An app repository should:
+For Apps published with TAFFISH 0.13.0, the repository should contain
+`taffish.toml`, the declared main file (normally `src/main.taf`), `docs/help.md`,
+a README and a LICENSE. Both previewing and applying a publication with
+`taf publish` require a matching `help-v1` description with status
+`ready` in `docs/interface.cwl`. See the [publication requirements](../../standards/en/taffish-project-spec.md).
 
-1. Store `taffish.toml`, `src/main.taf`, `docs/help.md`, README, and LICENSE.
-2. Use Git tags as immutable version identifiers.
-3. Optionally build and publish container images through GitHub Actions.
-4. Expose a source ref through release or tag so the index can reference it.
-5. Keep `[repository].url` pointing to the canonical GitHub URL.
+Use immutable Git tags to identify versions and keep `[repository].url`
+pointing to the canonical GitHub repository. The index discovers versions
+by tag. A GitHub Release is optional.
 
-An app repository should not act as the global registry. Global discovery, search, and installation should be handled by `taffish-index` and Hub.
-
-Apps with Dockerfiles should own their own `build-image.yml`. `taf new --docker` can generate this workflow: on tag push or manual dispatch, it reads `[container]`, builds, and pushes `ghcr.io/taffish/<app>:<version>-r<release>`. This workflow is responsible only for that app's container image, not for the global index.
+For an App with a Dockerfile, keep `build-image.yml` in the App repository.
+`taf new NAME --tool --docker` generates this workflow. A version tag push or
+manual run triggers it to read `[container]`, build the image and push it to
+`ghcr.io/taffish/<app>:<version>-r<release>`. The index updates separately.
 
 ## Release Flow
 
@@ -124,26 +132,30 @@ Typical flow:
 ```text
 taf new
   -> generate taf-app project skeleton
-taf build
-  -> generate target/<artifact>
-  -> synchronize flow dependencies
-taf publish
-  -> check project
-  -> check LICENSE / release.md
-  -> git commit
-  -> git tag v<version>-r<release>
-  -> git push
-  -> optional GitHub Release
-app image workflow
+taf check
+  -> validate project and dependencies
+taf build (optional for publication)
+  -> generate local wrapper and frozen snapshot
+taf publish --release --dry-run
+  -> check project, ready interface, LICENSE and release.md
+  -> review repository, tag and Release plan
+taf publish --release --yes
+  -> ensure release commit, push and tag v<version>-r<release>
+  -> ensure GitHub Release
+app image workflow (containerized apps)
   -> build and push GHCR image
 taffish-index workflow
   -> read app metadata
   -> update taffish-index
 taf update
   -> user downloads index
-taf install
-  -> user clones/copies source according to index and builds locally
+taf install <app> <version-id>
+  -> obtain the indexed source and build the wrapper locally
+<command>-v<version-id>
+  -> run a small example and verify the result
 ```
+
+`taf publish` previews by default. Only `--yes` applies the plan. For a tag-only publication, omit `--release` in both steps.
 
 `taf publish` does not handle GitHub login and does not synchronize Gitee mirrors. Authentication, permissions, and mirror sync belong to environment and platform governance.
 
@@ -156,10 +168,10 @@ For pre-release checks, post-release verification, and recovery steps, see [App 
 Core rules:
 
 1. Repository/source fields in the index point to canonical GitHub URLs by default.
-2. Gitee mirrors are applied through user config `source.rewrite`.
+2. Set `[index].url` for the index mirror and `[[source.rewrite]]` for App source mirrors.
 3. Index schema must follow `taffish.index/v1`.
 4. The same schema can be distributed through GitHub raw, Gitee raw, or local files.
-5. The index job does not build Docker/GHCR images; it only records declared container metadata.
+5. Each App workflow builds its image. The index checks published image digests and platforms and records backend test results.
 
 GitHub default:
 
@@ -173,7 +185,15 @@ China profile default:
 https://gitee.com/taffish-org/taffish-index/raw/main/index/index.json
 ```
 
-The current `taffish-index` implementation uses GitHub Actions to scan the `taffish` organization on a daily schedule or manually, then commits generated `index/` files back to the `taffish-index` repository. It prioritizes release tags and does not include default-branch snapshots in the formal index by default.
+The [index workflow](automation-pipelines.md#automation-2-index-scanning-and-generation)
+checks every 4 hours and skips scheduled updates if the last report was
+published less than 20 hours ago. Manual requests bypass this interval.
+Production indexes immutable release tags. Only the aggregation job can
+commit and push the checked `index/` files.
+
+The optional GitHub Latest designation and the index's [default version](../../standards/en/hub-index-spec.md)
+serve different purposes. When a package's `latest` is `null`, select an
+indexed version by its full ID.
 
 ## Automation Boundaries
 
@@ -186,7 +206,10 @@ The TAFFISH ecosystem has at least four independent automations:
 | Web Hub deploy/read | `taffish/taffish.github.io` | Display apps, versions, dependencies, and install commands from the index. |
 | Gitee mirror sync | Mirror-maintenance pipeline | Mirror canonical GitHub repositories to `taffish-org`. |
 
-`taffish-hub` also contains maintainer-side `hubctl`, which reports upstream version updates into a review queue. It does not edit apps, build images, or publish repositories.
+In the [Hub workspace](taffish-hub-architecture.md), maintainers use
+`hubctl` to check upstream sources and manage a review queue. Confirm
+publication separately for each version. Closing a queue item does not
+publish an App.
 
 These automations must stay isolated. App build failures should not corrupt the global index; Web deploy failures should not break `taf update`; Gitee mirrors should not rewrite the canonical index; upstream detection should not auto-upgrade scientific software.
 
@@ -247,7 +270,7 @@ The GitHub organization should distinguish permission scopes:
 | Scope | Suggested permission |
 | --- | --- |
 | `taffish/taffish` | Strict write access; releases require review. |
-| `taffish-index` | Automation bot can write; human changes should be reviewed. |
+| `taffish-index` | Restrict workflow writes to the aggregation job. Review manual changes. |
 | app repositories | app maintainer can write; core maintainer keeps admin. |
 | `.github` and docs | maintained by core maintainers to avoid drift. |
 | GHCR packages | tied to app repository permissions to avoid accidental overwrite. |

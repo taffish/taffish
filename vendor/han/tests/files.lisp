@@ -44,9 +44,34 @@
                 (declare (ignore fd))
                 (check-equal :entropy op)
                 (if (= 1 (incf calls))
-                    (progn (check-equal 256 count) (fill buffer 7) 0)
+                    (progn (check-equal 256 count) (fill buffer 7) count)
                     (progn (check-equal 1 count) -5))))))))
     (check-equal 2 calls)))
+
+(deftest test-host-entropy-progress ()
+  ;; A short result followed by EINTR must neither drop nor replay bytes.
+  (let ((calls 0))
+    (check-equal
+     '(1 2 3)
+     (coerce
+      (han.host::%fo-random-bytes
+       3 (lambda (op fd buffer count)
+           (declare (ignore fd))
+           (check-equal :entropy op)
+           (ecase (incf calls)
+             (1 (check-equal 3 count) (setf (aref buffer 0) 1) 1)
+             (2 (check-equal 2 count) -4)
+             (3 (check-equal 2 count) (setf (aref buffer 0) 2 (aref buffer 1) 3) 2))))
+      'list))
+    (check-equal 3 calls))
+  (dolist (rc '(0 2 -38 -1))
+    (check-equal
+     (list :entropy (when (minusp rc) (- rc)))
+     (multiple-value-list
+      (%file-failure
+       (lambda ()
+         (han.host::%fo-random-bytes
+          1 (lambda (&rest args) (declare (ignore args)) rc))))))))
 
 (deftest test-host-private-directory-permissions ()
   (%in-file-test-directory

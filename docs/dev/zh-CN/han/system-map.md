@@ -1,6 +1,6 @@
 # han ASDF 与包边界
 
-[主系统和开发系统](../01-asdf-system-map.md)均使用内置的 [Han Lisp 0.5.0](README.md)。加载 ASDF 系统 `han` 时会一并加载十一个包。
+[主系统和开发系统](../01-asdf-system-map.md)均使用内置的 [Han Lisp 0.5.1](README.md)。加载 ASDF 系统 `han` 时会一并加载十一个包。
 
 ## 加载顺序
 
@@ -19,6 +19,8 @@ path
 json
 args
 ```
+
+在 x86-64 Linux 上，`han.host` 加载 [child-linux.lisp](../../../../vendor/han/host/child-linux.lisp)，由它编译并嵌入 [child-linux.c](../../../../vendor/han/host/child-linux.c)。源码树须保留这两个文件。详见[构建需求](../build-from-source.md#需求)。
 
 这个顺序反映了依赖方向：
 

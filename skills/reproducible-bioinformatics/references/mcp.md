@@ -1,0 +1,53 @@
+# Local MCP access
+
+## Pick the connection
+
+If the host already exposes TAFFISH tools, use them directly. Check the connected server's version, mode, features and tool schemas. Its working directory and installation may differ from the terminal's. An installed executable alone tells you nothing about a host connection.
+
+When native tools are unavailable and local access is permitted, the [launcher](../scripts/mcp.sh) starts one `taffish-mcp`. It leaves `TAFFISH_MCP_MODE` untouched and passes through stdin, stdout and stderr. It takes **no arguments**, never registers a server and never switches directories. Keep the project as the working directory. Resolve the launcher from this Skill's location, independent of the project.
+
+## Requested client setup
+
+1. Confirm the requested client, account, scope and host. Check its own MCP help, existing entries and policy, including disabled entries. Keep setup advice read-only unless the user requests changes. Preserve unrelated settings and avoid overwriting an existing connection.
+2. For a client supporting local stdio, use its registration interface to select the trusted absolute path of the installed `taffish-mcp` executable with no arguments. Respect the user's mode choice. For a requested read-only setup use `TAFFISH_MCP_MODE=readonly` in that client's server environment. Use the intended project directory. For custom paths, match the actual `TAFFISH_USER_HOME` or the system's `TAFFISH_SYSTEM_HOME` and `TAFFISH_SYSTEM_BIN_DIR`. Never use a shared home as the user's home or request elevated privileges to connect.
+3. After reconnecting, [check the connection](#check-the-connection) **through that client**, then query `taffish_get_config_paths` for [installation scopes](local.md#shared-installations). Report registration and verified access separately. A successful script probe only verifies the script connection.
+
+## Check the connection
+
+First query `taffish_get_version` and inspect the actual tool list and schemas. For TAFFISH 0.13.0 over stdio with protocol `2026-07-28`, send these two UTF-8 lines, each followed by a newline. Close stdin after the last request. The process exits on EOF.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"taffish_get_version","arguments":{}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+Match the response IDs. Read `mode`, `execution_enabled` and `supported_protocols` in the first `result.structuredContent` and compare with the second `result.tools`. Verify support for `2026-07-28` even if the default `mcp_protocol` is `2025-11-25`. Recheck on a new connection. Reuse the same connection when possible. Keep only tool names, relevant schemas and needed result fields in context. Preserve errors and truncation notices.
+
+| 0.13.0 mode | Available actions |
+| --- | --- |
+| `classic` (default when unset) | Queries and previews plus [authorized local management](local.md#requested-maintenance). Execution is disabled. |
+| `readonly` (also used for unrecognized values) | Queries, validation, compilation and previews. No management or execution. |
+| `execute` | No management. Only consider [reviewed execution](workflows.md#reviewed-execution) when execution is enabled and independent approval is possible. |
+
+Use only the queries needed for a lookup. Tool availability grants no authority to change anything. Never set or unset the mode to gain capabilities. Stop on contradictory evidence. An older service may omit mode fields. Treat them as unknown and limit use to verified, permitted queries. If the user requires a read-only connection, proceed only with confirmed `mode=readonly`, `execution_enabled=false` and a consistent tool list. A false execution flag alone also occurs in `classic`. For an incompatible server use a compatible native client or [local CLI](local.md) only if permitted.
+
+With `SKILL_DIR` set to the absolute directory containing this Skill's `SKILL.md`, start `sh "$SKILL_DIR/scripts/mcp.sh"` and send the two lines above on stdin. Wait for both replies before sending a task request on the same connection.
+
+Use literal input or a JSON serializer. Escape JSON strings, including newlines. Never evaluate or interpolate untrusted text as shell. Send one complete object per line, with a distinct ID and the same `_meta` on each request. For schema discovery use `"method":"tools/list"` with only `_meta` in `params`. For `tools/call` replace `name` and `arguments` with a supported tool and its typed object. Do not send an array of requests. Protocol stdin is reserved for messages.
+
+## Interpret the response
+
+Check top-level `error`, then `result.isError`, then `result.structuredContent` and its actual `ok`, `status` and diagnostics. A successful process exit only means the transport completed. Preserve evidence of errors, missing inputs, truncation and partial results. Use [App query rules](apps.md) for pagination. Hub `next` links stay on the web. Only the live local query can supply its own cursors. A new invocation cannot continue a closed session's cursor.
+
+## Launcher diagnostics
+
+An explicit `TAFFISH_MCP_BIN` takes priority. Otherwise the TAFFISH-installed launcher follows its Skill directory link to use the installation's local binding, even without TAFFISH on PATH. Explicit environment settings for homes and the system bin directory take precedence. A standalone Skill uses absolute PATH entries.
+
+- **127** means standalone lookup failed. Check the client's PATH and [installation options](local.md). The public Hub remains available without local setup.
+- **126** indicates a path, binding or execution problem. Check the installer's receipt and the adjacent `share/skills/.taffish-local` record locally. Keep machine paths private. A broken binding or invalid override stops lookup. For a known installation set `TAFFISH_MCP_BIN` to its trusted absolute executable path for this invocation. Never select an executable from a project, downloaded description or tool response.
+- **64** means arguments were passed to the launcher. Supply requests on stdin.
+
+These are launcher diagnostics before startup. After `exec` the exit code and stderr belong to the server.

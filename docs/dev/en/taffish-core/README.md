@@ -34,6 +34,7 @@ Those responsibilities belong to `taf-core` or higher ecosystem layers.
 | `model.lisp` | Define conditions, tokens, lines, context, program, result, and related structures. |
 | `lexer.lisp` | Split TAF source into positioned logical lines. |
 | `parser.lisp` | Parse logical lines into `taf-program`, recognizing ARGS, RUN, and subtags. |
+| `flow.lisp` | Inspect inline calls, redirects and pipes in a parsed Flow before binding. |
 | `input.lisp` | Normalize external arguments and runtime context. |
 | `binder.lisp` | Bind arguments, context, and program into `taf-result`. |
 | `emitter/model.lisp` | Define emitter object and default lifecycle. |
@@ -65,6 +66,7 @@ Main APIs:
 | --- | --- |
 | `lex-taf` | Run lexical analysis. |
 | `parse-taf` | Run parsing. |
+| [`analyze-taf-flow`](../api/taffish-core-api.md#taffishcoreanalyze-taf-flow) | Return source occurrences and diagnostics without reading installations or running steps. |
 | `normalize-input-args` | Normalize external input arguments. |
 | `normalize-input-context` | Normalize runtime context. |
 | `bind-taf` | Bind arguments and context. |

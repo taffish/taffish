@@ -14,6 +14,8 @@
 
 Publish a vector of `(unsigned-byte 8)` at a literal Unix name or concrete physical pathname. The existing parent directory and the relevant directory entries must be under the caller's control. Create an exclusive sibling temporary file, write all bytes, set its permissions, synchronize that file by default, close it and then call `atomic-replace-file`. `mode` is the new file's permission bits from `0` through `#o777`. Existing target permissions are not copied. Invalid byte vectors or modes signal `type-error`.
 
+Han uses 16 bytes of system randomness for the temporary name. On x86-64 Linux this can wait for `getrandom` to initialize. A random source failure signals `file-operation-error` with operation `:entropy` before creating the temporary file.
+
 Returns `t` on success. The target may be absent or an ordinary file. Readers opening it across a replacement see either complete version. An error before the rename leaves the old target intact and triggers best-effort cleanup of the identified temporary file. The rename keeps its own `atomic-replacement-error` condition. Catch `file-error` for file failures across all stages. `:sync t` requests file `fsync`, with no parent directory sync or guarantee after power loss. Use a lock if multiple writers must coordinate.
 
 ## Examples

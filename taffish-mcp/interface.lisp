@@ -7,7 +7,7 @@
   (let* ((schema
            (%schema-object
             (cons "target" (%schema-string "Required on each lookup. Installed name, command or exact artifact."))
-            (cons "version" (%schema-string "Full packaging version including -rN. Omit if unknown."))
+            (cons "version" (%schema-app-version))
             (cons "scope" (%schema-string "user (default) or system."))
             (cons "entry" (%schema-string "Copy entries[].id, with or without #."))
             (cons "scenario" (%schema-string "Copy scenarios[].key for rules, examples and results."))
@@ -17,7 +17,7 @@
             (cons "query" (%schema-string "Optional substring filter on entries or selected inputs. Omit on first lookup."))
             (cons "offset" (%schema-integer "Zero-based. Repeat nextOffset with the pinned digest."))
             (cons "cursor" (%schema-string "For help-v1, repeat nextCursor and the same query within this session."))
-            (cons "queryId" (%schema-string "Same-page chain only. Omit queryId, cursor and offset on a new selection."))
+            (cons "queryId" (%schema-string "Optional on continuation. Still repeat the query and digest with the next cursor and offset. Omit queryId, cursor and offset on a new selection."))
             (cons "limit" (%schema-integer "1 to 30, default 10."))
             (cons "interfaceSha256" (%schema-string "Require this installed description digest."))))
          (tool (%tool "taffish_get_app_interface" "Read Installed App Interface"
@@ -298,9 +298,11 @@
                            "Check the indicated field against the exact App release. Do not infer a command.")
                           ((member reason '("missing" "private" "template") :test #'equal)
                            (format nil "~A No typed plan. Read same-version help. With exact user argv, local Index and source, taffish_compile_app_invocation can preview the wrapper only."
-                                   (cond ((equal reason "missing") "Review taf update and CLI repair for this version.")
+                                   (cond ((equal reason "missing") "Ask before running taf update and taf install APP VERSION --repair in the CLI. Use the exact installed version and original scope. For system installs add --system to both commands. To preview the repair, add --dry-run to the install command only.")
                                          ((equal reason "private") "Check the private project's bundled interface.")
                                          (t "A template has no verified usage."))))
+                          ((equal reason "inspection-failed")
+                           "Check scope, read access and permission to start local probes. Installation state is unknown. Do not repair on this evidence.")
                           ((equal reason "not-installed") "Check installed versions and scope.")
                           ((equal reason "ambiguous") "Select an exact installed artifact.")
                           (t "Inspect local installation and interface provenance. Do not infer bindings."))))

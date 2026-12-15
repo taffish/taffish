@@ -31,14 +31,15 @@ An app version can be understood through these states:
 
 | State | Representative artifact | Notes |
 | --- | --- | --- |
-| Draft | local app worktree | The app is still being edited and is not installable by users. |
+| Draft | local app worktree | Once local checks pass, `taf install --from .` can install the draft privately. This path skips index lookup and automatic dependency installation. |
 | Validated | `taf check` passes | Metadata, main `.taf`, help docs, dependencies, and container declarations satisfy the basic contract. |
 | Built | `target/` artifacts | Local command wrapper exists; containerized apps may also have a local image. |
-| Source published | GitHub commit, tag, Release | Canonical source ref exists and can be indexed. |
+| Source published | GitHub commit, tag, optional Release | Canonical source ref exists and can be indexed. |
 | Image published | GHCR image | OCI image for a containerized app is pushed and should be public. |
 | Indexed | `taffish-index/index/*.json` | Users can discover the version after `taf update`. |
 | Mirrored | Gitee source/index mirror | China-profile users can read the index and clone source through mirrors. |
-| Install verified | local `taf install` succeeds | The user path is verified from discovery to install to command execution. |
+| Install verified | `taf install` and `taf which` | The installed version, source and launcher match the intended release. |
+| Run verified | output and exit status | The versioned launcher runs a representative example and produces the expected result. |
 | Maintained | `hubctl` / new release | Future upstream updates, packaging fixes, and doc changes. |
 | Archived | `apps-archive/` snapshot | Maintainer-side snapshot of a published version. |
 
@@ -49,16 +50,19 @@ Not all states are advanced by one command. TAFFISH intentionally separates loca
 ```mermaid
 flowchart TD
     A["local draft<br/>taf new / edit"] --> B["local validation<br/>taf check / taf run"]
-    B --> C["local build<br/>taf build / taf build --image"]
-    C --> D["publish source<br/>taf publish --release"]
+    B --> C["optional local build<br/>taf build / taf build --all"]
+    B --> P["preview<br/>taf publish --release --dry-run"]
+    C --> P
+    P --> D["publish source<br/>taf publish --release --yes"]
     D --> E["GitHub tag<br/>v&lt;version&gt;-r&lt;release&gt;"]
-    E --> F["app image workflow<br/>GHCR image"]
-    E --> G["index workflow<br/>taffish-index"]
+    E -->|containerized apps| F["app image workflow<br/>GHCR image"]
+    E -->|next eligible scan| G["index workflow<br/>taffish-index"]
     F --> H["post-publish checks"]
     G --> H
-    H --> I["user path<br/>taf update / taf install"]
-    I --> J["mirror path<br/>Gitee profile validation"]
-    K["hubctl upstream check"] --> L["maintenance queue<br/>update/updates.md"]
+    H --> I["install exact version<br/>taf update / taf install / taf which"]
+    I --> R["run versioned command<br/>check output and exit status"]
+    R --> J["mirror path<br/>Gitee profile validation"]
+    K["hubctl maintenance checks"] -->|queue updates enabled| L["maintenance queue<br/>update/updates.md"]
     L --> A
 ```
 
@@ -100,7 +104,7 @@ Complete the generated `docs/interface.cwl` template in English using the [`help
 Check immediately:
 
 1. `[package].name` is the final package name and should not churn.
-2. `[repository].url` points to the GitHub canonical repository, not Gitee or an internal mirror.
+2. For publication, set `[repository].url` to the canonical GitHub repository. Local development can use other Git hosts. Keep mirror URLs separate.
 3. `[command].name` starts with `taf-`.
 4. Public Hub apps should include `[meta]` for discovery and categorization.
 5. Tool apps should include `[upstream]` whenever possible: original software, version, upstream open-source license, citation/DOI/PMID, and source.
@@ -114,8 +118,8 @@ Publishing an app is not just adding a `.taf` file to a repository. Maintainers 
 | --- | --- | --- |
 | app identity | `[package]` | Determines version id, tag, index record, and install target. |
 | canonical repository | `[repository].url` | Source identity recorded in the index. |
-| command entry | `[command]` / `src/main.taf` | Determines installed command name. |
-| runtime semantics | `[runtime]` | Determines pipe support, command mode, and related behavior. |
+| command entry | `[command].name` / `[package].main` | Names the installed command and identifies the TAF entry point. |
+| runtime declarations | `[runtime]` | Describes intended pipeline and command mode support. The TAF source and invocation determine how the wrapper behaves. |
 | discovery metadata | `[meta]` | Records domain, category, summary, and search keywords. |
 | container declaration | `[container]` | Determines image, Dockerfile, and build platforms. |
 | platform constraints | `[platform]` | Records OS, arch, container requirement, and resource needs. |
@@ -153,7 +157,7 @@ taf check
 7. A containerized app's `[container].image` tag matches the version id.
 8. The main `.taf` file references the same container image.
 9. A containerized app declares valid `[smoke]` metadata.
-10. Flow dependencies match actual references.
+10. The Flow declares every referenced command and any explicitly pinned version. If you use `taf build` to synchronize `[dependencies]`, review the changes to `taffish.toml` and rerun `taf check`.
 11. Any parameter description present matches the project and its declared profile. A local pass with a missing file, a template or a legacy draft still requires author work before publication.
 
 Maintainers should also run a minimal local smoke test:
@@ -179,11 +183,15 @@ target/taf-<app>-v<version>-r<release>
 target/.taf-<app>-v<version>-r<release>/
 ```
 
-The built command uses a frozen source snapshot instead of reading the current
-`src/` live. A private `.taf-build.json` records exact source/wrapper identities.
-Repeating `taf build` with unchanged, valid artifacts is write-free; changed,
-missing, corrupt, or extra snapshot content causes a transactional exact rebuild.
-This makes local verification closer to what users will install.
+The command wrapper uses a frozen source snapshot. A private `.taf-build.json`
+records the source and wrapper digests. When `taf build` reports `up-to-date`,
+it leaves the wrapper and snapshot unchanged. Changes to the source or missing,
+corrupt or extra snapshot files trigger a transactional rebuild.
+
+For a Flow, `taf build` synchronizes `[dependencies]` in `taffish.toml` **before**
+checking the cache. Even an `up-to-date` build can rewrite that section and
+remove comments in it. Review the manifest diff and rerun `taf check` before
+publishing. See [how command builds work](../../dev/en/taf-core/project-build.md).
 
 For a containerized app that needs a local image test:
 
@@ -197,8 +205,7 @@ or build command and image together:
 taf build --all --backend docker
 ```
 
-Publish the App source. A plain `taf publish` works without a prebuilt wrapper or
-even a `target/` directory. Keep the template’s `target/.gitkeep` and leave generated
+`taf publish` publishes the App source. It requires neither a prebuilt wrapper nor a `target/` directory. Hub maintainers still run the local builds required by their release checks. Keep the template’s `target/.gitkeep` and leave generated
 files out of Git. For older Apps, [check what Git will include](../../dev/en/taf-core/project-publish.md#role).
 
 If you also want a local command build before the release commit, add `--build`.
@@ -208,7 +215,9 @@ publishes the GHCR image separately.
 
 ## Phase 5: Pre-Publish Dry Run
 
-Edit `release.md` first. Its first line must be a real release summary and must not keep the default `# TODO: release summary` placeholder. The whole file becomes GitHub Release notes.
+`taf publish` previews the plan by default. `--yes` applies it. The example below requests a GitHub Release with `--release`. Omit `--release` to publish the source and tag alone.
+
+For a GitHub Release, edit `release.md` first. Replace `# TODO: release summary` on the first line with a real summary. The whole file becomes the Release notes.
 
 Run:
 
@@ -225,11 +234,7 @@ The dry run should confirm:
 5. GitHub Release will be created if requested.
 6. Planned git/gh commands are expected.
 
-If the remote repository does not exist, create it manually first or publish with:
-
-```sh
-taf publish --release --yes --create-repo --public
-```
+If the remote repository needs to be created publicly, add `--create-repo --public` to both the preview and the confirmed command. Keep all other choices, including channel and `--build`, consistent between the two steps.
 
 Early official Hub apps should be public. Private apps may be useful for internal tests but should not enter the public index.
 
@@ -260,7 +265,7 @@ tag, repository-policy, or Release identities stop without force or overwrite.
 
 ## Phase 7: Publish Container Image
 
-If the app has a Dockerfile, tag push triggers:
+For an App using the generated image workflow, pushing the release tag triggers the following file.
 
 ```text
 .github/workflows/build-image.yml
@@ -284,17 +289,14 @@ After the image is published, verify:
 5. Image tag matches `taffish.toml` and `.taf` container tag.
 6. Target runtime machines can reach the registry.
 
-If image build fails, do not mutate the published tag. Fix Dockerfile or packaging, increment `release`, and publish a new tag such as `0.1.0-r2`.
+If the image build fails, keep the published tag intact. When a Dockerfile or packaging fix is needed, increment `release` and publish a new Git tag, for example from `v0.1.0-r1` to `v0.1.0-r2`.
 
 ## Phase 8: Enter The Index
 
-After app source is published, `taffish-index` workflow scans GitHub `taffish`:
-
-```text
-taffish-index/.github/workflows/build-index.yml
-```
-
-It prioritizes release tags instead of default branches. A repository is indexed when it usually satisfies:
+The [Index workflow](https://github.com/taffish/taffish-index/blob/main/.github/workflows/build-index.yml)
+scans the `taffish` organization during scheduled or manual App updates.
+Pushing an App tag does not trigger an immediate scan. The production index
+accepts only immutable release tags. Check each release against these criteria.
 
 1. Root `taffish.toml` exists.
 2. Required fields are valid.
@@ -304,9 +306,9 @@ It prioritizes release tags instead of default branches. A repository is indexed
 6. Release tag uses `v<version>-r<release>`.
 7. Container, dependency, and platform fields are parseable by the index builder.
 8. Release source commit can be recorded as `source.commit`.
-9. Containerized apps can pass declared `[smoke]` checks and produce digest/platform metadata.
+9. For containerized Apps, image inspection records the digest and platforms, and all required backends pass the declared `[smoke]` checks. The report lists advisory failures separately.
 
-Successful index workflow commits generated files:
+The aggregation stage publishes the static index, including these files.
 
 ```text
 index/index.json
@@ -314,47 +316,42 @@ index/packages/<package>.json
 index/commands/<command>.json
 ```
 
-For user-side supply-chain tracing, the important result is not only that the
-package appears in the index. The index should also carry the source commit,
-container digest/platform metadata, and smoke status when those are applicable.
-
-If an app is missing from the index, inspect index workflow warnings first, then app repository discovery rules.
+Check the exact version in `index/index.json`, its `source.commit` and, where
+applicable, the image digest, platforms and smoke results. An older version
+can remain listed when a new one fails. If the version is missing, check the
+workflow logs and `index/reports/latest.json` for discovery or validation failures.
 
 ## Phase 9: User-Path Verification
 
-Publishing does not end when a GitHub tag exists. It ends when users can install through the index.
+Verify the exact release, including `-rN`. GitHub Latest, the [index recommendation](../../standards/en/hub-index-spec.md) and the unversioned local launcher can select different versions. A package can also have no recommended default (`"latest": null`).
 
-Verify in a clean environment or isolated TAFFISH home:
+Use a clean test environment with the selected user home’s `bin/` first on `PATH`. Replace `my-tool` and `0.1.0-r1` with the published package and version ID.
 
 ```sh
 taf update
 taf search my-tool
-taf info my-tool
-taf install --dry-run my-tool
-taf install my-tool
-taf which taf-my-tool
-taf-my-tool -- --help
-taf-my-tool-v0.1.0-r1 -- --help
+taf info my-tool 0.1.0-r1
+taf install --dry-run my-tool 0.1.0-r1
+taf install my-tool 0.1.0-r1
+taf which --json taf-my-tool-v0.1.0-r1
 ```
 
-The goal is not "the local worktree runs". The goal is "the user can discover
-from index, install from source ref/commit, pass install-side source commit
-verification when `source.commit` exists, and run the installed command".
+Compare `version_id`, `launcher_file` and `source_commit` with the intended release. If the index supplies `source.commit`, installation verifies Git `HEAD` and a clean worktree before building.
 
-For flow apps, verify dependencies install automatically:
+For an indexed Flow, also check the installed dependency versions.
 
 ```sh
-taf install my-flow
+taf install my-flow 0.1.0-r1
 taf list
 ```
 
-For containerized apps, verify backend and registry availability:
+Test execution separately. For a tool that supports `--help`, check the versioned launcher first.
 
 ```sh
-taf-my-tool -- --help
+taf-my-tool-v0.1.0-r1 -- --help
 ```
 
-If a specific development backend must be forced, return to the app worktree and use `taf run --backend docker -- --help`; installed commands should run according to their compiled container tag and runtime rules.
+Then run a small representative input with the same versioned command. Check the exit status and expected output. For containerized Apps, check registry access and record which backend actually ran the example. A development run such as `taf run --backend docker -- --help` exercises the worktree separately.
 
 ## Phase 10: Gitee And China Mirror Verification
 
@@ -383,12 +380,13 @@ to = "https://gitee.com/taffish-org/"
 enabled = true
 ```
 
-Verification:
+Use a separate, empty test home without `TAFFISH_CONFIG` or `TAFFISH_INDEX_URL` overrides. Open the `install.json` path reported as `metadata_file` by `taf which --json`. Check that `resolved_source_url` uses the mirror and `source_commit` matches the original release.
 
 ```sh
-taf config init --china --force
+taf config init --china
 taf update
-taf install my-tool
+taf install my-tool 0.1.0-r1
+taf which --json taf-my-tool-v0.1.0-r1
 ```
 
 Gitee mirror does not change index schema, package identity, or canonical source. It only lets users download index and clone source from mirror URLs.
@@ -403,27 +401,29 @@ In `taffish-hub`, published app snapshots can be copied manually to:
 apps-archive/
 ```
 
-The archive does not replace Git tags. It is a maintainer-side snapshot for comparison, migration, and batch review.
+Keep the Git tag as the release reference. Maintainers use the local snapshot
+for comparisons, migrations and batch reviews.
 
-`hubctl` handles upstream checks:
-
-```sh
-hubctl/target/hubctl check --all
-```
-
-It writes pending work to:
-
-```text
-update/updates.md
-```
-
-After a maintainer migrates, tests, publishes, and archives one app update, they can mark it done from inside that app project:
+From the Hub workspace root, maintainers can preview a full scan without
+changing the queue.
 
 ```sh
-hubctl/target/hubctl check --finish
+hubctl/target/hubctl check --all --no-write
 ```
 
-`hubctl` does not edit apps, build images, or publish. It is only a maintenance queue.
+Inside an App project in that workspace, use the installed `hubctl` on `PATH`
+to preview a single check.
+
+```sh
+hubctl check --no-write
+```
+
+Without `--no-write`, `hubctl check --all` can update `update/updates.md`.
+On versions with publication tracking, it can also record verified releases.
+Use `hubctl check --finish` only for an unregistered single-App item. For a
+registered candidate, follow the publication verification procedure in the
+manual for your version of `hubctl`. A closed queue item alone does not prove
+publication. These checks never publish the App.
 
 ## Version Advancement Rules
 
@@ -456,7 +456,7 @@ Do not overwrite published tags. Publish a new `release` for fixes.
 | tag pushed but GitHub Release is missing | Rerun the same `taf publish --release --yes ...` command to reconcile and create only the missing Release. |
 | GHCR build fails | Fix Dockerfile/metadata, increment `release`, and publish again. |
 | GHCR package is not public | Change package visibility; app source does not need to change. |
-| index missing app | Check index workflow warnings, fix metadata, publish a new release. |
+| Index missing a version | Check scan coverage and the report. If the App source needs a fix, publish a new release. |
 | Gitee mirror lags | Sync mirror; do not change canonical index. |
 | user install fails | Separate index download, source clone, build, container pull, and runtime failures. |
 
@@ -466,7 +466,7 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 
 - [ ] `name`, `version`, `release`, and `repository.url` in `taffish.toml` are correct.
 - [ ] `command.name` starts with `taf-`.
-- [ ] `src/main.taf` can be parsed by `taf check`.
+- [ ] `taf check` parses the entry point declared in `[package].main` (typically `src/main.taf`).
 - [ ] `docs/help.md` is updated.
 - [ ] For tools and flows, the commit to publish contains a valid `docs/interface.cwl` with profile `help-v1` and status `ready` matching the package, command, repository and full version, including `-rN`. Partial coverage is allowed. [App parameter description](../../standards/en/taffish-project-spec.md#app-parameter-description)
 - [ ] `LICENSE` is neither empty nor a placeholder template.
@@ -477,15 +477,15 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 - [ ] For containerized apps, local `taf build --image --backend ...` and `taf run --backend ...` use consistent backends.
 - [ ] For flow apps, dependencies match actual references.
 - [ ] `taf run` or the minimal real use case passes.
-- [ ] `taf build` or `taf build --all` passes.
-- [ ] `release.md` first line and release notes are ready.
-- [ ] `taf publish --release --dry-run` output is expected.
+- [ ] Where local build verification is required, `taf build` or `taf build --all` passes.
+- [ ] For a GitHub Release, the first line and notes in `release.md` are ready.
+- [ ] The preview matches the intended publication. Use `taf publish --release --dry-run` for a GitHub Release or `taf publish --dry-run` for a tag only.
 
 ## Post-Release Checklist
 
 - [ ] GitHub repository exists under `taffish/<app>`.
 - [ ] Git tag `v<version>-r<release>` exists.
-- [ ] GitHub Release notes are correct.
+- [ ] If requested, the GitHub Release has the correct notes and channel.
 - [ ] For containerized apps, `build-image.yml` succeeded.
 - [ ] For containerized apps, GHCR package is public.
 - [ ] For containerized apps, index automation recorded digest/platform metadata and smoke status.
@@ -493,9 +493,9 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 - [ ] `taffish-index` workflow succeeded.
 - [ ] `index/index.json` contains the package/version.
 - [ ] `taffish.github.io` displays the app.
-- [ ] After `taf update`, `taf search` / `taf info` work.
-- [ ] `taf install --dry-run <app>` output is expected.
-- [ ] `taf install <app>` installs a runnable command.
-- [ ] `taf which <app>` / `taf list --json` show source commit metadata when present.
+- [ ] After `taf update`, `taf search <app>` finds the package and `taf info <app> <version-id>` shows the release.
+- [ ] `taf install --dry-run <app> <version-id>` previews the correct target.
+- [ ] `taf install <app> <version-id>` succeeds and `taf which --json <app> <version-id>` shows the expected launcher and source commit.
+- [ ] The versioned command produces the expected output and exit status on a representative input.
 - [ ] Gitee mirror is synchronized.
 - [ ] China profile `taf update` / `taf install` works.

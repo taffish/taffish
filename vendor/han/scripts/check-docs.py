@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ZH = ".zh-CN.md"
 FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```[ \t]*$", re.M | re.S)
 LINK = re.compile(r"\]\(([^\s)]+)\)")
+SUCCESS = "HAN-REFERENCE-EXAMPLE-PASSED"
+FAILURES = tuple((ROOT / "scripts/example-diagnostics.txt").read_text(encoding="utf-8").splitlines())
 
 
 def counterpart(path):
@@ -77,6 +79,13 @@ def blocks(page):
     return [(m[1], m[2]) for m in found if m[1].split()[:1] == ["lisp"]]
 
 
+def worker_output_ok(status, stdout, stderr):
+    out = stdout.splitlines()
+    return (status == 0 and out[-1:] == [SUCCESS] and out.count(SUCCESS) == 1
+            and not any(line.lstrip(" \t").startswith(FAILURES)
+                        for line in out + stderr.splitlines()))
+
+
 def run_guides(pages, command):
     count = 0
     for page in sorted(pages):
@@ -91,16 +100,27 @@ def run_guides(pages, command):
             if kind != "lisp":
                 raise ValueError(f"{page}: unexpected Lisp fence {kind!r}")
             result = subprocess.run(command, cwd=ROOT, input=body, encoding="utf-8",
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if result.returncode or result.stdout.splitlines()[-1:] != ["HAN-REFERENCE-EXAMPLE-PASSED"]:
-                raise ValueError(f"{page}: example {number} failed\n{result.stdout}")
+                                    capture_output=True)
+            if not worker_output_ok(result.returncode, result.stdout, result.stderr):
+                raise ValueError(f"{page}: example {number} failed (status {result.returncode})"
+                                 f"\nstdout\n{result.stdout}\nstderr\n{result.stderr}")
             count += 1
     if not count:
         raise ValueError("No executable guide examples found")
     print(f"PASS {count} matching README and guide examples.")
 
 
+def check_worker_output():
+    fault = "  Condition of type: SEGMENTATION-VIOLATION\n"
+    assert worker_output_ok(0, SUCCESS, "Compiler note")
+    assert not worker_output_ok(0, SUCCESS, fault)
+    assert not worker_output_ok(0, fault + SUCCESS, "")
+    assert not worker_output_ok(0, SUCCESS + "\n" + SUCCESS, "")
+    assert not worker_output_ok(1, SUCCESS, "")
+
+
 def main():
+    check_worker_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--implementation", choices=("sbcl", "ecl", "ccl"), default="sbcl")
     parser.add_argument("--lisp", help="path to the Lisp executable")

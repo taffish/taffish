@@ -13,17 +13,17 @@ TAF 程序本身描述“要做什么”，但真正运行时还需要外部世�
 
 ## normalize-input-args
 
-`normalize-input-args` 接收一个 list，例如：
+传入参数列表时省去启动命令名。`normalize-input-args` 调用 `han.args:parse-args-input`
+时传入 `'("taffish")` 作为 `add-cmd` 前缀。调用方给出的每一项都保留在 `raw-argv` 中。
 
 ```lisp
-("command" "--name" "alice")
+(let ((input (taffish.core:normalize-input-args '("--name" "alice"))))
+  (values (han.args:args-input-raw-cmd input)
+          (han.args:args-input-raw-argv input)))
 ```
 
-第一项被视为 command，后续项被视为 argv。函数内部调用：
-
-```lisp
-han.args:parse-args-input
-```
+两个返回值分别为 `"taffish"` 和 `("--name" "alice")`。即使首项是位置参数，也会保留在
+`raw-argv` 中。调用方另行在上下文中提供 `:cmd` 和 `:argv`，供[内置变量](binder.md)使用。
 
 如果输入不是 list，会抛普通 `error`。
 

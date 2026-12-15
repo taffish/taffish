@@ -93,7 +93,7 @@ The installer writes two launcher layers:
 
 Launchers are POSIX shell scripts that set:
 
-```sh
+```text
 TAF_LAUNCHER_NAME=<launcher-name>
 TAF_LAUNCHER_ARTIFACT=<artifact-name>
 ```

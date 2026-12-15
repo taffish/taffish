@@ -10,6 +10,7 @@ This directory records TAFFISH logical contracts and specification drafts. It re
 Current English entry:
 
 - [English specification draft](en/README.md)
+- [Tool and Flow help-v1 examples](en/help-v1-examples.md)
 - [Conformance checklist](en/conformance-checklist.md)
 
 ## Positioning

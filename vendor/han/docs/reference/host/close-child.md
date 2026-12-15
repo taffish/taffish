@@ -20,6 +20,8 @@ If the pending wait cannot be handed off, retrieve `han.host:child-error-token` 
 
 The default leaves a failed wait with the caller. During nonlocal exit, `:defer-on-error t` lets the host retain the wait if status collection or transfer fails. The token is then closed. Call [`reap-pending-children`](reap-pending-children.md) periodically if no more children will start.
 
+On ECL the first transfer of a pending wait starts one shared Lisp thread. It stays available until Lisp exits and sleeps while idle.
+
 ## Examples
 
 Release a silent child.

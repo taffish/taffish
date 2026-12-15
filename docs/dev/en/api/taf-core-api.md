@@ -130,6 +130,8 @@ Side effects:
 Command-wrapper output is content-addressed through a private build manifest.
 An unchanged valid wrapper/snapshot returns without rewriting either artifact;
 rebuild replacement is staged and rolls back to the last valid pair on failure.
+Flow dependency synchronization may rewrite `taffish.toml` before the check,
+even when the command result is `:up-to-date`.
 
 Return:
 
@@ -195,6 +197,10 @@ Latest designation, and is not used to allow or reject publication.
 
 ## Interface API
 
+The view, planning and Flow help functions are semi-stable. Compilation for
+isolation and byte decoding are internal adapters. These Lisp interfaces can
+evolve independently of the [MCP contract](../../../standards/en/mcp-interface-spec.md).
+
 ```lisp
 (taf.core:installed-interface-view target &key version (scope :user) user-home system-home)
 (taf.core:evaluate-interface-invocation document entry scenario values &optional context)
@@ -206,6 +212,72 @@ Latest designation, and is not used to allow or reject publication.
 3. Use the planner for wrapper arguments. Inspect the returned plist's `:status`, `:diagnostics`, `:assessment` and any `:collection-restriction`. A ready argument plan grants no permission and runs no command.
 
 When a numerical spelling matters, wrap document and input reads and evaluation in `taf.core:with-interface-number-tokens`. Use `taf.core:parse-unique-json` for the input object. `taf.core:interface-number-lexemes` and `taf.core:interface-default-lexemes` recover recorded spellings from that read. Do not reconstruct them from a rounded number.
+
+### `taf.core:flow-step-help`
+
+```lisp
+(taf.core:flow-step-help step &key (scope :user) entry scenario)
+```
+
+Pass one step plist from [`analyze-taf-flow`](taffish-core-api.md#taffishcoreanalyze-taf-flow).
+Choose the local scope (`:user` or `:system`) and optionally a child entry ID
+and scenario key. Inspect the returned plist's `:status`.
+
+| Status | Meaning |
+| --- | --- |
+| `"dynamic"` | No literal App command to look up. |
+| `"unavailable"` | No verified local `help-v1` description. Check `:reason`. |
+| `"select-entry"` | No unique entry was selected. Inspect `:candidates`, which can be empty. |
+| `"observations"` | Inspect `:help-query`, `:inputs` and `:unresolved-from` for the extent of static option matching. |
+
+An unknown scenario for a matched entry signals an error. The reader cannot
+verify what a later shell resolves or whether the App will accept the arguments.
+
+### `taf.core:flow-slot-help`
+
+```lisp
+(taf.core:flow-slot-help view process scenario key &optional (trail #()))
+```
+
+Pass a ready parent installation view, its selected `help-v1` process object,
+the scenario and slot keys, and optionally the vector of ancestors excluding
+this parent. A slot outside that scenario signals an error. The JSON result
+extends `trail` with the parent. If `helpResolved` is true, use `helpQuery`
+for the child. Otherwise inspect `reason` for a missing target, identity or
+input mismatch, cycle or depth limit. The parent's `provided` declarations
+alone cannot establish an override.
+
+Both helpers read at most one child in the same local scope. They do not
+consult the Index, install or repair Apps, forward arguments or run a step.
+
+### `taf.core:compile-isolated-invocation`
+
+```lisp
+(taf.core:compile-isolated-invocation kind path args &key command base-command)
+```
+
+This internal adapter compiles a program for an isolated `/work` context.
+Pass the argument list without the launcher name. For `:file` or `:project`,
+supply a workspace TAF file or project directory. For `:app`, pass the verified
+installation view's frozen `:main-file` as `path`, its versioned `:artifact`
+as `:command` and the binding plan's `:base-command` vector.
+
+The adapter reads local files. It signals errors for invalid paths, a TAF source
+over 1 MiB, invalid UTF-8, binding failures, nested `[[taf:` markers or
+unsupported container layouts. The returned plist includes `:program`, `:file`,
+`:image`, `:backend`, `:source-sha256`, `:manifest-sha256` and `:program-sha256`.
+Compilation does not stage files or execute the program. Eligibility checks
+and independent user approval remain separate [MCP steps](../taffish-mcp/usage.md).
+
+### `taf.core:decode-utf8-octets`
+
+```lisp
+(taf.core:decode-utf8-octets bytes)
+```
+
+This internal helper decodes an octet vector into a string in memory.
+Malformed or truncated UTF-8 signals an error with a byte offset. It never
+substitutes replacement characters or performs file I/O.
 
 ## Hub API
 
@@ -266,6 +338,20 @@ backups, validation, rollback and interrupted-journal limits. No MCP repair
 parameter or execution entry is added.
 
 Safety note: source URLs are resolved through system config rewrite rules. Installation runs git and build logic.
+
+### `taf.core:hub-install-from-project`
+
+```lisp
+(taf.core:hub-install-from-project &key (start-dir (han.os:current-directory))
+  (scope :user) user-home system-home system-bin-dir force-p dry-run-p prompt-p (verbose t))
+```
+
+This semi-stable entry implements [local project installation](../taf-core/hub-install-uninstall.md).
+It checks the project, derives a record from `taffish.toml` and returns the
+`hub-install` result. Invalid project metadata signals an error. It skips
+Index lookup and automatic dependency installation. Only a bundled interface
+is eligible. Use `:dry-run-p t` to preview. By default, installation can copy
+and build the project and write launchers and metadata in the selected scope.
 
 ### `taf.core:hub-install-all`
 
@@ -496,10 +582,11 @@ native events. See the [history contract](../../../standards/en/history-spec.md)
 | --- | --- |
 | `project-new` | Creates project files. |
 | `project-run` | Executes generated shell. |
-| `project-build` | Writes target and may build an image. |
+| `project-build` | May rewrite Flow dependencies, replace target artifacts or build an image. |
 | `project-publish` | Performs git/gh publication operations. |
 | `hub-update` | Writes the index and may access the network. Enabling `:sync-interface-catalog` also allows catalog cache updates. |
 | `hub-install` | Clones/copies/builds/writes launchers. |
+| `hub-install-from-project` | Copies and builds local project files and writes installation metadata and launchers. |
 | `hub-install-all` | May clone/copy/build/write many launchers when `yes-p` is true. |
 | `hub-upgrade` | May install newer app versions when `yes-p` is true. |
 | `hub-prune` | Deletes older local install roots and launchers when `yes-p` is true. |

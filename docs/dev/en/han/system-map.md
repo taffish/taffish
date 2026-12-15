@@ -1,6 +1,6 @@
 # han ASDF And Package Boundaries
 
-The [main and development systems](../01-asdf-system-map.md) both use `han` from [Han Lisp 0.5.0](README.md). All eleven packages load together.
+The [main and development systems](../01-asdf-system-map.md) both use `han` from [Han Lisp 0.5.1](README.md). All eleven packages load together.
 
 ## Load Order
 
@@ -19,6 +19,8 @@ path
 json
 args
 ```
+
+On x86-64 Linux, `han.host` includes [child-linux.lisp](../../../../vendor/han/host/child-linux.lisp), which compiles and embeds [child-linux.c](../../../../vendor/han/host/child-linux.c). Keep both files in the source tree. See the [build requirements](../build-from-source.md#requirements).
 
 This order reflects dependency direction:
 

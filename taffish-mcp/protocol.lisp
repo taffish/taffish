@@ -125,6 +125,14 @@ Safety:
        (parse-integer value :junk-allowed nil))
       (t default))))
 
+(defconstant +default-document-bytes+ 262144)
+
+(defun %document-byte-limit (arguments key)
+  (let ((value (%json-get arguments key +default-document-bytes+)))
+    (unless (typep value '(integer 0 *))
+      (error "~A must be a non-negative integer." key))
+    value))
+
 (defun %json-object-field (object key)
   (let ((value (%json-get object key (han.json:make-json-object))))
     (if (han.json:json-object-p value)

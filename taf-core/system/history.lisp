@@ -230,8 +230,9 @@
              (subseq line value-start end))))))))
 
 (defun %history-id-line-p (id line)
-  (and id
-       (string= id (or (%history-json-string-field line "id") ""))))
+  ;; A damaged record must not hide later matches. Keep the original line for output.
+  (let ((record (ignore-errors (han.json:parse-json line))))
+    (and (stringp id) (equal id (han.json:get-json record "id")))))
 
 (defun %history-line-summary (line)
   (let* ((time (%history-json-string-field line "time"))

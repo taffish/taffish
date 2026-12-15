@@ -61,12 +61,12 @@ https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<Y
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `name` | string | package 显示名，可与 key 一致。 |
-| `latest` | string | 默认 version id。 |
+| `latest` | string 或 null | 默认推荐的版本 ID。没有推荐版本时为 `null`。 |
 | `repository_url` | string | canonical repository URL。 |
 | `command` | object | package 默认 command 信息。 |
 | `versions` | object | version id 到 version record 的映射。 |
 
-`latest` 应指向 `versions` 中存在的 key。
+`latest` 非空时必须指向 `versions` 中已有的版本。推荐版本可以低于排序最高的版本。例如，只有预发布版的包可以保留 `"latest": null`，用户仍可指定版本安装。
 
 ## command entry
 
@@ -88,7 +88,7 @@ https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<Y
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `package` | string | 指向 `packages` 中的 package key。 |
-| `version` | string | 默认 version id，可省略时由 package latest 决定。 |
+| `version` | string 或 null | 该命令默认选用的已有版本 ID。省略或为 `null` 时使用所属包的 `latest`。 |
 
 ## version id
 
@@ -98,13 +98,14 @@ version id 当前采用：
 <version>-r<release>
 ```
 
-用户输入 version id 时，前导 `v` 会被规范化去掉。因此 `v0.1.0-r1` 和 `0.1.0-r1` 可以解析为同一个 version id。
+Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 ID。仅在解析用户输入的版本选择值时去掉开头的一个小写 `v`。
 
-version id 排序优先使用 `v<version>-r<release>` 语义：
+| 完整版本 ID | CLI 或 MCP 版本选择值 | 产物名后缀 |
+| --- | --- | --- |
+| `0.1.0-r1` | `0.1.0-r1` 或 `v0.1.0-r1` | `-v0.1.0-r1` |
+| `v0.1.0-r1` | `vv0.1.0-r1` | `-vv0.1.0-r1` |
 
-1. 如果 version 可按点分数字比较，则按数字比较。
-2. version 相同时按 release 正整数比较。
-3. 如果无法解析，则退回字符串比较。
+本地排序先按整数比较数字段，再比较预发布标识。同一数字版本的正式版高于预发布版，构建元数据不影响优先级。版本优先级相同时再比较包装修订号（`r10` 高于 `r9`）。其他格式也有确定的展示顺序，但升级或清理前必须能可靠比较。见[版本选择与安全清理](../../dev/zh-CN/taf-core/hub-system.md#版本选择与安全清理)。
 
 ## version record
 
@@ -131,7 +132,7 @@ version record 是具体发布版本。
 | `container` | object | 可选 | 容器信息。 |
 | `smoke` | object | 可选 | 声明式 smoke 检查和 index 侧 smoke 结果。 |
 | `source` | object | 安装建议 | source clone/copy 信息。 |
-| `dependencies` | object | 可选 | 依赖 app 信息。 |
+| `dependencies` | object 或 null | 可选 | 依赖 app 信息。 |
 
 ## `meta`
 
@@ -287,7 +288,7 @@ release tag 记录写入 `source.commit`。
 
 ## `dependencies`
 
-`dependencies` 是 object，key 是查询目标，value 是版本选择。
+`dependencies` 省略或为 `null` 表示无依赖。其他情况下该对象将查询目标映射到版本选择值。
 
 value 可以是：
 
@@ -295,9 +296,9 @@ value 可以是：
 2. `"latest"`
 3. `"*"`
 4. version id 字符串
-5. version id 字符串数组
+5. 由上述选择值组成的非空数组，每个元素分别解析
 
-`null`、`latest`、`*` 均表示使用默认版本。
+`null`、`"latest"` 和 `"*"` 均请求目标的默认版本。安装器也接受 `""` 表示相同含义。目标没有默认版本时，应指定确切的版本 ID。
 
 示例：
 
@@ -326,7 +327,9 @@ exact artifact name 形如：
 <command.name>-v<version>-r<release>
 ```
 
-如果用户查询的是 exact artifact name，同时又传入不一致的 version id，应报错。
+`taf info` 和普通的索引安装 `taf install` 优先使用显式指定的版本 ID，其次才使用命令或包的默认版本。精确命令名已指定版本，再传入冲突的版本 ID 会报错。
+
+包没有默认版本时，`taf info demo` 和 `taf install demo` 都无法选版。可用 `taf info demo 0.1.0-r1` 查看已收录的指定版本，用 `taf install --dry-run demo 0.1.0-r1` 预览安装。安装后，无版本别名指向同一作用域和命令目录内该命令已安装的最高版本。要运行本次指定的版本，请使用 `taf-demo-v0.1.0-r1`。
 
 ## index 更新
 

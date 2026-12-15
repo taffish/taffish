@@ -2,7 +2,7 @@
   :description "Han foundational Common Lisp utilities"
   :author "Kaiyuan Han"
   :license "MIT"
-  :version "0.5.0"
+  :version "0.5.1"
   :depends-on ("han" "uiop")
   :serial t
   :components

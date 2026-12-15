@@ -102,8 +102,10 @@
   ;; The caller has already handed off the wait. Keep it even if the
   ;; waiting thread itself encounters a transient host error.
   (handler-case
-      (loop while (eq :running (%p-collect-status pid)) do (sleep 1/20))
-    (child-process-error () (%defer-wait pid))))
+      ;; ECL's shared waiter polls every live PID once per sweep.
+      #+ecl (eq :running (%p-collect-status pid))
+      #-ecl (loop while (eq :running (%p-collect-status pid)) do (sleep 1/20))
+    (child-process-error () (%defer-wait pid) #+ecl nil)))
 
 (defun %p-transfer (child start)
   ;; Failure here is *after* exec. Keep the token reachable even for

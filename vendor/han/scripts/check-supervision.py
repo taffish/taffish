@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -140,11 +141,39 @@ def terminals(binary):
         os.close(slave)
 
 
+def check_launcher(work):
+    # Inspect the actual embedded object independently of the Lisp runtime.
+    module = work / "launcher.so"
+    info = subprocess.check_output(["readelf", "-dW", "-V", module], text=True,
+                                   env=dict(os.environ, LC_ALL="C"), timeout=10)
+    libraries = re.findall(r"\(NEEDED\).*\[(.*?)\]", info)
+    versions = re.findall(r"Name: GLIBC_([^\s]+)", info)
+    require(libraries == ["libc.so.6"] and versions, "unexpected launcher dependencies", info)
+    require(all(re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", v)
+                and tuple(map(int, v.split("."))) <= (2, 17) for v in versions),
+            "launcher exceeds glibc 2.17", versions)
+    print("PASS launcher", hashlib.sha256(module.read_bytes()).hexdigest(),
+          libraries, versions, flush=True)
+    module.unlink()  # exercise only the delivered image
+
+
 def run(binary, work):
     binary = binary.resolve()
     print("Demo", binary.stat().st_size, hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
     report = (["otool", "-L"] if os.uname().sysname == "Darwin" else ["ldd"]) + [binary]
     print(subprocess.check_output(report, timeout=10, text=True), flush=True)
+    # A regular file cannot be used as a directory even by a privileged user.
+    # Keep the surrounding runtime environment for implementations that need it.
+    if os.uname().sysname == "Linux":
+        if os.uname().machine == "x86_64":
+            check_launcher(work)
+        blocked = str(binary)
+        env = dict(os.environ, HAN_DEMO_ACTION="compatibility",
+                   TMPDIR=blocked, TMP=blocked, TEMP=blocked, HOME=blocked)
+        test = subprocess.run([binary], cwd="/", env=env, capture_output=True, timeout=30)
+        require((test.returncode, test.stdout, test.stderr) == (0, b"PASS Han compatibility\n", b""),
+                test.returncode, test.stdout, test.stderr)
+        print("PASS Linux launch and entropy with unusable scratch directories", flush=True)
     env = dict(os.environ, HAN_DEMO_ACTION="demo")
     test = subprocess.run([binary], cwd=work, env=env, capture_output=True, timeout=30)
     require((test.returncode, test.stdout, test.stderr) == (0, b"PASS Han demo\n", b""),

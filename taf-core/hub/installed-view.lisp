@@ -3,19 +3,32 @@
 ;;;; Read a published installation generation. Never consult the current
 ;;;; Index or shared ZIP, repair a pointer, or fall back to mutable sources.
 
+(defun %view-guard (function)
+  ;; Keep the shared repair/installation guard conservative. A read-only
+  ;; consumer must distinguish inaccessible evidence from confirmed damage.
+  (let ((result (%hub-interface-guard function)))
+    (if (and (eq :invalid (getf result :status))
+             (member (getf result :reason) '("io" "inspection-failed") :test #'equal))
+        (list :status :unavailable :reason "inspection-failed")
+        result)))
+
 (defun %view-alias-owner-p (entry)
   ;; Match the actual command alias, not whichever version sorts last.
   (let ((alias (getf entry :command-launcher-file)))
-    (and alias (not (%hub-installed-path-problem entry))
-         (not (%hub-diagnostic-file-issues alias :executable-p t))
-         (equal (%project-sha256-file alias)
-                (%project-sha256-string
-                 (%hub-install-launcher-string
-                  (getf entry :command-file) :launcher-name (getf entry :command-base)
-                  :artifact-name (getf entry :artifact-name)))))))
+    (when (and alias (not (%hub-installed-path-problem entry)))
+      (let ((issues (%hub-diagnostic-file-issues alias :executable-p t)))
+        (when (eq :unknown (%hub-diagnostic-state issues))
+          (%catalog-fail "inspection-failed" "Cannot inspect the command alias."))
+        (and (null issues)
+             (equal (%project-sha256-file alias)
+                    (%project-sha256-string
+                     (%hub-install-launcher-string
+                      (getf entry :command-file) :launcher-name (getf entry :command-base)
+                      :artifact-name (getf entry :artifact-name)))))))))
 
 (defun %view-select-installation (home target version)
-  (multiple-value-bind (entries issues) (%hub-diagnose-installations home (list target) t)
+  (multiple-value-bind (entries issues unresolved)
+      (%hub-diagnose-installations home (list target) t)
     (let* ((id (%hub-normalize-version-id version))
            (matches (remove-if-not (lambda (e) (%hub-uninstall-entry-match-p e target id)) entries))
            (alias-p (and (not id) matches
@@ -23,8 +36,16 @@
            (owners (if alias-p (remove-if-not #'%view-alias-owner-p matches) matches)))
       (cond
         ((not matches)
-         (if issues (list :status :invalid :reason "installation")
-             (list :status :unavailable :reason "not-installed")))
+         ;; An unreadable package may own a custom command. Do not claim
+         ;; absence, or let an unrelated failure hide a known bad receipt.
+         (cond ((some (lambda (i)
+                        (and (eq :invalid (getf i :state))
+                             (or (not id) (not (getf i :version-id))
+                                 (equal id (getf i :version-id)))))
+                      issues)
+                (list :status :invalid :reason "installation"))
+               (unresolved (list :status :unavailable :reason "inspection-failed"))
+               (t (list :status :unavailable :reason "not-installed"))))
         ((or (not owners) (rest owners))
          (list :status :unavailable :reason (if owners "ambiguous" "alias-unverified")
                :candidates (sort (mapcar (lambda (e) (getf e :artifact-name)) matches) #'string<)))
@@ -47,10 +68,13 @@
                      "source" "The receipt does not verify a source commit or local project.")
     project))
 
+(defun %view-declared-main (root)
+  (let ((toml (%parse-taffish-toml (han.path:join-path root "taffish.toml"))))
+    (%ensure-main-path (%toml-ref toml "package" "main" :required t))))
+
 (defun %view-snapshot-main (snapshot)
-  (let* ((toml (%parse-taffish-toml (han.path:join-path snapshot "taffish.toml")))
-         (relative (%ensure-main-path (%toml-ref toml "package" "main" :required t)))
-         (path (han.path:join-path snapshot relative)))
+  (let* ((*project-regular-input-p* #'%catalog-safe-file)
+         (path (han.path:join-path snapshot (%view-declared-main snapshot))))
     (%catalog-safe-file path)
     (%catalog-ensure (%hub-diagnostic-contained-p path snapshot)
                      "path" "Main file outside the frozen snapshot.")
@@ -88,10 +112,12 @@
          (receipt (%catalog-bounded-json path +catalog-manifest-limit+))
          (snapshot (%hub-interface-snapshot entry))
          (frozen (han.path:join-path snapshot "docs/interface.cwl")))
-    (%catalog-ensure
-     (and (equalp receipt (getf entry :metadata))
-          (eq :verified (getf (%hub-diagnose-entry entry) :state)))
-     "installation" "Cannot verify the installed receipt, launcher and snapshot.")
+    (%catalog-ensure (equalp receipt (getf entry :metadata))
+                     "installation" "The installed receipt changed.")
+    (let ((state (getf (%hub-diagnose-entry entry) :state)))
+      (%catalog-ensure (eq :verified state)
+                       (if (eq state :unknown) "inspection-failed" "installation")
+                       "Cannot verify the installed launcher and snapshot."))
     (let ((project (%view-project entry receipt scope snapshot)))
       (multiple-value-bind (bytes info damaged recovery provenance)
           (%hub-interface-read (getf entry :install-root) :with-provenance-digest t)
@@ -123,13 +149,13 @@
 document. A verified local installation is not permission to run it."
   (let* ((scope (%normalize-taffish-scope scope))
          (home (%taffish-home :scope scope :user-home user-home :system-home system-home))
-         (entry (%view-select-installation home target version)))
+         (entry (%view-guard (lambda () (%view-select-installation home target version)))))
     (if (getf entry :status) entry
         (append (list :scope scope :name (getf entry :package-name)
                       :version (getf entry :version-id) :command (getf entry :command-base)
                       :artifact (getf entry :artifact-name))
                 (handler-case
-                    (%hub-interface-guard (lambda () (%view-read-installation entry scope)))
+                    (%view-guard (lambda () (%view-read-installation entry scope)))
                   (%interface-problem (e)
                     (append (%hub-interface-failure "interface" e)
                             (list :issue (%interface-issue-name e)

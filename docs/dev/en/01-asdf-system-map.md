@@ -1,6 +1,6 @@
 # ASDF System And Module Map
 
-The [main system](../../../taffish.asd) `taffish` and the [development system](../../../taffish.dev.asd) `taffish.dev` both require Han Lisp 0.5.0 or later. This checkout includes [Han Lisp 0.5.0](han/README.md).
+The [main system](../../../taffish.asd) `taffish` and the [development system](../../../taffish.dev.asd) `taffish.dev` both require Han Lisp 0.5.1 or later. This checkout includes [Han Lisp 0.5.1](han/README.md).
 
 ## Main System Load Order
 

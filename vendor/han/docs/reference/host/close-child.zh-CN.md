@@ -20,6 +20,8 @@
 
 默认由调用方保留移交失败的句柄。非局部退出时可传 `:defer-on-error t`。若状态查询或移交失败，宿主接管等待，句柄随即关闭。后续不再启动程序时，可定期调用 [`reap-pending-children`](reap-pending-children.zh-CN.md)。
 
+在 ECL 上，首次移交尚未完成的等待时会启动一个共用的 Lisp 线程。它会保留到 Lisp 退出，空闲时休眠。
+
 ## 示例
 
 释放无输出的子进程。

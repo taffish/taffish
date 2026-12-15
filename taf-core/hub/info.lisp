@@ -46,6 +46,10 @@
      (subseq version-id 1))
     (t version-id)))
 
+(defun %hub-version-selector (id)
+  "Pass an exact ID through a user selector that consumes one leading v."
+  (if (%hub-string-prefix-p "v" id) (concatenate 'string "v" id) id))
+
 (defun %hub-normalize-target (target label)
   (cond
     ((stringp target)

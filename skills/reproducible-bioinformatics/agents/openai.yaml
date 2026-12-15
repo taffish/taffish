@@ -1,0 +1,6 @@
+interface:
+  display_name: "Reproducible Bioinformatics"
+  short_description: "Choose tools, check results and reproduce bioinformatics work"
+
+policy:
+  allow_implicit_invocation: true

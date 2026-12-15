@@ -81,6 +81,26 @@
                               ((string= line "exit") (return))
                               (t (error "Unexpected protocol input."))))))
 
+(defun demo-compatibility ()
+  ;; This mode can run in a read-only installation on another Linux
+  ;; distribution. It uses no build paths, scratch files or test framework.
+  (dolist (n '(0 1 255 256 257 513))
+    (assert (= n (length (han.host:secure-random-bytes n)))))
+  (let* ((before (han.host:cwd))
+         (r (demo-run '("/bin/pwd") :directory "/" :environment-mode :replace
+                      :max-output-bytes 2 :timeout 5)))
+    (assert (and (eql 0 (han.process:result-code r))
+                 (equalp #(47 10) (han.process:result-stdout r))
+                 (equal before (han.host:cwd)))))
+  (handler-case (progn (han.host:start-child '("/han-missing/command") :new-session t)
+                       (error "Expected failed exec"))
+    (han.host:child-process-error (e)
+      (assert (and (eq :spawn (han.host:child-error-operation e))
+                   (eql 2 (han.host:child-error-errno e))))))
+  (let ((r (demo-run '("/bin/sh" "-c" "exit 127") :timeout 5 :max-output-bytes 0)))
+    (assert (eql 127 (han.process:result-code r))))
+  (demo-line "PASS Han compatibility"))
+
 (defun demo-repeat ()
   (demo-line "start")
   (read-line)
@@ -103,6 +123,7 @@
     (let ((action (han.host:getenv "HAN_DEMO_ACTION")))
       (cond ((equal action "worker") (demo-worker))
             ((equal action "parent") (demo-parent))
+            ((equal action "compatibility") (demo-compatibility))
             ((equal action "repeat") (demo-repeat))
             ((equal action "tty")
              (demo-line (format nil "~D~D~D"

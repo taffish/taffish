@@ -16,7 +16,7 @@
     (han.process:result-stdout r)))
 
 (deftest test-process-help-and-version ()
-  (check-equal "0.5.0" (han.process:version nil))
+  (check-equal "0.5.1" (han.process:version nil))
   (check-true (search "run-program-supervised" (han.process:help nil)))
   (check-true (plusp (length (with-output-to-string (s) (han.process:version s))))))
 
@@ -47,6 +47,29 @@
     (han.host:child-process-error (e)
       (check-equal :spawn (han.host:child-error-operation e))
       (check-true (plusp (han.host:child-error-errno e))))))
+
+(deftest test-process-session-start-and-exit ()
+  ;; A session request must not mask chdir or exec errors. A real 127
+  ;; still has a token, a PID and a waitable status.
+  (let ((before (han.host:cwd)))
+    (dolist (bad '(("/bin/sh" "/han-missing/cwd") ("/han-missing/program" "/")))
+      (handler-case
+          (progn (han.host:start-child (list (first bad) "-c" "exit 127")
+                                       :directory (second bad) :new-session t)
+                 (error "Expected a launch failure"))
+        (han.host:child-process-error (e)
+          (check-equal :spawn (han.host:child-error-operation e))
+          (check-equal 2 (han.host:child-error-errno e)) ; ENOENT
+          (check-false (han.host:child-error-token e)))))
+    (multiple-value-bind (child pid)
+        (han.host:start-child '("/bin/sh" "-c" "exit 127")
+                              :directory "/" :new-session t :environment-mode :replace)
+      (unwind-protect
+           (progn
+             (check-true (plusp pid))
+             (check-equal '(:exited 127 nil) (multiple-value-list (han.host:child-status child :timeout 5))))
+        (han.host:close-child child)))
+    (check-equal before (han.host:cwd))))
 
 (deftest test-process-argv-and-directory ()
   (let ((before (han.host:cwd))

@@ -31,14 +31,15 @@ command artifact ->  taf-<app>-v0.1.0-r1
 
 | 状态 | 代表产物 | 说明 |
 | --- | --- | --- |
-| 草稿 | 本地 app 工作树 | app 还在编辑，不能被用户安装。 |
+| 草稿 | 本地 app 工作树 | 通过本地检查后，可用 `taf install --from .` 私有安装草稿。此路径不查询索引，也不自动安装依赖。 |
 | 已校验 | `taf check` 通过 | 元数据、主 `.taf`、帮助文档、依赖和容器声明满足基本契约。 |
 | 已构建 | `target/` 产物 | 本地 command wrapper 已生成；容器化 app 可额外构建本地镜像。 |
-| 已发布源码 | GitHub commit、tag、Release | canonical source ref 已存在，index 可以引用。 |
+| 已发布源码 | GitHub commit、tag、可选的 Release | canonical source ref 已存在，index 可以引用。 |
 | 已发布镜像 | GHCR image | 容器化 app 的 OCI image 已推送，并应设为 public。 |
 | 已索引 | `taffish-index/index/*.json` | 用户执行 `taf update` 后能发现该版本。 |
 | 已镜像 | Gitee source/index mirror | 中国用户可通过 mirror profile 读取 index 和 clone source。 |
-| 已验证安装 | 本地 `taf install` 成功 | 从用户路径验证 app 能被发现、安装和运行。 |
+| 已验证安装 | `taf install` 和 `taf which` | 核对已安装版本、来源和启动器是否与目标版本一致。 |
+| 已验证运行 | 输出与退出状态 | 用带版本的命令运行代表性示例，确认结果符合预期。 |
 | 维护中 | `hubctl` / 新 release | 后续 upstream 更新、包装修复或文档修订。 |
 | 已归档 | `apps-archive/` snapshot | 发布版本在 hub 工作区中保留人工归档快照。 |
 
@@ -49,16 +50,19 @@ command artifact ->  taf-<app>-v0.1.0-r1
 ```mermaid
 flowchart TD
     A["local draft<br/>taf new / edit"] --> B["local validation<br/>taf check / taf run"]
-    B --> C["local build<br/>taf build / taf build --image"]
-    C --> D["publish source<br/>taf publish --release"]
+    B --> C["optional local build<br/>taf build / taf build --all"]
+    B --> P["preview<br/>taf publish --release --dry-run"]
+    C --> P
+    P --> D["publish source<br/>taf publish --release --yes"]
     D --> E["GitHub tag<br/>v&lt;version&gt;-r&lt;release&gt;"]
-    E --> F["app image workflow<br/>GHCR image"]
-    E --> G["index workflow<br/>taffish-index"]
+    E -->|containerized apps| F["app image workflow<br/>GHCR image"]
+    E -->|next eligible scan| G["index workflow<br/>taffish-index"]
     F --> H["post-publish checks"]
     G --> H
-    H --> I["user path<br/>taf update / taf install"]
-    I --> J["mirror path<br/>Gitee profile validation"]
-    K["hubctl upstream check"] --> L["maintenance queue<br/>update/updates.md"]
+    H --> I["install exact version<br/>taf update / taf install / taf which"]
+    I --> R["run versioned command<br/>check output and exit status"]
+    R --> J["mirror path<br/>Gitee profile validation"]
+    K["hubctl maintenance checks"] -->|queue updates enabled| L["maintenance queue<br/>update/updates.md"]
     L --> A
 ```
 
@@ -100,7 +104,7 @@ my-tool/
 新建后应立即确认：
 
 1. `[package].name` 是最终 package 名，不要后续频繁改名。
-2. `[repository].url` 指向 GitHub canonical 仓库，不写 Gitee 或内网镜像。
+2. 发布时将 `[repository].url` 指向规范的 GitHub 仓库。本地开发可以使用其他 Git 托管服务，镜像地址另行配置。
 3. `[command].name` 以 `taf-` 开头。
 4. 公开 Hub app 应补 `[meta]`，用于发现和分类。
 5. tool app 尽量补 `[upstream]`，记录被包装软件来源、版本、上游开源协议/许可证、citation/DOI/PMID 和 source。
@@ -114,8 +118,8 @@ my-tool/
 | --- | --- | --- |
 | app 身份 | `[package]` | 决定 version id、tag、index 记录和用户安装目标。 |
 | canonical 仓库 | `[repository].url` | index 记录的 source identity。 |
-| 命令入口 | `[command]` / `src/main.taf` | 决定用户安装后的 command name。 |
-| 运行语义 | `[runtime]` | 决定 pipe、command mode 等行为。 |
+| 命令入口 | `[command].name` / `[package].main` | 分别指定安装后的命令名和 TAF 入口文件。 |
+| 运行能力声明 | `[runtime]` | 描述项目设计时是否支持管道和命令模式。封装的实际行为由 TAF 源码和调用方式决定。 |
 | 发现元数据 | `[meta]` | 记录 domain、category、summary 和搜索关键词。 |
 | 容器声明 | `[container]` | 决定 image、Dockerfile 和构建平台。 |
 | 平台约束 | `[platform]` | 记录 OS、arch、container requirement、资源需求。 |
@@ -151,7 +155,7 @@ taf check
 7. 容器化 app 的 `[container].image` tag 与 version id 一致。
 8. 容器化 app 的主 `.taf` 文件引用同一个 image。
 9. 容器化 app 声明了合法 `[smoke]` 元数据。
-10. flow app 的 dependencies 与实际引用保持一致。
+10. Flow 声明了引用的每个命令及显式指定的依赖版本。若用 `taf build` 同步 `[dependencies]`，应核对 `taffish.toml` 改动并重新运行 `taf check`。
 11. 存在参数描述时，其内容须与项目和声明的 profile 相符。即使本地检查通过，缺文件、模板或旧草案仍须在发布前补齐或迁移。
 
 维护者还应运行最小本地 smoke test：
@@ -177,10 +181,13 @@ target/taf-<app>-v<version>-r<release>
 target/.taf-<app>-v<version>-r<release>/
 ```
 
-构建后的 command 使用冻结 source snapshot，而不是实时读取当前 `src/`。私有
-`.taf-build.json` 会记录精确的 source/wrapper 身份。产物未变化且有效时，重复
-`taf build` 不写文件；source 改变、产物缺失/损坏或 snapshot 多出内容时，则执行事务式
-精确重建。这使发布版本和本地验证更接近用户安装后的状态。
+命令包装脚本使用冻结的源码快照。内部文件 `.taf-build.json` 记录源码和脚本的摘要。
+`taf build` 报告 `up-to-date` 时，包装脚本和快照保持不变。源码发生变化，或快照中
+有文件缺失、损坏或多出时，会触发事务式重建。
+
+对于 Flow，`taf build` 会在**检查缓存之前**同步 `taffish.toml` 中的 `[dependencies]`。
+因此，即使结果为 `up-to-date`，这个区段也可能已被重写，区段内的注释可能丢失。
+发布前请核对清单改动并重新运行 `taf check`。详见[命令构建机制](../../dev/zh-CN/taf-core/project-build.md)。
 
 容器化 app 如果需要本地试运行镜像，应显式构建 image：
 
@@ -194,7 +201,7 @@ taf build --image --backend docker
 taf build --all --backend docker
 ```
 
-建议发布 App 源码。普通 `taf publish` 无需预先构建命令，缺少 `target/` 目录也能发布。
+`taf publish` 发布 App 源码，无需预先构建命令，也不要求存在 `target/` 目录。Hub 维护者仍须完成相应发布验收要求的本地构建。
 保留模板中的 `target/.gitkeep`，生成的脚本和快照不提交。旧 App 应先[检查 Git 会收录哪些文件](../../dev/zh-CN/taf-core/project-publish.md#作用)。
 
 如果希望在创建发布提交前顺便构建本地命令，可加 `--build`，续跑时也要保留该选项。
@@ -202,7 +209,9 @@ taf build --all --backend docker
 
 ## 阶段五：发布前 dry-run
 
-发布前编辑 `release.md`。第一行必须是可用的发布摘要，不能保留默认的 `# TODO: release summary` 占位符。整个文件会成为 GitHub Release notes。
+`taf publish` 默认预演，传入 `--yes` 才执行发布。下例用 `--release` 请求创建 GitHub Release。省略 `--release` 时仅发布源码和 tag。
+
+准备 GitHub Release 时，先编辑 `release.md`。将首行的 `# TODO: release summary` 占位符替换为发布摘要。整个文件会成为 Release 说明。
 
 先运行：
 
@@ -219,11 +228,7 @@ dry-run 应检查：
 5. 是否会创建 GitHub Release。
 6. 计划执行的 git/gh 命令是否符合预期。
 
-如果远端仓库还不存在，维护者可以选择先手动创建，也可以在发布时使用：
-
-```sh
-taf publish --release --yes --create-repo --public
-```
+如果需要新建公开的远端仓库，在预演和确认发布两个步骤中都加上 `--create-repo --public`。两个步骤的渠道和 `--build` 等选项也要保持一致。
 
 早期官方 Hub 推荐 public app 仓库。私有 app 可以用于内部测试，但不应进入公开 index。
 
@@ -253,7 +258,7 @@ taf publish --release --yes
 
 ## 阶段七：发布容器镜像
 
-如果 app 带 Dockerfile，tag push 会触发 app 仓库中的：
+对于采用模板镜像工作流的 App，推送发布 tag 会触发以下工作流。
 
 ```text
 .github/workflows/build-image.yml
@@ -277,17 +282,13 @@ build_platforms = "linux/amd64,linux/arm64"
 5. image tag 是否与 `taffish.toml` 和 `.taf` container tag 一致。
 6. 用户运行机器是否能访问该 registry。
 
-镜像失败时，不应修改已经发布的 tag。修复 Dockerfile 或包装逻辑后，应增加 `release`，发布新 tag，例如从 `0.1.0-r1` 到 `0.1.0-r2`。
+镜像构建失败时，保留已发布的标签。如果需要修复 Dockerfile 或包装逻辑，则增加 `release` 并发布新的 Git 标签，例如从 `v0.1.0-r1` 到 `v0.1.0-r2`。
 
 ## 阶段八：进入 index
 
-app 源码发布后，`taffish-index` 的 workflow 会扫描 GitHub `taffish` 组织：
-
-```text
-taffish-index/.github/workflows/build-index.yml
-```
-
-它会优先读取 release tag，而不是默认分支。一个 app 被写入 index 通常需要满足：
+[索引工作流](https://github.com/taffish/taffish-index/blob/main/.github/workflows/build-index.yml)
+在定时或手动更新 App 索引时扫描 GitHub 的 `taffish` 组织。推送 App 标签不会立即触发扫描。
+生产索引只收录不可变的发布标签。逐个版本核对以下条件。
 
 1. 仓库根目录存在 `taffish.toml`。
 2. 必需字段合法。
@@ -297,9 +298,9 @@ taffish-index/.github/workflows/build-index.yml
 6. release tag 格式为 `v<version>-r<release>`。
 7. 容器字段、依赖字段、平台字段能被 index builder 正确解析。
 8. release 源码 commit 可以被记录为 `source.commit`。
-9. 容器化 app 可以通过声明的 `[smoke]` 检查，并产生 digest/platform 元数据。
+9. 对于容器化 App，镜像检查记录了摘要和平台信息，所有必选后端均通过声明的 `[smoke]` 检查。报告单列非必选后端的失败项。
 
-index workflow 成功后，会把生成文件提交回 `taffish-index`：
+聚合阶段发布的静态索引包括以下文件。
 
 ```text
 index/index.json
@@ -307,45 +308,41 @@ index/packages/<package>.json
 index/commands/<command>.json
 ```
 
-从用户侧供应链追踪看，关键结果不只是 package 出现在 index 中。index 还应在适用时携带
-source commit、container digest/platform 元数据和 smoke 状态。
-
-如果 app 未出现在 index，应先检查 index workflow 的 warnings，再检查 app 仓库是否满足发现规则。
+在 `index/index.json` 中核对具体版本、`source.commit` 以及适用的镜像摘要、平台和
+smoke 结果。新版本检查失败时，旧版本仍可能保留在索引中。若找不到目标版本，查看
+工作流日志和 `index/reports/latest.json`，排查发现或验证阶段的错误。
 
 ## 阶段九：用户路径验证
 
-发布不是以 GitHub tag 存在为终点，而是以用户能通过 index 安装为终点。
+验收时指定含 `-rN` 的完整版本。GitHub Latest、[索引推荐版本](../../standards/zh-CN/hub-index-spec.md)和本地无版本别名可能指向不同版本。索引中的包也可能暂无默认推荐（`"latest": null`）。
 
-维护者应在干净环境或隔离的 TAFFISH home 下验证：
+使用干净的测试环境，将所选用户 home 的 `bin/` 放在 `PATH` 首位。将下例的 `my-tool` 和 `0.1.0-r1` 换成实际发布的包名和版本 ID。
 
 ```sh
 taf update
 taf search my-tool
-taf info my-tool
-taf install --dry-run my-tool
-taf install my-tool
-taf which taf-my-tool
-taf-my-tool -- --help
-taf-my-tool-v0.1.0-r1 -- --help
+taf info my-tool 0.1.0-r1
+taf install --dry-run my-tool 0.1.0-r1
+taf install my-tool 0.1.0-r1
+taf which --json taf-my-tool-v0.1.0-r1
 ```
 
-需要验证的不是“本地工作树能运行”，而是“用户从 index 发现、从 source ref/commit
-安装、在 `source.commit` 存在时通过安装侧 source commit 校验、并运行安装后的 command”。
+核对 `version_id`、`launcher_file` 和 `source_commit` 是否与目标版本一致。索引提供 `source.commit` 时，安装器会在构建前校验 Git `HEAD` 和工作区是否干净。
 
-对于 flow app，还应确认 dependencies 会被自动安装：
+通过索引安装 Flow 时，还应核对自动安装的依赖版本。
 
 ```sh
-taf install my-flow
+taf install my-flow 0.1.0-r1
 taf list
 ```
 
-对于容器化 app，还应确认容器 backend 和 registry 可用：
+运行需要单独验证。如果工具支持 `--help`，可先检查带版本的启动器。
 
 ```sh
-taf-my-tool -- --help
+taf-my-tool-v0.1.0-r1 -- --help
 ```
 
-如果需要强制指定本地开发 backend，应回到 app 工作树中使用 `taf run --backend docker -- --help` 复核；安装后的 command 应按自身编译出的 container tag 和运行时规则执行。
+随后用同一条带版本的命令运行有代表性的最小输入，核对退出状态和预期输出。容器化 App 还要检查镜像仓库可达性，记录实际运行示例的后端。`taf run --backend docker -- --help` 等开发命令另行验证本地工作树。
 
 ## 阶段十：Gitee 和中国镜像验证
 
@@ -374,12 +371,13 @@ to = "https://gitee.com/taffish-org/"
 enabled = true
 ```
 
-验证方式：
+另用空白测试 home，确保 `TAFFISH_CONFIG` 和 `TAFFISH_INDEX_URL` 没有覆盖配置。按 `taf which --json` 返回的 `metadata_file` 路径查看 `install.json`。核对 `resolved_source_url` 是否走镜像，`source_commit` 是否与原发布版本一致。
 
 ```sh
-taf config init --china --force
+taf config init --china
 taf update
-taf install my-tool
+taf install my-tool 0.1.0-r1
+taf which --json taf-my-tool-v0.1.0-r1
 ```
 
 Gitee mirror 不改变 index schema，不改变 package identity，也不把 canonical source 改成 Gitee。它只是让用户侧从镜像 URL 下载 index 和 clone app source。
@@ -394,27 +392,24 @@ Gitee mirror 不改变 index schema，不改变 package identity，也不把 can
 apps-archive/
 ```
 
-归档的作用不是替代 Git tag，而是给维护者保留一个本地发布快照，方便后续比较、迁移和批量维护。
+发布版本仍以 Git 标签为准。维护者可用本地快照进行比较、迁移和批量审查。
 
-`hubctl` 负责 upstream 检测：
-
-```sh
-hubctl/target/hubctl check --all
-```
-
-它会把待处理项写入：
-
-```text
-update/updates.md
-```
-
-当维护者完成一个 app 的 upstream 迁移、测试、发布和归档后，可以在该 app 项目中标记完成：
+在 Hub 工作区根目录，维护者可以预览全量检查，保持队列不变。
 
 ```sh
-hubctl/target/hubctl check --finish
+hubctl/target/hubctl check --all --no-write
 ```
 
-`hubctl` 不会自动编辑 app，不会自动构建镜像，也不会自动发布。它只是维护队列。
+在该工作区的 App 项目目录中，使用已安装到 `PATH` 的 `hubctl` 预览单个 App 的检查。
+
+```sh
+hubctl check --no-write
+```
+
+未指定 `--no-write` 时，`hubctl check --all` 可能更新 `update/updates.md`。
+支持发布跟踪的版本还可以记录已核实的发布结果。`hubctl check --finish` 只适用于
+尚未登记为候选的单个 App 队列项。对已登记的候选，按所用版本的 `hubctl` 手册核对发布证据。
+仅凭队列中的完成标记无法确认发布。这些检查都不会发布 App。
 
 ## 版本推进规则
 
@@ -447,7 +442,7 @@ hubctl/target/hubctl check --finish
 | tag 已推送但 GitHub Release 缺失 | 重跑同一条 `taf publish --release --yes ...`，只补齐缺失 Release。 |
 | GHCR 构建失败 | 修复 Dockerfile 或元数据，增加 `release` 后重新发布。 |
 | GHCR package 不是 public | 调整 package visibility，不需要改 app source。 |
-| index 未收录 | 查 index workflow warnings，修复 app 元数据后发布新 release。 |
+| 索引未收录目标版本 | 核对扫描范围和报告。若需修复 App 源码，再发布新的 release。 |
 | Gitee mirror 落后 | 同步 mirror，不改 canonical index。 |
 | 用户安装失败 | 区分 index 下载、source clone、build、container pull、runtime 五类问题。 |
 
@@ -457,7 +452,7 @@ hubctl/target/hubctl check --finish
 
 - [ ] `taffish.toml` 中 `name`、`version`、`release`、`repository.url` 正确。
 - [ ] `command.name` 以 `taf-` 开头。
-- [ ] `src/main.taf` 可以被 `taf check` 解析。
+- [ ] `taf check` 可解析 `[package].main` 声明的入口文件，通常为 `src/main.taf`。
 - [ ] `docs/help.md` 已更新。
 - [ ] 工具和 Flow 的待发布提交均须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`、状态为 `ready`，与项目的包名、命令、仓库及含 `-rN` 的完整版本匹配。允许部分覆盖。[App 参数描述](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)
 - [ ] `LICENSE` 不是空文件或模板占位文件。
@@ -468,15 +463,15 @@ hubctl/target/hubctl check --finish
 - [ ] 如果是容器化 app，本地 `taf build --image --backend ...` 和 `taf run --backend ...` 使用一致后端。
 - [ ] 如果是 flow app，dependencies 与实际引用一致。
 - [ ] `taf run` 或真实最小用例通过。
-- [ ] `taf build` 或 `taf build --all` 通过。
-- [ ] `release.md` 第一行和 release notes 已整理。
-- [ ] `taf publish --release --dry-run` 输出符合预期。
+- [ ] 需要本地构建验收时，`taf build` 或 `taf build --all` 通过。
+- [ ] 创建 GitHub Release 时，已整理 `release.md` 首行和发布说明。
+- [ ] 预演结果符合发布意图。创建 GitHub Release 用 `taf publish --release --dry-run`，仅发布源码和 tag 用 `taf publish --dry-run`。
 
 ## 发布后检查清单
 
 - [ ] GitHub repository 存在且位于 `taffish/<app>`。
 - [ ] Git tag `v<version>-r<release>` 存在。
-- [ ] GitHub Release notes 正确。
+- [ ] 若请求创建 GitHub Release，发布说明和渠道正确。
 - [ ] 如果是容器化 app，`build-image.yml` 成功。
 - [ ] 如果是容器化 app，GHCR package 为 public。
 - [ ] 如果是容器化 app，index 自动化记录了 digest/platform 元数据和 smoke 状态。
@@ -484,9 +479,9 @@ hubctl/target/hubctl check --finish
 - [ ] `taffish-index` workflow 成功。
 - [ ] `index/index.json` 中存在该 package/version。
 - [ ] `taffish.github.io` 能展示该 app。
-- [ ] `taf update` 后可以 `taf search` / `taf info`。
-- [ ] `taf install --dry-run <app>` 输出符合预期。
-- [ ] `taf install <app>` 后命令可运行。
-- [ ] `taf which <app>` / `taf list --json` 在存在源码 commit 时展示对应元数据。
+- [ ] `taf update` 后，`taf search <app>` 能找到包，`taf info <app> <version-id>` 能查到本次发布版本。
+- [ ] `taf install --dry-run <app> <version-id>` 预览的目标正确。
+- [ ] `taf install <app> <version-id>` 成功，`taf which --json <app> <version-id>` 显示预期的启动器和来源提交。
+- [ ] 用带版本的命令运行代表性输入，输出和退出状态符合预期。
 - [ ] Gitee mirror 同步完成。
 - [ ] China profile 下 `taf update` / `taf install` 可用。

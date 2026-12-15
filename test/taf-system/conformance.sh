@@ -324,8 +324,10 @@ _taf_system_case_error_stream_and_history_identity() {
   done
   [ "$failed" -eq 0 ] || harness_fail "one or more history record workers failed"
 
-  python3 - "$user_home/logs/history.jsonl" <<'PY'
+  TAFFISH_USER_HOME="$user_home" TAFFISH_MCP_MODE=readonly \
+    python3 - "$user_home/logs/history.jsonl" "$TAF_BIN" "$TAFFISH_MCP_BIN" <<'PY'
 import json
+import subprocess
 import sys
 
 path = sys.argv[1]
@@ -338,6 +340,18 @@ commands = [record.get("command") for record in records]
 assert all(ids), ids
 assert len(set(ids)) == len(ids), ids
 assert set(commands) == {f"taf-history-{worker}" for worker in range(1, 25)}, commands
+
+# Keep the original JSONL text when selecting a reformatted record by ID.
+spaced = json.dumps(dict(records[0], id="spaced"))
+with open(path, "a", encoding="utf-8") as handle:
+    handle.write(spaced + "\n")
+for key, expected in (("spaced", spaced), (ids[0], lines[0])):
+    raw = subprocess.check_output([sys.argv[2], "history", "--id", key, "--last", "1", "--json"])
+    assert raw == (expected + "\n").encode(), raw
+request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "taffish_list_history", "arguments": {"id": "spaced", "last": 1}}}
+reply = json.loads(subprocess.check_output([sys.argv[3]], input=(json.dumps(request) + "\n").encode()))
+assert reply["result"]["structuredContent"]["lines"] == [spaced], reply
 PY
 }
 

@@ -43,14 +43,14 @@ interfaces/                 # optional, specific to this installed version
     provenance.json
 ```
 
-Command entries are placed in:
+User installs place launchers under the user home. System installs use the configured system bin directory. The user paths are as follows.
 
 ```text
 bin/<artifact-name>
 bin/<command-name>
 ```
 
-The artifact launcher points to the exact version. The command alias points to the newest installed version of that command.
+The artifact launcher selects the exact version. The unversioned alias selects the highest installed version of that command in the same scope and bin directory, independently of the index recommendation. A successful install builds the wrapper. Verify actual execution separately with the versioned launcher.
 
 ## Interface After Installation
 
@@ -122,11 +122,7 @@ This keeps mirror/source-rewrite installs auditable without mutating app source.
 
 ## Dependency Installation
 
-`dependencies` in a record must be an object. Dependency versions may be:
-
-1. string.
-2. string array.
-3. `latest`, `*`, or empty value, meaning latest.
+A missing or null `dependencies` means no dependencies. Otherwise the installer expects a mapping from query targets to version selectors. Each selector can be an exact ID, `"latest"`, `"*"`, `""` or `null`. A nonempty array requests each selector in sequence. All four default forms use the target’s [query resolution](hub-index-query.md#hubinfo-target-resolution). A target without a default needs an exact version.
 
 Install recursively installs dependencies and uses `*hub-install-stack*` to detect dependency cycles.
 

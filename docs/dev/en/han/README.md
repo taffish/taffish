@@ -2,13 +2,13 @@
 
 TAFFISH uses the Common Lisp library in `vendor/han/` for host access, process supervision, argument parsing, paths, JSON, digests and archive reading.
 
-This checkout includes all 761 files from [Han Lisp v0.5.0](https://github.com/HermitHan/han-lisp/releases/tag/v0.5.0), pinned to commit [`c8811c36718d593e4094fbb75eacdbbac8c9d7ba`](https://github.com/HermitHan/han-lisp/commit/c8811c36718d593e4094fbb75eacdbbac8c9d7ba). The [ASDF system](../../../../vendor/han/han.asd) selects the runtime components. The snapshot also includes tests, documentation and the [MIT license](../../../../vendor/han/LICENSE).
+This checkout includes all 764 files from [Han Lisp v0.5.1](https://github.com/HermitHan/han-lisp/releases/tag/v0.5.1), pinned to commit [`585923c43dfae5aab1ad21668eb2ac1b575439e3`](https://github.com/HermitHan/han-lisp/commit/585923c43dfae5aab1ad21668eb2ac1b575439e3). The [ASDF system](../../../../vendor/han/han.asd) selects the runtime components. The snapshot also includes tests, documentation and the [MIT license](../../../../vendor/han/LICENSE).
 
-The `han-lisp-0.5.0.tar.gz` archive used for this import had SHA-256 `b814c716685ebb313fd62844b215048069104884dc34b35e7777ac8342747502`.
+The `han-lisp-0.5.1.tar.gz` archive used for this import had SHA-256 `51806f4b56018834451b46998b2744c0952e75c4187df9ae03164f6429f7ebe9`.
 
 ## Upgrading to Han 0.5
 
-Replace the entire snapshot, verify its file contents and modes, then rebuild all three commands in a fresh Lisp process. Check that ASDF resolves the local copy. The internal argument specification layout changed. See the [Han migration guide](../../../../vendor/han/docs/upgrade-0.5.md) and [TAFFISH build steps](../build-from-source.md).
+Replace the entire snapshot, verify its file contents and modes, then rebuild all three commands in a fresh Lisp process. Check that ASDF resolves the local copy. Han 0.5.1 preserves the 0.5.0 calling conventions. If upgrading from 0.4, also rebuild argument specifications because their internal layout changed. See the [Han migration guide](../../../../vendor/han/docs/upgrade-0.5.md) and [TAFFISH build steps](../build-from-source.md).
 
 Before switching or rolling back on a shared installation, stop writers and check history and lock paths. See the [installer upgrade checklist](../../../../install/README.md#upgrade-and-removal).
 

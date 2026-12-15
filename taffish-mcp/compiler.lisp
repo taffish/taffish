@@ -6,11 +6,28 @@
 
 (defparameter *mcp-max-taf-source-bytes* 1048576)
 
+(defun %utf8-byte-length (text &optional limit)
+  "Return the full byte count and, if truncated, the first excluded character index."
+  ;; Measure decoded text, not its JSON spelling. Do not allocate an encoded copy.
+  (let ((bytes 0) (cut nil))
+    (loop for ch across text for index from 0
+          for code = (or (han.host:char-unicode-scalar ch) (error "Invalid character."))
+          do (incf bytes (cond ((< code #x80) 1) ((< code #x800) 2)
+                               ((< code #x10000) 3) (t 4)))
+             (when (and limit (null cut) (> bytes limit))
+               (setf cut index)))
+    (values bytes cut)))
+
+(defun %capped-utf8-text (text limit)
+  (check-type limit (integer 0 *))
+  (multiple-value-bind (bytes cut) (%utf8-byte-length text limit)
+    (values (if cut (subseq text 0 cut) text) bytes (not (null cut)))))
+
 (defun %ensure-taf-source-size (source)
-  (when (> (length source) *mcp-max-taf-source-bytes*)
-    (error "TAF source is too large for MCP compiler tools: ~A bytes, max ~A bytes."
-           (length source)
-           *mcp-max-taf-source-bytes*))
+  (let ((bytes (%utf8-byte-length source)))
+    (when (> bytes *mcp-max-taf-source-bytes*)
+      (error "TAF source is too large for MCP compiler tools: ~A bytes, max ~A bytes."
+             bytes *mcp-max-taf-source-bytes*)))
   source)
 
 (defun %required-json-string (arguments key)
@@ -100,10 +117,6 @@
       (push :docker out))
     (nreverse out)))
 
-(defun %compiler-input-args (arguments)
-  (or (%json-string-array-or-single arguments "args")
-      '("taffish")))
-
 (defun %fallback-homedir (user)
   (cond
     ((or (null user) (string= user "")) nil)
@@ -134,7 +147,7 @@
     (han.path:directory-pathname
      (han.path:absolute-pathname (han.os:current-directory))))))
 
-(defun %compiler-context (arguments args &optional source-path)
+(defun %compiler-context (arguments args &optional source-path (command-name "taffish"))
   (let* ((user (han.os:current-user))
          (home (or (let ((name (han.os:home-directory)))
                      (and name (han.host:native-namestring (pathname name))))
@@ -151,8 +164,9 @@
           (cons :homedir (and home (%strip-trailing-slash home)))
           (cons :workdir (%compiler-work-dir))
           (cons :loaddir (%compiler-load-dir source-path))
+          (cons :cpus (taf.core::%get-cpus))
           (cons :argv args)
-          (cons :cmd (or (first args) "taffish"))
+          (cons :cmd command-name)
           (cons :container (nreverse container-config)))))
 
 (defun %compiler-condition-plist (condition)
@@ -220,23 +234,33 @@
                (push (%arg-spec-summary arg-spec) items))
              (han.args:args-spec-args-table
               (taffish.core:taf-program-args-spec program)))
+    ;; Positional names are integers. Keep their JSON type in the summary.
     (sort items #'string<
-          :key (lambda (item) (or (getf item :name) "")))))
+          :key (lambda (item) (princ-to-string (getf item :name))))))
 
-(defun %tag-backend (tag)
-  (cond
-    ((%compiler-string-prefix-p "docker:" tag) "docker")
-    ((%compiler-string-prefix-p "podman:" tag) "podman")
-    ((%compiler-string-prefix-p "apptainer:" tag) "apptainer")
-    (t nil)))
+(defun %block-backend-kinds (head line)
+  ;; Only the literal prefix can declare a backend. An image or run argument
+  ;; may be dynamic, so do not parse unbound arguments as literal tag text.
+  (let* ((first (first (taffish.core:taf-line-tokens head)))
+         (prefix (and first (eq (taffish.core:taf-token-kind first) :text)
+                      (taffish.core:taf-token-value first)))
+         (app (and prefix (taffish.emitter.builtins.taf-app:match-taf-app-tag prefix line)))
+         (tag (and prefix (taffish.emitter.builtins.container::%parse-tag-heredoc-switch
+                           (or (getf app :next-tag) prefix))))
+         (colon (position #\: tag)))
+    (when colon
+      (taffish.emitter.builtins.container::%parse-container-head (subseq tag 0 colon)))))
 
 (defun %block-summary (block)
   (let* ((head (car block))
-         (tag (%line-token-text head))
-         (backend (%tag-backend tag)))
-    (list :tag tag
-          :line (taffish.core:taf-line-line-number head)
-          :backend backend
+         (line (taffish.core:taf-line-line-number head))
+         (kinds (%block-backend-kinds head line)))
+    ;; A source summary describes candidates, independent of the current host.
+    (list :tag (%line-token-text head)
+          :line line
+          :backend (and kinds (null (rest kinds)) (not (eq (first kinds) :container))
+                        (string-downcase (first kinds)))
+          :backend-kinds (mapcar #'string-downcase kinds)
           :line-count (length block))))
 
 (defun %program-blocks-summary (program)
@@ -244,7 +268,7 @@
           (taffish.core:taf-program-body program)))
 
 (defun %container-blocks-summary (blocks)
-  (remove-if-not (lambda (block) (getf block :backend))
+  (remove-if-not (lambda (block) (getf block :backend-kinds))
                  blocks))
 
 (defun %taf-app-blocks-summary (blocks)
@@ -287,7 +311,7 @@
                           '("step" "entry" "scenario")))
       (setf (getf flow :child) (%flow-selection steps args)))
     (list :ok t
-          :bytes (length source)
+          :bytes (%utf8-byte-length source)
           :line-kinds (%line-kind-counts lines)
           :args (%program-args-summary program)
           :blocks blocks
@@ -310,7 +334,7 @@
 
 (defun %compile-taffish-source (source arguments &optional source-path)
   (let* ((program (%parse-taffish-source source))
-         (args (%compiler-input-args arguments))
+         (args (%json-string-array-or-single arguments "args"))
          (context (%compiler-context arguments args source-path))
          (result (taffish.core:bind-taf program args context))
          (shell (taffish.core:compile-taf result)))
@@ -349,7 +373,7 @@
        "TAF source compiled. See structuredContent.shell for the preview. Nothing ran."
        (list :ok t
              :shell shell
-             :bytes (length shell)
+             :bytes (%utf8-byte-length shell)
              :summary (%taffish-source-summary source program))))))
 
 (defun %call-taffish-summarize-source (arguments)
@@ -383,7 +407,7 @@
        (list :ok t
              :path (han.path:->namestring file)
              :shell shell
-             :bytes (length shell)
+             :bytes (%utf8-byte-length shell)
              :summary (%taffish-source-summary source program))))))
 
 (defun %call-taffish-summarize-file (arguments)

@@ -313,7 +313,7 @@ run_taf_hub_conformance() {
     run_case "taf-hub/diagnostics-$diagnostic_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/diagnostics.py" "$diagnostic_case"
   done
-  for version_case in mixed authoritative protections failure-scope mcp kind-tools kind-flows; do
+  for version_case in mixed prefixed authoritative protections failure-scope mcp kind-tools kind-flows; do
     run_case "taf-hub/version-order-$version_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/version-order.py" "$version_case"
   done

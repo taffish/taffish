@@ -22,19 +22,21 @@
 (defun %fo-random-bytes (count fill)
   (let ((result (make-array count :element-type '(unsigned-byte 8)))
         (part (%fo-buffer (min 256 count))))
-    ;; getentropy is all-or-error for calls of at most 256 bytes.
-    (loop for offset from 0 below count by 256
+    (loop with offset = 0
+          while (< offset count)
           for amount = (min 256 (- count offset))
-          for rc = (funcall fill :entropy 0 part amount)
-          do (unless (zerop rc)
-               (%fo-error nil :entropy (when (minusp rc) (- rc))))
-             (replace result part :start1 offset :end2 amount))
+          for n = (funcall fill :entropy 0 part amount)
+          do (cond ((= n -4)) ; EINTR
+                   ((minusp n) (%fo-error nil :entropy (- n)))
+                   ((or (zerop n) (> n amount)) (%fo-error nil :entropy))
+                   (t (replace result part :start1 offset :end2 n)
+                      (incf offset n))))
     result))
 
 (defun secure-random-bytes (count)
   "Return COUNT octets from the system random source or signal an error."
   (check-type count (integer 0))
-  (%fo-random-bytes count #'%fo-io))
+  (%fo-random-bytes count #'%fo-entropy-read))
 
 (defun %fo-name (path &optional directory-p)
   #+(and (or sbcl lispworks) (or darwin macosx linux))

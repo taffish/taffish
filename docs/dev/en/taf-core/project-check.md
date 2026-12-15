@@ -36,7 +36,7 @@ It is not a full TOML implementation. Do not treat it as a general TOML parser d
 | `[package]` | `version` | Non-empty and contains no whitespace. |
 | `[package]` | `release` | Positive integer. |
 | `[package]` | `main` | Project-relative path; must be `.taf`. |
-| `[repository]` | `url` | GitHub repository URL. |
+| `[repository]` | `url` | Git repository URL. The GitHub requirement applies to `taf publish`. |
 | `[command]` | `name` | Must start with `taf-`. |
 | `[runtime]` | `pipe` | Boolean. |
 | `[runtime]` | `command_mode` | Boolean. |
@@ -136,7 +136,7 @@ image and record digest/platform metadata.
 | `:kind` | `:tool` or `:flow`. |
 | `:version` | Package version. |
 | `:release` | Release integer. |
-| `:repository-url` | GitHub repository. |
+| `:repository-url` | Project Git repository URL. |
 | `:command-name` | Logical command name. |
 | `:main-path` | Main relative path. |
 | `:main-file` | Main absolute path. |
@@ -145,8 +145,8 @@ image and record digest/platform metadata.
 | `:interface-profile`, `:interface-revision`, `:interface-sha256` | Profile, description revision and SHA-256 of the original file bytes, when present. |
 | `:interface-entry-coverage`, `:interface-stale-translations`, `:interface-binding-notes` | Entry inventory and compatibility diagnostics. `help-v1` excludes embedded translations, so its stale count is zero. |
 | `:target-dir` | target directory. |
-| `:runtime-pipe` | Runtime pipe. |
-| `:runtime-command-mode` | Runtime command mode. |
+| `:runtime-pipe` | Declared pipeline support. |
+| `:runtime-command-mode` | Declared command mode support. The compiler uses the TAF block and arguments to select the mode. |
 | `:container-image` | Image. |
 | `:dependencies` | Normalized dependencies. |
 | `:smoke` | Normalized smoke metadata plist or nil. |

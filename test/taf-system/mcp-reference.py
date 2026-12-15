@@ -104,6 +104,8 @@ def references(root):
                                 arguments={"topic": topic, "offset": 10, "limit": 113}))
     messages.append(request("flow", "tools/call", name="taffish_get_help", _meta=META,
                             arguments={"topic": "flow", "section": "dependencies"}))
+    messages.append(request("first-page", "tools/call", name="taffish_get_help", _meta=META,
+                            arguments={"topic": "project-spec"}))
     responses = exchange(root, messages, "readonly")
     uris = {item["uri"] for item in responses[0]["result"]["resources"]}
     for topic, filename in files.items():
@@ -114,6 +116,10 @@ def references(root):
         assert page["uri"] == resource["uri"] and page["source"] == "embedded"
         assert page["text"] == expected[10:123] and page["nextOffset"] == 123
     assert "taf build" in responses["flow"]["result"]["structuredContent"]["text"]
+    spec = responses["taffish-project-spec"]["result"]["contents"][0]["text"]
+    assert all(term in spec for term in ("GitLab", "taf publish", "GitHub", "<taf-app:", "command_mode"))
+    first = responses["first-page"]["result"]["structuredContent"]["text"]
+    assert spec.startswith(first) and all(flag in first for flag in ("--repair", "--system", "--dry-run"))
     assert not any((root / name).exists() for name in ("user", "system"))
 
 
@@ -135,6 +141,43 @@ def examples(root):
         assert data["ok"] and fragment in data["shell"]
 
 
+def project_build(root):
+    # Exercise the same project with and without permission to synchronize its manifest.
+    name = "audit-flow"
+    repo = "https://gitlab.example.org/group/" + name
+    create = request(1, "tools/call", _meta=META, name="taffish_create_project",
+                     arguments={"kind": "flow", "name": name, "repo": repo})
+    assert not exchange(root, [create])[1]["result"]["isError"]
+    project = root / name
+    manifest = project / "taffish.toml"
+    original = manifest.read_text(encoding="utf-8")
+    assert repo in original
+    main = project / "src/main.taf"
+    # A false command_mode declaration does not disable a taf-app block.
+    assert "command_mode = false" in original
+    main.write_text("<taf-app:shell>\necho original\n", encoding="utf-8")
+    preview = request(1, "tools/call", _meta=META, name="taffish_compile_project",
+                      arguments={"args": ["echo", "preview"]})
+    shell = exchange(project, [preview], "readonly")[1]["result"]["structuredContent"]["shell"]
+    assert "echo preview" in shell and "echo original" not in shell
+    main.write_text("<taffish>\n[[taf: taf-sample-v1.2.3-r4 --help]]\n", encoding="utf-8")
+    build = request(1, "tools/call", name="taffish_build_project", arguments={})
+    for status in ("rebuilt", "up_to_date"):
+        manifest.write_text(original + '\n[dependencies]\ntaf-stale = "1.0.0-r1"\n', encoding="utf-8")
+        before = manifest.read_bytes()
+        for mode in ("readonly", "execute"):
+            denied = exchange(project, [build], mode)[1]["result"]
+            assert denied["isError"] and "unavailable" in denied["content"][0]["text"]
+            assert manifest.read_bytes() == before
+        result = exchange(project, [build])[1]["result"]
+        assert not result["isError"] and result["structuredContent"]["command"]["status"] == status
+        current = manifest.read_text(encoding="utf-8")
+        assert 'taf-sample = "1.2.3-r4"' in current and "taf-stale" not in current
+        text = result["content"][0]["text"]
+        assert "taffish.toml" in text and "[dependencies]" in text
+        assert ("up to date" in text) == (status == "up_to_date")
+
+
 def permissions(root):
     for mode in ("classic", "readonly", "execute"):
         replies = exchange(root, [
@@ -148,18 +191,35 @@ def permissions(root):
             request(6, "prompts/get", _meta=META, name="inspect-taffish-app",
                     arguments={"target": "example"}),
             request(7, "server/discover", _meta=META),
+            request(8, "prompts/get", _meta=META, name="prepare-taffish-publish", arguments={}),
         ], mode)
         prompt = replies[1]["result"]["messages"][0]["content"]["text"]
         names = {t["name"] for t in replies[2]["result"]["tools"]}
         safety = replies[3]["result"]["contents"][0]["text"]
         assert ("taffish_create_project" in names) == (mode == "classic")
+        assert ("taffish_build_project" in names) == (mode == "classic")
         assert ("taffish_create_project" in prompt) == (mode == "classic")
         assert "taffish_run_plan" not in names  # No runner configured.
         assert "Repair is CLI-only" in safety
         tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
+        for name in ("taffish_get_app_interface", "taffish_locate_app"):
+            selector = tools[name]["inputSchema"]["properties"]["version"]
+            assert selector["type"] == "string" and "vv1.2.3-r1" in selector["description"], name
+        for name in ("taffish_inspect_app", "taffish_summarize_app_usage",
+                     "taffish_inspect_project", "taffish_summarize_project_usage"):
+            props = tools[name]["inputSchema"]["properties"]
+            assert ("releaseMaxBytes" in props) == (name == "taffish_inspect_project")
+            keys = ["helpMaxBytes"] + (["releaseMaxBytes"] if "releaseMaxBytes" in props else [])
+            for key in keys:
+                field = props[key]
+                assert (field["type"], field["minimum"], field["default"]) == ("integer", 0, 262144), name
         overrides = {"userHome", "systemHome"}
         if mode == "classic":
             assert overrides <= tools["taffish_inspect_app"]["inputSchema"]["properties"].keys()
+            assert "target/" in tools["taffish_build_project"]["description"]
+            publish = replies[8]["result"]["messages"][0]["content"]["text"]
+            for guide in (tools["taffish_build_project"]["description"], safety, prompt, publish):
+                assert "taffish.toml" in guide and "[dependencies]" in guide and "ask" in guide.lower()
         else:
             assert all(overrides.isdisjoint(t["inputSchema"]["properties"]) for t in tools.values())
             assert replies[5]["result"]["isError"] is True
@@ -176,6 +236,7 @@ def permissions(root):
 
 with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as work:
     protocols(Path(work))
+    project_build(Path(work))
     references(Path(work))
     examples(Path(work))
     permissions(Path(work))

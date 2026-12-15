@@ -1,0 +1,5 @@
+Condition of type: SEGMENTATION-VIOLATION
+The variable SI:*BREAK-LOCALS* is unbound.
+Cannot interrupt the inactive process #<process Han child wait
+Fatal error: Mach exception
+exception stack exhausted (deep nested faults)

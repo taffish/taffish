@@ -1,6 +1,6 @@
 # TAFFISH Developer Manual
 
-This manual explains how TAFFISH itself is implemented. It is not a tutorial for writing taf-apps; it is a maintainer guide for the TAFFISH system.
+This manual covers the TAFFISH implementation. For App development, see the [Tool and Flow examples](../standards/en/help-v1-examples.md). To connect a client, start with the [MCP usage guide](en/taffish-mcp/usage.md).
 
 ## Recommended Reading Order
 
@@ -42,7 +42,7 @@ TAFFISH can currently be understood as seven layers:
 | TAF compiler CLI | `taffish-cli` | Provide the CLI entry point for the TAF compiler. |
 | Project and Hub tooling | `taf-core` | Support project, Hub, system config, history, and diagnostic features behind the `taf` command. |
 | taf command CLI | `taf-cli` | Provide the user-facing `taf` CLI entry point. |
-| AI protocol layer | `taffish-mcp` | Expose conservative tools/resources/prompts for MCP-compatible AI clients without adding new business logic. |
+| AI protocol layer | `taffish-mcp` | Expose tools, resources and prompts. Enforce mode restrictions, plan approval and isolated execution. |
 
 ## Maintenance Rules
 

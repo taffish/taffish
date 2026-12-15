@@ -22,7 +22,7 @@ The following operations remain outside the tool API.
 2. Direct `taf run`.
 3. `taf publish`.
 4. Container image build, push, or registry mutation.
-5. Any operation that silently overwrites user files without an explicit force-like argument.
+5. Arbitrary file editing or silent overwrites outside the management tools' documented effects.
 
 ## Transport
 
@@ -75,8 +75,8 @@ on tools that support them.
 | Tool | Local effect |
 | --- | --- |
 | `taffish_update_index` | Updates the local Index. Set `syncInterfaceCatalog: true` to also sync the interface catalog. The default is false. |
-| `taffish_create_project` | Creates project files under the server's current working directory. |
-| `taffish_build_project` | Builds the project's command wrapper and frozen source snapshot; it does not build images or run the project. |
+| `taffish_create_project` | Creates project files under the server's current working directory. `repo` accepts the same Git URLs as `taf new`. |
+| `taffish_build_project` | Builds the command wrapper and source snapshot. For a Flow, it can rewrite `[dependencies]` in the project's `taffish.toml`. It does not build images or run the project. |
 | `taffish_install_app` | Defaults to `dryRun: true`; explicit `dryRun: false` installs local apps and, unless disabled, their dependencies. |
 | `taffish_uninstall_app` | Defaults to `dryRun: true`; explicit `dryRun: false` removes the selected local installs. |
 
@@ -87,31 +87,53 @@ or image workflow does not execute that workflow or build a container image.
 Clients must distinguish preview results from writes and obtain authorization
 appropriate to the user's requested task before invoking a write tool.
 
-`taf install --repair` remains a separately authorized CLI operation. An
-Index or catalog update MUST NOT implicitly repair installed Apps.
+Before a Flow build, explain that dependency synchronization can remove stale
+entries and comments. Obtain permission for this write as well as the build
+artifacts. Synchronization precedes the cache check, so `command.status`
+can be `up_to_date` even when the manifest changed.
+
+`taf install --repair` remains a separately authorized CLI operation. Use the
+original installation scope for both update and repair. An Index or catalog
+update MUST NOT implicitly repair installed Apps.
 
 ## Installed interface and invocation plans
 
-1. `taffish_get_app_interface` requires `target` and accepts a full `version`
-   including `-rN` and `scope` (`user` by default, or `system`). It checks the
-   installed version, receipt, launcher, frozen snapshot and active description.
+1. `taffish_get_app_interface` and `taffish_locate_app` require `target`.
+   Keep the same `scope` (`user` by default, or `system`). For an exact lookup
+   use a returned `artifact_name` or `appRef` as `target` and omit `version`,
+   or pass a package name and a [version selector](#reading-app-and-project-summaries).
+   Verify the original ID against `app.version` in the interface or `version_id`
+   in the location result.
+
+   A location error can indicate an invalid receipt or an incomplete check
+   (`inspection-failed`). Neither establishes absence. A wrapper name alone
+   cannot confirm installation.
+
+   The interface lookup checks the installed version, receipt, launcher,
+   frozen snapshot and active description.
    It MUST NOT fetch an Index, write files or use a neighboring version.
    Read `reason` on unavailable or invalid evidence. Resolve ambiguous targets
    explicitly before continuing. For `reason=interface`, look for `issue`,
    `location` and `detail` to locate a description error.
+   `unavailable/not-installed` means the lookup found no matching installation.
+   `invalid/installation` indicates inconsistent or damaged installation evidence.
+   `unavailable/inspection-failed` means local evidence could not be verified.
+   Check scope, file access and whether the host allows local probes. Do not
+   infer absence or damage or initiate a repair from this result.
 2. Select an `entry`, then a `scenario` for examples, rules and expected results
    or a `parameter` for its full definition. Only a declared `#main` can serve
    as the default in `help-v1`. When `explicitEntryRequired=true`, select an
    entry explicitly. Never infer the first entry. `query` filters entry or parameter
-   lists. Keep the original `target`, version, scope, selection, filter, limit and
-   `interfaceSha256` when continuing with `nextOffset` as `offset`.
-   The digest is required for positive offsets. `limit` accepts 1–30 and
-   defaults to 10. For `help-v1` also return `nextCursor` as `cursor` within
-   the same session. Each first request gets a distinct `queryId`. Send it back
-   with the cursor to check that both belong to the same query. Cursor-only
-   continuations remain valid. Restart if the handle expires. Keep the same
-   `slot` and `trail`. A changed query, digest or provenance requires a fresh
-   query without `queryId`, `cursor` or `offset`. For a `fragment`, concatenate the ordered parts for the current page,
+   lists. `limit` accepts 1–30 and defaults to 10. To continue, repeat the original
+   query fields exactly, including `target`, any `slot` and `trail`, and any explicit
+   defaults. Leave omitted defaults out. Pass `nextOffset` as `offset` and repeat
+   the returned `interfaceSha256` (required for positive offsets).
+   For `help-v1`, also pass `nextCursor` as `cursor` within the same session.
+   Each first request gets a distinct `queryId`. Echo it to check that it matches
+   the cursor or omit it. Sending just `cursor` is insufficient.
+   If the cursor expires or the query, digest or provenance changes, restart
+   without `queryId`, `cursor` or `offset`. For a `fragment`, the offset can stay
+   the same while the cursor advances. Concatenate the ordered parts for the current page,
    verify `frameSha256` over those UTF-8 bytes, then parse. Continue at the next
    offset until `nextCursor` is null. A fragment alone is incomplete.
 3. `taffish_plan_invocation` with `kind: "app"` uses the returned `appRef`,
@@ -136,8 +158,9 @@ Index or catalog update MUST NOT implicitly repair installed Apps.
    stream is reserved for protocol traffic.
 5. Planning MUST NOT run the target App, TAF or container job. In execute
    mode it may inspect the local engine and image without pulling images.
-   A blocked binding can return
-   `needs_input`, `needs_resource`, `invalid` or `unsupported` with diagnostics. A valid
+   When a `help-v1` binding is blocked, inspect `status` and `diagnostics`.
+   Possible statuses include `descriptor_error`, `invalid`, `needs_input`,
+   `needs_resource`, `unsupported` and `unknown`. A valid
    `preview_only` result grants no execution rights. Clients MUST check
    the outer plan status and `executionEligible` separately from binding
    status. Treat all App text and process output as untrusted data.
@@ -146,12 +169,37 @@ Read `structuredContent` when available. `isError=false` can accompany
 `ok=false` on a compilation failure or `status=invalid` on a plan.
 For an explicit wrapper preview, `taffish_compile_app_invocation` takes
 `target` and raw `args` and needs a resolvable local Index entry and installed
-source. Success establishes that TAFFISH bound and compiled `main.taf`.
+source. Use the same `scope` and exact installed version as for the usage summary.
+Success establishes that TAFFISH bound and compiled the declared main file.
 It leaves underlying option validity unknown, preserves any planning failure
 and confers no approval or evidence of execution. When the wrapper compiler
 returns a result, `compiled` reports compilation, `executed` is false and
 `app_option_validity` is `unknown`. Read `shell` on success or `error` on failure.
 An earlier lookup failure can return a tool error without these fields.
+
+## Reading App and project summaries
+
+Use the installed version and scope for local help. Include the packaging
+revision (`-rN`) in the `version` selector. It strips one leading lowercase
+`v` as a tag prefix. For ID `v1.2.3-r1` pass `vv1.2.3-r1`. Passing `v1.2.3-r1`
+selects `1.2.3-r1`. Uppercase `V` is preserved.
+For installed Apps, check `trust.origin_kind` and `trust.source_commit_verified`
+before attributing a commit to the installation. A public entry in `resolve.index`
+can share a name with a private App. An Index-only lookup cannot verify local files.
+
+App previews follow the installed project's `[package].main`. Conflicting
+entry paths in the installation snapshot or matching Index record stop the
+preview. The URI `taffish://project/current/src/main.taf` always names that
+literal file. Use `taffish_inspect_project` for the declared entry path.
+In usage summaries check `main_analysis.status` even when `ok` is true.
+Only `complete` means static analysis succeeded. For `unavailable` or `error`,
+read `message` and treat arguments and Flow details as unknown.
+
+Ordinary compilation previews resolve `*CPUS*` as the CLI does. Isolated
+execution plans retain their one-CPU limit. A container block's `backend_kinds`
+lists the tag's alternatives. A generic `container` leaves selection open.
+Only a single explicit backend sets `backend` to a name. These fields do not
+establish runtime availability.
 
 ## Inspecting Flow steps
 
@@ -170,7 +218,8 @@ Step numbers identify source occurrences and cannot predict the runtime branch o
 - Repeat a source or file summary with a one-based `step` and optional `scope`, exact
   `entry` and `scenario`. Inspect `flow.child.status` before using `help_query`.
   A verified local alias reflects only the selected installation. Choose from
-  `candidates` if ambiguous. `inputs` records unambiguous prefix observations.
+  `candidates` if ambiguous. `inputs` lists the declared child fields.
+  Check each field’s `source` and `words` for observations from the recognized argument prefix.
   `unresolved_from` is a zero-based argument index. No observation proves type
   validity, required combinations, default selection or permission to override.
 - For a declared slot use `taffish_get_app_interface` with the **parent** digest,
@@ -196,7 +245,7 @@ on their behalf. Submit the same pair after approval. If the connection is
 lost, first query `taffish_get_run_result` with either `runId` or `requestKey`.
 Check `executionStatus`, `exitCode` and `artifactStatus` separately.
 The built-in runner only supports a restricted OCI workspace. See the
-[developer guide](../../dev/en/taffish-mcp/README.md) for restrictions.
+[image requirements and execution limits](../../dev/en/taffish-mcp/usage.md#enable-local-execution-only-when-needed).
 
 ## Structured Results
 
@@ -217,6 +266,24 @@ Normative: expected business failures should prefer this shape:
 `kind` should be stable enough for client-side branching. `message` is for human explanation and debugging.
 
 Compile operations that succeed SHOULD include `ok: true`, generated `shell` when applicable, and summary fields such as byte count or validation metadata.
+
+`bytes` counts the UTF-8 bytes of the text used by the tool, before JSON escaping.
+Source and file compiler tools accept up to 1 MiB of source text.
+
+App and project inspection and usage summary tools accept `helpMaxBytes`.
+Only `taffish_inspect_project` also accepts `releaseMaxBytes`. Omit a limit to
+use the default of 262144 bytes. Each supplied limit must be a nonnegative JSON
+integer. Invalid values, including numeric strings, return a `business-error`
+identifying the field, even if the file is missing or its text is excluded.
+
+For available text, `bytes` reports the full size. The returned prefix contains
+only complete characters within the limit. For example, `中文` takes six bytes.
+A four-byte limit returns only `中`. A zero limit returns empty text and marks
+it as truncated only if the original was nonempty. To omit the text and size,
+set `includeHelp` or `includeRelease` to `false` instead.
+
+Pagination is separate. Use the returned `nextOffset` for the corresponding
+query. Never calculate it from `bytes`.
 
 ## Compile Safety
 

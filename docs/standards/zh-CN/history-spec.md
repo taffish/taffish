@@ -4,13 +4,16 @@
 
 ## 文件位置
 
-history 文件位于用户 home：
+默认情况下，`taf` 自身和生成的命令封装都把历史记录写入当前用户目录下的同一个文件。
+系统范围安装的 App 也沿用这个默认位置。
 
 ```text
 <user-home>/logs/history.jsonl
 ```
 
-当前 history 总是写入 user home，而不是 system home。可以通过环境变量或 wrapper 内部变量调整具体文件路径。
+将 `TAF_HISTORY_FILE` 设为非空文件路径，可以单独改变命令封装的写入位置。
+`taf` 自身的记录和 `taf history` 仍使用默认文件。`taf history --path` 显示默认路径，
+`taf history --clear` 也只清空默认文件。
 
 ## 文件格式
 
@@ -26,6 +29,10 @@ history 使用 JSON Lines，每一行是一个 JSON object。
 随后打开历史文件并追加整行。`taf history --clear` 使用同一把锁，清空后保留锁文件。
 持锁范围仅限历史文件操作，工具可以并行运行。等待锁超过 5 秒时跳过本条记录，工具
 保留自身退出码。共享历史的各进程应使用同一历史文件路径，文件系统须支持进程间文件锁。
+
+[升级前](../../../install/README-CN.md#升级和移除)，逐一确认实际使用的历史文件，
+停下共享该文件的所有写入进程，包括后台写入进程。检查每个文件及其相邻的锁文件。
+例如，`/data/team.jsonl` 对应的锁文件为 `/data/team.jsonl.lock`。
 
 ## 时间与 ID
 
@@ -108,7 +115,7 @@ wrapper 识别：
 | --- | --- |
 | `TAF_HISTORY_MODE` | `async`、`sync`、`off` 或 `0`。默认 `async`。 |
 | `TAFFISH_USER_HOME` | 默认 history home。 |
-| `TAF_HISTORY_FILE` | 覆盖具体 history 文件路径。 |
+| `TAF_HISTORY_FILE` | 指定命令封装的写入路径。值为空时沿用默认路径。 |
 
 `async` 模式下，后台写入进程会断开与调用方标准流的连接。即使它正在等待历史文件锁，
 调用方也能把 stdout 和 stderr 读到 EOF，并取得工具的退出码。历史记录可能在 wrapper
@@ -120,11 +127,12 @@ wrapper 识别：
 
 1. 输出 history 文件路径。
 2. 按最后 N 行读取。
-3. 按 id 过滤。
+3. 按 JSON 对象顶层的字符串 `id` 匹配后再应用 `--last`。过滤时跳过损坏的记录，`--json` 原样输出匹配行。
 4. 以原始 JSONL 输出。
 5. 清空 history 文件。
 
-读取端当前以轻量字符串方式提取 summary 字段，因此 history 格式应保持简单。未来如果改为严格 JSON 解析，应继续兼容已有 JSONL。
+人类可读的摘要仍通过简单的字符串匹配提取字段。记录经过重新排版时，可用 `--json`
+查阅原行。`--id` 筛选会解析 JSON，能处理字段间的空白和 ID 中的转义字符。
 
 ## 兼容性要求
 

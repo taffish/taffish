@@ -37,6 +37,8 @@
 
 **同步输入输出。** `input` 缺省时子进程读到 EOF，传字符流时提供其剩余内容，传 `t` 时使用 `*standard-input*`。也可传文件名指定输入文件。两个输出通道可分别设置，`:string` 捕获文本，`t` 或字符输出流会在命令结束后重放该通道的文本，相应返回值为 `nil`。捕获和重放使用临时文件，运行时需要可写的临时目录。
 
+省略 `:input` 或传入 `nil` 时，Han 通过空临时文件提供 EOF。即使两个输出通道都直接写入指定文件，这种输入方式也需要可写的临时目录。
+
 在 LispWorks、ECL 和 CCL 上传入 `"./worker"` 和子进程目录时，执行的是该目录中的文件。如果要在多个目录中运行同一份程序，可以传入可执行文件的绝对路径。显式提供的 `PWD` 和 `OLDPWD` 会作为环境变量传给子进程。在 Linux 的 LispWorks 8.1.2 中使用 `:directory` 时，需要有读取和进入指定目录的权限，还要能访问 `/proc/self/fd`。[工作目录与启动错误](../reference/host/run-program.zh-CN.md)
 
 **异步管道。** 子进程写满任一输出管道时就可能阻塞。使用 `run-program` 时要同时读取两路，并用 `unwind-protect` 清理句柄。需要按字节收集两路输出、限制大小和运行时间时，优先使用 [han.process](process.zh-CN.md)。
@@ -51,6 +53,8 @@
 ## 直接管理受控子进程
 
 如果调用方有自己的事件循环，可用 [`start-child`](../reference/host/start-child.zh-CN.md) 获取受控句柄和诊断用 PID。后续操作都传这个句柄。每个句柄只交给一个调用方驱动。切勿用 `host-process`、自行构造的结构或 PID 代替句柄。
+
+x86-64 Linux 上，`start-child` 及其两种上层调用均使用同一条启动路径。设置工作目录只改变子进程。缺少目标程序或工作目录时，启动条件的操作为 `:spawn`。如果系统不允许加载内嵌模块，操作为 `:launcher`。[部署要求](../upgrade-0.5.zh-CN.md)
 
 程序使用绝对路径，每项参数保持独立，可指定子进程工作目录。默认继承父环境。用 `:environment-mode :merge` 加入或覆盖指定的变量，或用 `:replace` 只传指定的变量。两者都接收名称与值组成的字符串点对表，例如 `:environment '(("LANG" . "C") ("TAG" . ""))`。搭配 `:replace` 时传 `nil` 得到空环境。默认 stdin 接空设备，stdout 和 stderr 各接一条管道。
 

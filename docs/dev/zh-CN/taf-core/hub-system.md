@@ -1,22 +1,28 @@
 # taf-core Hub 系统
 
-Hub 系统位于 `taf-core/hub/`，负责 TAFFISH 应用的索引、查询、搜索、安装、维护、卸载和定位。
+`taf-core/hub/` 实现本地 Hub 客户端，负责查找、安装和维护 App。
 
 ## 作用
 
-Hub 系统把 taf-app 从“本地项目”提升为“可发现、可安装、可更新的生态对象”。它不负责编译 TAF 语言本身，而是围绕已经发布的 package、artifact、version 和 command 建立索引与安装逻辑。
+Hub 客户端读取已发布的 Index 和可选参数库，管理本地 App 安装，并向其他模块提供
+经核验的安装版本参数描述。TAF 编译由 `taffish-core` 完成。
 
 ## 核心文件
 
 | 文件 | 作用 |
 | --- | --- |
 | `i18n.lisp` | 注册 Hub/package 人类消息，并把稳定 plan/status value 映射为本地化表现。 |
-| `update.lisp` | 更新本地 hub index。 |
+| `update.lisp` | 更新本地 Index，可选择同步参数库。 |
+| `catalog-common.lisp`、`catalog-manifest.lisp`、`catalog-fetch.lisp` | 提供有大小限制的读写与锁，检查清单和分片元数据，获取压缩包。 |
+| `catalog-verify.lisp`、`catalog-cache.lisp` | 核验版本、源码锚点、审核记录及压缩包内容，再切换[当前参数库](hub-index-query.md#interface-参数库)。 |
 | `info.lisp` | 加载 index，解析 package、command、artifact、version。 |
 | `search.lisp` | 搜索 index。 |
 | `install.lisp` | 安装 hub package。 |
 | `install-interface.lisp` | 新装后或修复时选择并核验随包文件或本地库资料。 |
 | `install-interface-store.lisp` | 成对读取和发布当前安装版本的参数原文及来源记录。 |
+| `installed-view.lisp` | 在选定范围内解析安装版本或已核实的别名，核对安装记录、启动器、快照和生效的参数描述。 |
+| `flow-help.lisp` | 按源码步骤或声明的槽位，使用本地 `help-v1` 描述查询一个子 App。 |
+| `invocation.lisp` | 为 MCP 隔离计划编译本地文件、项目或冻结的 App 源码。见[接口说明](../api/taf-core-api.md#interface-api)。 |
 | `uninstall.lisp` | 卸载 package。 |
 | `list.lisp` | 列出本地安装内容。 |
 | `which.lisp` | 定位命令或安装路径。 |
@@ -39,8 +45,10 @@ index 是 hub 系统最关键的外部契约之一。它连接 GitHub/Gitee 发�
 
 在线目标选择与本地排序是两件事：
 
-- 未指定版本的 index 安装使用 `packages[name].latest`。批量安装、outdated 和
-  upgrade 使用相同目标，不重新选择 index 中排序最大的版本。
+- 未指定版本时，包名使用 `packages[name].latest`。命令名优先使用 `commands[command].version`，
+  缺失或为 `null` 时回到包的默认版本。产物名锁定精确版本。
+- `latest: null` 表示该包没有默认版本。请显式指定版本或使用精确产物名。批量安装、
+  outdated 和 upgrade 依照包的默认版本，不从索引中挑选最大版本来补缺。
 - 精确目标已安装时，版本状态为 current，单独的验证证据决定警告或阻断写入；
   否则保留较新的本地版本，批量维护不自动降级。
 - `taf-core/version.lisp` 提供内部统一比较器，供 Hub 排序、别名、维护和 publish
@@ -95,4 +103,5 @@ Hub 行为会读取系统配置，例如：
 5. 错误信息是否能帮助用户判断是网络问题、index 问题还是 package 问题。
 6. 本地化文本是否仍与 index/install JSON、plan value、source URL 和原始 git/curl 输出隔离。
 
-长期看，hub 系统需要单独文档化。这部分已经超出源码 dev 手册的第一阶段范围，但这里要保留清楚接口边界。
+修改 App 参数描述相关逻辑时，分别核对[参数库同步](hub-index-query.md#interface-参数库)
+和[安装流程](hub-install-uninstall.md)。更新参数库不会改写已有安装。

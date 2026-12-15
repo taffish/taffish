@@ -107,7 +107,7 @@
               (%prompt-focus-line "Goal" (%prompt-arg-string arguments "goal"))
               (%authoring-guidance "flow")
               (if (%mcp-management-p)
-                  "If only dependency synchronization is needed, ask before taffish_build_project updates the manifest and wrapper, then check again."
+                  "If only dependency synchronization is needed, ask before using taffish_build_project. It may rewrite [dependencies] in taffish.toml and update the wrapper and snapshot. Check again afterward."
                   "Report any required dependency synchronization."))))
     ((string= name "debug-taffish-project")
      (%prompt-result
@@ -140,7 +140,7 @@
       "Prepare a TAFFISH project for publish."
       (format nil "Use taffish_inspect_project and taffish_check_project. Review versions, dependencies, help, license, applicable release notes and smoke metadata. Check that the intended commit includes a matching ready docs/interface.cwl. A template can pass development checks. ~A Never publish from MCP."
               (if (%mcp-management-p)
-                  "Ask before using taffish_build_project for local wrapper updates."
+                  "Ask before using taffish_build_project. Besides the wrapper and snapshot, it may rewrite [dependencies] in a Flow's taffish.toml."
                   "Report any local build still required."))))
     (t
      (%json-object

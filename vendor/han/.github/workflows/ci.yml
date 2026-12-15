@@ -27,6 +27,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Linux host build tools
+        if: runner.os == 'Linux'
+        run: |
+          cc --version
+          readelf --version
+
       - name: Install SBCL
         if: matrix.lisp == 'sbcl'
         run: |
@@ -123,6 +129,8 @@ jobs:
             "${check[@]}" scripts/check-reference.lisp --example |
             grep -Fx 'HAN-REFERENCE-EXAMPLE-PASSED'
 
-      - name: Check supervised delivery with SBCL
-        if: matrix.lisp == 'sbcl'
-        run: python3 scripts/check-supervision.py sbcl
+      - name: Check supervised delivery and the Linux launcher ABI
+        if: runner.os == 'Linux' || matrix.lisp == 'sbcl'
+        env:
+          IMPLEMENTATION: ${{ matrix.lisp }}
+        run: python3 scripts/check-supervision.py "$IMPLEMENTATION" --lisp "${CCL_BIN:-$IMPLEMENTATION}"

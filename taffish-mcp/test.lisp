@@ -491,6 +491,45 @@ Initial MCP project test release.
     (han.test:check-true
      (search "echo hello" (han.json:get-json structured "shell")))))
 
+(han.test:deftest test-taffish-mcp-flow-positional-arguments ()
+  (let* ((source (format nil "<taffish>~%[[taf: taf-child ::$1:: ::$2:: ]] > ::$3::~%"))
+         (summary (%taffish-source-summary source (%parse-taffish-source source)))
+         (step (aref (getf (getf summary :flow) :steps) 0)))
+    (han.test:check-equal '(1 2) (map 'list (lambda (a) (getf a :name)) (getf step :arguments)))
+    (han.test:check-equal "parameter" (getf (aref (getf step :redirects) 0) :kind))))
+
+(han.test:deftest test-taffish-mcp-container-declarations ()
+  (flet ((block-info (tag)
+           (first (%program-blocks-summary
+                   (%parse-taffish-source (format nil "<~A>~%echo hello~%" tag))))))
+    (han.test:check-equal nil (getf (block-info "shell") :backend-kinds))
+    (han.test:check-equal "docker" (getf (block-info "'docker:demo") :backend))
+    (han.test:check-equal '("container") (getf (block-info "taf-app:container:demo") :backend-kinds))
+    (let ((multi (block-info "docker/podman:demo")))
+      (han.test:check-equal '("docker" "podman") (getf multi :backend-kinds))
+      (han.test:check-equal nil (getf multi :backend)))))
+
+(han.test:deftest test-taffish-mcp-compiler-cpu-context ()
+  (let ((request (%json-object)) (cpus (taf.core::%get-cpus)))
+    (han.test:check-equal cpus (cdr (assoc :cpus (%compiler-context request nil))))
+    (han.test:check-equal cpus (cdr (assoc :cpus (%app-compiler-context request "taf-demo" '("a") nil))))))
+
+(han.test:deftest test-taffish-mcp-source-argv-excludes-launcher ()
+  (let ((request (%json-object (cons "source" (format nil "<shell>~%echo ::$1::~%")))))
+    (dolist (args (list nil (han.json:json-array)))
+      (when args (han.json:set-json request "args" args))
+      (let ((validation (call-tool "taffish_validate_source" request))
+            (compilation (call-tool "taffish_compile_source" request)))
+        (han.test:check-equal nil (han.json:get-json (%mcp-test-structured validation) "ok" :missing))
+        (han.test:check-true (search "$1" (%mcp-test-reply-text validation)))
+        (han.test:check-true (han.json:get-json compilation "isError"))))
+    (han.json:set-json request "source" (format nil "<shell>~%echo ::*CMD*:: [::*ARGV*::]~%"))
+    (dolist (example '(("echo taffish []") ("echo taffish [file.txt]" "file.txt")
+                       ("echo taffish [taffish]" "taffish")))
+      (han.json:set-json request "args" (coerce (rest example) 'vector))
+      (let ((data (%mcp-test-structured (call-tool "taffish_compile_source" request))))
+        (han.test:check-true (search (first example) (han.json:get-json data "shell")))))))
+
 (han.test:deftest test-taffish-mcp-source-and-file-inline-boundaries ()
   (let* ((root (%mcp-test-temp-root))
          (file (han.path:join-path root "main.taf"))
@@ -568,6 +607,39 @@ Initial MCP project test release.
                  (han.test:check-equal nil (search "taffish_step_2=" shell))))))
       (han.path:delete-directory-tree root :if-does-not-exist :ignore))))
 
+(han.test:deftest test-taffish-mcp-document-byte-limit ()
+  (dolist (key '("helpMaxBytes" "releaseMaxBytes"))
+    (han.test:check-equal 262144 (%document-byte-limit (%json-object) key))
+    (dolist (value '(0 1 262145))
+      (han.test:check-equal value (%document-byte-limit (%json-object (cons key value)) key)))
+    (dolist (value '(-1 "0" "bad" nil t :null 1.5))
+      (han.test:check-error (error)
+        (%document-byte-limit (%json-object (cons key value)) key)))))
+
+(han.test:deftest test-taffish-mcp-document-limit-before-lookup ()
+  (dolist (name '("taffish_inspect_app" "taffish_summarize_app_usage"
+                  "taffish_inspect_project" "taffish_summarize_project_usage"))
+    (let* ((result (call-tool name (%json-object (cons "helpMaxBytes" -1))))
+           (detail (%json-get (%mcp-test-structured result) "error")))
+      (han.test:check-true (%json-get result "isError"))
+      (han.test:check-equal "business-error" (%json-get detail "kind"))
+      (han.test:check-true (search "helpMaxBytes" (%json-get detail "message"))))))
+
+(han.test:deftest test-taffish-mcp-utf8-byte-boundaries ()
+  (dolist (case '(("" 0 "" 0) ("abc" 2 "ab" 3) ("中文" 2 "" 6)
+                  ("Aé中B" 2 "A" 7) ("Aé中B" 3 "Aé" 7) ("Aé中B" 5 "Aé" 7)
+                  ("Aé中B" 6 "Aé中" 7) ("Aé中B" 7 "Aé中B" 7)))
+    (destructuring-bind (text limit prefix size) case
+      (han.test:check-equal (list prefix size (> size limit))
+                            (multiple-value-list (%capped-utf8-text text limit)))))
+  (let ((ch (han.host:unicode-scalar-char #x1f600)))
+    (when ch
+      (han.test:check-equal '("" 4 t)
+                            (multiple-value-list (%capped-utf8-text (string ch) 3)))))
+  (let ((*mcp-max-taf-source-bytes* 6))
+    (han.test:check-equal "中文" (%ensure-taf-source-size "中文"))
+    (han.test:check-error (error) (%ensure-taf-source-size "中文a"))))
+
 (han.test:deftest test-taffish-mcp-compile-source-preserves-unicode ()
   (let* ((result (call-tool
                   "taffish_compile_source"
@@ -577,6 +649,8 @@ Initial MCP project test release.
          (structured (%mcp-test-structured result)))
     (han.test:check-equal nil (han.json:get-json result "isError"))
     (han.test:check-equal t (han.json:get-json structured "ok"))
+    (han.test:check-equal (length (%run-bytes (han.json:get-json structured "shell")))
+                          (han.json:get-json structured "bytes"))
     (han.test:check-true
      (search "你好，MCP" (han.json:get-json structured "shell")))))
 
@@ -721,6 +795,62 @@ Initial MCP project test release.
       (han.test:check-equal t
                             (han.json:get-json install "source_dir_exists_p")))))
 
+(han.test:deftest test-taffish-mcp-installed-version-binds-index-record ()
+  (with-mcp-installed-app (root user-home system-home)
+    (let* ((index (han.json:parse-json (%mcp-test-app-index root)))
+           (package (gethash "mcp-demo" (gethash "packages" index)))
+           (versions (gethash "versions" package))
+           (record (gethash "0.1.0-r1" versions))
+           (request (%json-object (cons "target" "mcp-demo")
+                                  (cons "userHome" (han.path:->namestring user-home))
+                                  (cons "systemHome" (han.path:->namestring system-home)))))
+      ;; A local installation still has a precise identity without an Index default.
+      (remhash "latest" package)
+      (%mcp-test-write-current-index user-home (han.json:encode-json index))
+      (let* ((result (call-tool "taffish_resolve_app" request))
+             (data (%mcp-test-structured result)))
+        (han.test:check-equal nil (han.json:get-json result "isError"))
+        (han.test:check-equal "0.1.0-r1" (gethash "version_id" (gethash "index" data))))
+      ;; Neither a conflicting record nor a missing record may supply local help.
+      (setf (gethash "latest" package) "0.1.0-r1"
+            (gethash "version_id" record) "0.1.0-r2")
+      (flet ((reject ()
+               (%mcp-test-write-current-index user-home (han.json:encode-json index))
+               (let ((result (call-tool "taffish_inspect_app" request)))
+                 (han.test:check-true (han.json:get-json result "isError"))
+                 (han.test:check-equal nil (gethash "help" (%mcp-test-structured result))))))
+        (reject)
+        (remhash "0.1.0-r1" versions)
+        (reject)))))
+
+(han.test:deftest test-taffish-mcp-private-trust-does-not-inherit-index ()
+  (let* ((public (han.json:parse-json (%mcp-test-app-index "/tmp")))
+         (package (gethash "mcp-demo" (gethash "packages" public)))
+         (record (gethash "0.1.0-r1" (gethash "versions" package)))
+         (which (list :origin-kind "local-project" :repository-url "file:///local"))
+         (descriptor (list :index (list :record record) :install (list :which which))))
+    (setf (gethash "commit" (gethash "source" record)) (make-string 40 :initial-element #\a))
+    (let ((trust (%app-trust-summary descriptor nil)))
+      (han.test:check-equal :null (getf trust :source-commit))
+      (han.test:check-equal :null (getf trust :container-digest))
+      (han.test:check-equal nil (getf trust :smoke-present))
+      (han.test:check-equal "local-project" (getf trust :origin-kind)))))
+
+(han.test:deftest test-taffish-mcp-usage-distinguishes-incomplete-main ()
+  (with-mcp-installed-app (root user-home system-home)
+    (let* ((request (%json-object (cons "target" "mcp-demo")
+                                  (cons "userHome" (han.path:->namestring user-home))
+                                  (cons "systemHome" (han.path:->namestring system-home))))
+           (*mcp-max-taf-source-bytes* 1)
+           (reply (call-tool "taffish_summarize_app_usage" request))
+           (data (%mcp-test-structured reply))
+           (analysis (gethash "main_analysis" data)))
+      (han.test:check-true (gethash "ok" data))
+      (han.test:check-equal "error" (gethash "status" analysis))
+      (han.test:check-true (search "too large" (gethash "message" analysis)))
+      (han.test:check-true (search "incomplete" (%mcp-test-reply-text reply)))
+      (han.test:check-true (gethash "text" (gethash "help" data))))))
+
 (han.test:deftest test-taffish-mcp-inspect-app-reads-project-main-help ()
   (with-mcp-installed-app (root user-home system-home)
     (let* ((result (call-tool
@@ -745,6 +875,7 @@ Initial MCP project test release.
       (han.test:check-equal 2 (length args))
       (han.test:check-equal "docker" (han.json:get-json smoke "backend"))
       (han.test:check-equal t (han.json:get-json trust "smoke_present"))
+      (han.test:check-true (search "This inspection" (han.json:get-json trust "note")))
       (han.test:check-equal nil
                             (han.json:get-json trust
                                                "smoke_executed_by_mcp"))
@@ -754,6 +885,25 @@ Initial MCP project test release.
       (han.test:check-true
        (search "[package]"
                (han.json:get-json toml "text"))))))
+
+(han.test:deftest test-taffish-mcp-app-help-utf8-prefix ()
+  (with-mcp-project (root project-dir nested-dir)
+    (let ((path (han.path:join-path project-dir "docs" "help.md")))
+      (han.host:with-open-utf8-file (out path :direction :output :if-exists :supersede)
+        (write-string "中文" out))
+      (let ((result (%app-read-capped-file path 4 "docs/help.md")))
+        (han.test:check-equal 6 (getf result :bytes))
+        (han.test:check-equal "中" (getf result :text))
+        (han.test:check-true (getf result :truncated-p)))
+      (let ((zero (%app-read-capped-file path 0 "docs/help.md")))
+        (han.test:check-equal 6 (getf zero :bytes))
+        (han.test:check-equal "" (getf zero :text))
+        (han.test:check-true (getf zero :truncated-p)))
+      (%mcp-test-write-file path "")
+      (let ((empty (%app-read-capped-file path 0 "docs/help.md")))
+        (han.test:check-equal 0 (getf empty :bytes))
+        (han.test:check-equal "" (getf empty :text))
+        (han.test:check-equal nil (getf empty :truncated-p))))))
 
 (han.test:deftest test-taffish-mcp-summarize-app-usage ()
   (with-mcp-installed-app (root user-home system-home)

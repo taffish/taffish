@@ -75,6 +75,8 @@
          (unless (equal expected actual)
            (error "Expected ~S, got ~S (~A)." expected actual mode)))))))
 
+(defparameter *success-marker* "HAN-REFERENCE-EXAMPLE-PASSED")
+
 (defun verify-input ()
   (let* ((*package* (find-package :cl-user))
          (*read-eval* nil)
@@ -94,7 +96,33 @@
       (let ((forms (read-forms (format nil "~{~A~%~}" body))))
         (unless forms (error "Example has no Lisp forms."))
         (check-forms forms mode expected)))
-    (format t "~&HAN-REFERENCE-EXAMPLE-PASSED~%")))
+    (format t "~&~A~%" *success-marker*)))
+
+;; An ECL worker has printed its success marker and then reported a fault
+;; while shutting down, even with exit status zero. Keep compiler notes OK.
+(defparameter *failure-prefixes*
+  (uiop:read-file-lines (merge-pathnames "scripts/example-diagnostics.txt" *root*)
+                        :external-format :utf-8))
+
+(defun worker-diagnostic-p (line)
+  (let ((text (string-left-trim '(#\Space #\Tab) line)))
+    (some (lambda (prefix) (uiop:string-prefix-p prefix text)) *failure-prefixes*)))
+
+(defun worker-output-ok-p (status out err)
+  (and (eql status 0)
+       (equal (car (last out)) *success-marker*)
+       (= 1 (count *success-marker* out :test #'equal))
+       (notany #'worker-diagnostic-p out)
+       (notany #'worker-diagnostic-p err)))
+
+(defun check-worker-output ()
+  (let ((ok (list *success-marker*))
+        (fault '("  Condition of type: SEGMENTATION-VIOLATION")))
+    (assert (worker-output-ok-p 0 ok '("Compiler note")))
+    (assert (not (worker-output-ok-p 0 ok fault)))
+    (assert (not (worker-output-ok-p 0 (append fault ok) nil)))
+    (assert (not (worker-output-ok-p 0 (append ok ok) nil)))
+    (assert (not (worker-output-ok-p 1 ok nil)))))
 
 (defun run-example (lines)
   (with-input-from-string (in (format nil "~{~A~%~}" lines))
@@ -106,9 +134,10 @@
          #+ccl (list (first ccl:*command-line-argument-list*) "--no-init" "--batch" "--quiet"
                      "--load" (uiop:native-namestring *script*) "--" "--example")
          #-(or ccl ecl sbcl) (error "Run the reference checker under CCL, ECL or SBCL.")
-         :input in :output :lines :error-output :string :ignore-error-status t)
-      (unless (and (eql status 0) (equal (car (last out)) "HAN-REFERENCE-EXAMPLE-PASSED"))
-        (error "Example worker exited with status ~S. ~A~%~{~A~%~}" status err out)))))
+         :input in :output :lines :error-output :lines :ignore-error-status t)
+      (unless (worker-output-ok-p status out err)
+        (error "Example worker failed (status ~S).~%stdout~%~{~A~%~}stderr~%~{~A~%~}"
+               status out err)))))
 
 (defun page-examples (lines heading)
   (let ((start nil) (body nil) (examples nil) (line-number 0) (in-examples nil) (seen nil))
@@ -196,6 +225,7 @@
     examples))
 
 (defun check-reference ()
+  (check-worker-output)
   (let* ((reference (merge-pathnames "docs/reference/" *root*))
          (names (exported-names))
          (english-indexes (read-indexes reference '("README.md" "symbols.md")))

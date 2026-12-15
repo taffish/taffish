@@ -14,6 +14,7 @@ Module docs explain where code lives and how modules interact; specification doc
 - [Generated Shell Contract](generated-shell-contract.md)
 - [Argument Substitution, Forwarding, And Display](argument-passing.md)
 - [TAFFISH Project Specification](taffish-project-spec.md)
+- [Writing help-v1 descriptions for Tools and Flows](help-v1-examples.md)
 - [TAFFISH Home And System Layout Specification](system-home-spec.md)
 - [TAFFISH Configuration Specification](system-config-spec.md)
 - [TAFFISH Localization Contract](localization.md)
@@ -71,7 +72,7 @@ If a paragraph is not explicitly marked but contains schema names, file paths, n
 | install metadata | Draft v0.2 stable | Local install/list/which/uninstall depend on these fields. |
 | config/home/history | Draft v0.2 stable | Persistent paths and schemas exist; future work mostly extends fields. |
 | runtime/container | Draft v0.2 semi-stable | Backend selection and basic mounts are stable; advanced parameters may evolve. |
-| MCP interface | Draft v0.2 stable core | Conservative tools/resources/prompts exist; execution and publish remain out of scope. |
+| MCP interface | Draft v0.2 stable core | Execution is off by default. Only `execute` supports eligible plans with a configured runner and individual approval. Publishing is unavailable. [Modes](../../dev/en/taffish-mcp/usage.md) |
 | conformance tests | partially automated | External binary/compiler/project/Hub/system/i18n/installer/CLI error-boundary suites exist; the written checklist remains broader. |
 
 ## Writing Principles

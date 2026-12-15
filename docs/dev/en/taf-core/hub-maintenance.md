@@ -12,8 +12,8 @@ These APIs answer four questions:
 3. What would happen if local apps were upgraded to index latest? (`hub-upgrade`)
 4. Which older local versions can be removed safely? (`hub-prune`)
 
-The commands are intentionally conservative. `install-all`, `upgrade`, and
-`prune` are dry-run by default at the CLI layer and require `--yes` to mutate
+The commands are intentionally conservative. `taf install --all`, `taf upgrade` and
+`taf prune` are dry-run by default at the CLI layer and require `--yes` to mutate
 local files.
 
 ## Scope And Inputs
@@ -38,6 +38,8 @@ version comparator determines local precedence without an automatic downgrade.
 Local/private installs whose
 metadata says `origin_kind = local-project` are skipped rather than upgraded
 from the public index.
+
+`taf install --all` skips packages without a usable recommendation (`missing_index` in JSON). For example, `latest` may be `null`, or it may point to a missing record. In either case, use an explicit published ID such as `taf install demo 0.1.0-r1` to install an available version. Batch maintenance never substitutes the highest listed version.
 
 ## Kind Filtering
 

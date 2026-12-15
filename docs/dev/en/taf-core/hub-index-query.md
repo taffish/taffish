@@ -57,7 +57,7 @@ Only opted-in calls add `:interface-catalog` to the result. Its `:status` is
 `:not-advertised`, `:updated`, `:unchanged`, `:failed` or `:superseded`.
 CLI exit code 1 indicates an index failure. A catalog failure after the index
 was saved produces a warning on stderr and exit code 0. Check the reported
-active generation before relying on the new catalog.
+active generation before relying on the new catalog. The previous pointer stays on disk. When the index switches between official and local origins, new installations and repairs must wait for a matching catalog before adopting descriptions from it. Existing installed copies remain usable.
 
 ## Index File Location
 
@@ -92,13 +92,15 @@ The index must be a JSON object containing object fields `packages` and `command
 | command name | Match in `commands`, then return to package. |
 | artifact name | Scan package versions and match artifact name. |
 
-version-id is normalized first, allowing an input with leading `v`. If artifact query itself already contains a version, passing a conflicting version-id is not allowed.
+The resolver normalizes an explicit version ID by removing a leading `v`. An exact artifact fixes the version and rejects a conflicting ID. For package and command queries, an explicit ID takes precedence, followed by `commands[query].version` for a command, then `packages[name].latest`. If no default is available, an unpinned query raises `package-no-latest`. A selection absent from `versions` raises `package-version-missing`.
 
 ## Version Ordering
 
-Hub reuses publish's version/release parsing and comparison logic. When `v<version>-r<release>` can be parsed, versions are sorted by version number and release; otherwise string comparison is used.
+`%hub-version-id-newer-p` calls `%compare-version-ids` in `taf-core/version.lisp`. It uses the ID string to break ties for display and local aliases. A tie does not merge two installation identities. See [version selection and safe pruning](hub-system.md#version-selection-and-safe-pruning).
 
 ## hub/search
+
+`%hub-search-package` uses the package entry if `latest` is null or cannot resolve to a version record. A search hit can therefore lack a usable default. To inspect a known release, specify its full ID, as in `taf info demo 0.1.0-r1`.
 
 Search:
 

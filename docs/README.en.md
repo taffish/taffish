@@ -1,26 +1,20 @@
 # TAFFISH Documentation
 
-This directory records implementation, specification, and ecosystem design knowledge for TAFFISH. It is written for maintainers, contributors, taf-app authors who need deeper contracts, and users who want to understand how the local CLI, Hub index, containers, mirrors, and MCP interface fit together.
-
-Ordinary users can start from the root [README](../README.md) and the public
-[TAFFISH documentation](https://github.com/taffish/taffish-docs). The documents
-here go deeper than installation and basic command usage.
+[中文](README.zh-CN.md) · [Project README](../README.md) · [0.13.0 release notes](releases/v0.13.0.md)
 
 ## Start Here
 
-- New users: start with the [core installation](../README.md#quick-install), then [try a versioned app](../README.md#first-run).
-- Guided users: use the public
-  [TAFFISH Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md).
-- Source builders and contributors: begin with the
-  [Developer Manual](dev/README.en.md) and
-  [Build From Source](dev/en/build-from-source.md).
-- Flow authors: read [Argument Substitution, Forwarding, And Display](standards/en/argument-passing.md)
-  before combining ordinary parameters, `@:`, `*ARGV*`, and taf-app command mode.
-- Installer maintainers: use the source-adjacent
-  [Installer Manual](../install/README.md) for provider generation,
-  verification, transaction, permission, and conformance-test contracts.
-- App authors: use the [English `help-v1` CWL profile and checked example](standards/en/taffish-project-spec.md#app-parameter-description) when preparing a version for publication.
-- To verify a platform package, follow the [release verification instructions](../install/README.md#release-verification).
+Use the instructions in this checkout for TAFFISH 0.13.0. The separate [Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md) may cover an earlier version.
+
+| I want to… | Start with |
+| --- | --- |
+| Try TAFFISH | [Install the core commands](../README.md#quick-install), then [try a versioned App](../README.md#first-run). |
+| Verify or upgrade an installation | [Verify a platform package](../install/README.md#release-verification) and [upgrade the core commands](../install/README.md#upgrade-and-removal). See [updates and upgrades](../README.md#updates-and-upgrades) for the index and installed Apps. |
+| Ask an AI assistant about tools or results | Use the [Reproducible Bioinformatics Skill](dev/en/taffish-mcp/usage.md#use-the-bundled-skill-without-client-setup) to look up a specific release, compare results or prepare a handoff. See [personal and shared Skill links](../install/README.md#agent-skill). |
+| Connect an AI client over MCP | [Configure a read-only connection](dev/en/taffish-mcp/usage.md#connect-in-read-only-mode-first) to inspect installed App help and preview a call. Running an eligible plan requires separate configuration and individual approval. |
+| Package a Tool or Flow | Read the [project specification](standards/en/taffish-project-spec.md) and try the [help-v1 examples](standards/en/help-v1-examples.md). Check [argument forwarding](standards/en/argument-passing.md) before exposing a step block. |
+| Publish an App | Follow the [App release lifecycle](architecture/en/app-release-lifecycle.md) and [conformance checklist](standards/en/conformance-checklist.md). |
+| Work on TAFFISH | Start with the [developer manual](dev/README.en.md), [source build](dev/en/build-from-source.md) or [installer manual](../install/README.md). |
 
 ## Documentation Scope
 

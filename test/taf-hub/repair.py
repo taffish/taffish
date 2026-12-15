@@ -541,6 +541,25 @@ def exact_old():
     assert fingerprint(f.install_root()) == latest, "repair of old version modified index.latest"
     assert alias.read_bytes() == alias_bytes, "old repair rewrote the latest alias target"
     assert f.command([str(alias)]).stdout.strip() == f"{ALPHA} {LATEST}"
+    exact_v_prefix()
+
+
+def exact_v_prefix():
+    f = Fixture("exact-v-prefix")
+    identity = "v" + LATEST
+    tag = "v" + identity
+    f.add(versions=(LATEST, identity))  # Dropping the literal v selects a different record.
+    f.cli("install", ALPHA, tag)
+    f.manifest(identity=identity).unlink()
+    before = f.state()
+    expected = {ALPHA: (identity, "repair", "rebuild-required")}
+    f.repair_targets(ALPHA, tag, dry=True, expected=expected)
+    f.plan(expected=expected)
+    f.repair_json("--all-installed", dry=True, expected=expected)
+    f.unchanged(before)
+    f.repair_targets(ALPHA, tag, dry=False, expected=expected)
+    f.verified(identity=identity)
+    assert not f.install_root(identity=LATEST).exists()
 
 
 def installed_plan(f, *args, dry=True):

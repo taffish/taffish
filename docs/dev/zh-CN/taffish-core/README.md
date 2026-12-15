@@ -34,6 +34,7 @@
 | `model.lisp` | 定义条件、token、line、context、program、result 等结构。 |
 | `lexer.lisp` | 把 TAF 源码切成带位置的逻辑行。 |
 | `parser.lisp` | 把逻辑行解析为 `taf-program`，识别 ARGS、RUN 和子标签。 |
+| `flow.lisp` | 在参数绑定前，从解析后的 Flow 中识别内联调用、重定向和管道。 |
 | `input.lisp` | 规范化外部参数和运行上下文。 |
 | `binder.lisp` | 把参数、上下文和 program 绑定成 `taf-result`。 |
 | `emitter/model.lisp` | 定义 emitter 对象和默认生命周期。 |
@@ -65,6 +66,7 @@
 | --- | --- |
 | `lex-taf` | 执行词法分析。 |
 | `parse-taf` | 执行语法解析。 |
+| [`analyze-taf-flow`](../api/taffish-core-api.md#taffishcoreanalyze-taf-flow) | 返回源码中各处调用及诊断，不读取安装状态或执行步骤。 |
 | `normalize-input-args` | 规范化外部输入参数。 |
 | `normalize-input-context` | 规范化运行上下文。 |
 | `bind-taf` | 执行参数和上下文绑定。 |

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build TAFFISH executables with ECL or Clozure CL.
+# Stage root-loader builds for all implementations, plus external ECL/CCL builds.
 set -eu
 
 usage() {
@@ -47,6 +47,9 @@ fi
 case "$1" in
     ecl) compiler=${ECL:-ecl} ;;
     ccl) compiler=${CCL:-ccl} ;;
+    sbcl|lispworks)
+        [ "$#" -eq 4 ] && [ "$2" = --target ] || fail "use load-taffish.lisp for $1"
+        ;;
     *) fail "unknown Lisp implementation: $1" ;;
 esac
 impl=$1
@@ -111,10 +114,15 @@ case "$impl" in
     ecl)
         TAFFISH_BUILD_PROGRAM=$selection "$compiler" -norc -nodebug -shell scripts/build-from-source.lisp
         ;;
-    ccl)
-        # Saving a CCL image exits the process. Reuse its private ASDF cache.
+    sbcl|lispworks|ccl)
+        # Saving an image can exit the process. Keep the cache in the parent.
+        case "$impl" in
+            sbcl) set -- --noinform --no-userinit --no-sysinit --non-interactive --load ;;
+            lispworks) set -- -build ;;
+            ccl) set -- --no-init --batch --quiet --load ;;
+        esac
         for name in $programs; do
-            TAFFISH_BUILD_PROGRAM=$name "$compiler" --no-init --batch --quiet --load scripts/build-from-source.lisp
+            TAFFISH_BUILD_PROGRAM=$name "$compiler" "$@" scripts/build-from-source.lisp
         done
         ;;
 esac

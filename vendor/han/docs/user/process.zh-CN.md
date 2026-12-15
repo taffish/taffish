@@ -53,6 +53,8 @@
 
 ## 指定程序、环境和管道
 
+x86-64 Linux 上，监管与后台启动共用内嵌的启动模块。无需在工作目录、HOME 或临时目录写文件。系统无法加载模块时，`child-process-error` 的操作为 `:launcher`，目标程序尚未执行。受监管程序启动后主动退出 127 时，`result-state` 为 `:exited`，`result-code` 为 127。后台启动成功只返回 PID。详见[部署要求](../upgrade-0.5.zh-CN.md)。
+
 两种启动入口都接收非空列表。首项是可执行文件的绝对路径，后面各项是独立字符串。空格、空参数和特殊字符按原样传递。Han 不搜索 PATH，也不自动拼成 shell 命令。`:directory` 只设置子进程的工作目录。
 
 - `:environment-mode :inherit` 是默认值，不能附带非空覆盖表。
@@ -78,6 +80,8 @@
         '("/usr/bin/true") :environment-mode :replace :environment nil))
 ;; => T
 ```
+
+在 ECL 上，首次需要移交等待时，Han 会启动一个共用线程。长任务仍在运行时，它也能回收已经退出的短任务。线程在空闲时休眠，保留到 Lisp 进程退出。
 
 ## 处理错误
 

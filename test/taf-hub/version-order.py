@@ -45,9 +45,9 @@ def save(index):
     INDEX.write_text(json.dumps(index), encoding="utf-8")
 
 
-def fixture(kind="flow"):
+def fixture(kind="flow", identities=(OLD, LATEST, AHEAD), latest=LATEST):
     records = {}
-    for identity in (OLD, LATEST, AHEAD):
+    for identity in identities:
         version = identity.rsplit("-r", 1)[0]
         parent = ROOT / "source" / version
         parent.mkdir(parents=True)
@@ -62,7 +62,7 @@ def fixture(kind="flow"):
             "paths": {"main": "src/main.taf", "help": "docs/help.md"},
             "source": {"local_path": str(source), "ref": "v" + identity},
         }
-    package = {"latest": LATEST, "versions": records,
+    package = {"latest": latest, "versions": records,
                "repository_url": "https://github.com/taffish/order-demo",
                "command": {"name": "taf-order-demo"}}
     index = {"schema_version": "taffish.index/v1", "commands": {},
@@ -88,6 +88,30 @@ def inventory():
 def alias():
     return subprocess.check_output([str(HOME / "bin/taf-order-demo"), "--version"],
                                    env=ENV, text=True, timeout=15)
+
+
+def prefixed():
+    old, latest, numeric = "v0.1.0-r1", "v0.2.0-r1", "0.2.0-r1"
+    index, package = fixture(identities=(old, latest, numeric), latest=latest)
+    # An exact index key must also work without the optional, redundant ID.
+    del package["versions"][latest]["version_id"]
+    save(index)
+    assert item("install", "--all")["latest_version_id"] == latest
+    run("install", "--all", "--yes")
+    assert versions() == {latest}, versions()
+    run("uninstall", "order-demo", "v" + latest)
+    install("v" + old)
+    assert item("upgrade", "--all")["latest_version_id"] == latest
+    run("upgrade", "--all", "--yes")
+    assert versions() == {old, latest}, versions()
+    # Reinstall a Flow with an exact dependency, then with a default one.
+    for dep in (latest, "latest"):
+        run("uninstall", "order-demo", "v" + old)
+        run("uninstall", "order-demo", "v" + latest)
+        package["versions"][old]["dependencies"] = {"order-demo": dep}
+        save(index)
+        install("v" + old)
+        assert versions() == {old, latest}, (dep, versions())
 
 
 def mixed():
@@ -293,7 +317,7 @@ def mcp():
     assert inventory() == before, "MCP planner modified installation"
 
 
-CASES = {"mixed": mixed, "authoritative": authoritative, "protections": protections,
+CASES = {"mixed": mixed, "prefixed": prefixed, "authoritative": authoritative, "protections": protections,
          "failure-scope": failure_scope, "mcp": mcp,
          "kind-tools": kind_scope, "kind-flows": kind_scope}
 if __name__ == "__main__":

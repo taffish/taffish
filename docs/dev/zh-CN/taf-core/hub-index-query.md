@@ -46,7 +46,7 @@ CLI 在同一索引写锁内保存来源记录与索引。两者不匹配时暂�
 
 仅显式启用同步时，返回值增加 `:interface-catalog`，其中 `:status` 为 `:not-advertised`、`:updated`、`:unchanged`、`:failed` 或 `:superseded`。
 索引更新失败时 CLI 退出码为 1。保存索引后参数库更新失败，CLI 向 stderr 发出警告，退出码为 0。
-使用新库前应核对实际启用的快照代号。
+使用新库前应核对实际启用的快照代号。同步失败保留原指针。索引在官方与本地来源之间切换后，新安装与修复须等同类来源的参数库同步成功才能采用其中的描述。已安装的副本仍可使用。
 
 每次激活的快照携带累积摘要表 `history.json`，收据绑定其 SHA-256，`current.json` 指向该收据。表中按官方、本地来源分别保留清单地址及其 SHA-256、每个完整发布身份加描述修订的 CWL 原文 SHA-256。当前 ZIP 缺失仍须核对这些记录，历史摘要受损时停止激活。
 
@@ -84,13 +84,15 @@ schema_version = "taffish.index/v1"
 | command name | 在 `commands` 中匹配，再回到 package。 |
 | artifact name | 扫描 package versions，匹配 artifact 名。 |
 
-version-id 会先规范化，允许传入带前缀 `v` 的形式。artifact query 自身已经包含版本时，不允许再传入冲突 version-id。
+解析器先去掉显式版本 ID 的前导 `v`。精确命令名已经固定版本，另传冲突版本会报错。按包名或命令名查询时，显式版本 ID 优先。未指定时，命令名查询先看 `commands[query].version`，再回退到所属包的 `packages[name].latest`。包名查询直接使用后者。未指定版本又无可用默认值时报 `package-no-latest`，选定版本不在 `versions` 中时报 `package-version-missing`。
 
 ## version 排序
 
-hub 复用 publish 的 version/release 解析比较逻辑。`v<version>-r<release>` 可被解析时，按版本号和 release 排序；否则退回字符串比较。
+`%hub-version-id-newer-p` 调用 `taf-core/version.lisp` 中的 `%compare-version-ids`。优先级相同时，用 ID 字符串为展示和本地别名确定顺序。排序等价的两个安装身份仍然不同。见[版本选择与安全清理](hub-system.md#版本选择与安全清理)。
 
 ## hub/search
+
+`latest` 为 `null` 或无法解析到版本记录时，`%hub-search-package` 回退到包条目。搜索命中的包可能没有可用的默认版本。已知版本时，可用 `taf info demo 0.1.0-r1` 这样的完整版本查询。
 
 search 会：
 

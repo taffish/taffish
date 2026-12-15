@@ -4,7 +4,6 @@
 ;;;; taffish-mcp / app.lisp
 ;;;; ============================================================
 
-(defparameter *mcp-max-app-help-bytes* 262144)
 (defparameter *mcp-max-app-source-bytes* 1048576)
 
 (defun %app-scope (arguments)
@@ -68,53 +67,63 @@
                      :system-home (%json-string arguments "systemHome")
                      :verbose nil))
 
-(defun %try-call-app-which (arguments target version)
-  (handler-case
-      (values
-       (taf.core:hub-which :query target
-                           :version-id version
-                           :scope (%app-scope arguments)
-                           :user-home (%json-string arguments "userHome")
-                           :system-home (%json-string arguments "systemHome")
-                           :verbose nil)
-       nil)
-    (error (c)
-      (values nil c))))
+(defun %app-local-installation (arguments target version)
+  ;; Use the same installed generation and verified alias as the interface view.
+  (let* ((scope (%app-scope arguments))
+         (home (taf.core::%taffish-home :scope scope
+                                        :user-home (%json-string arguments "userHome")
+                                        :system-home (%json-string arguments "systemHome")))
+         (entry (taf.core::%view-select-installation home target version))
+         (reason (getf entry :reason)))
+    (cond
+      ((not (getf entry :status))
+       (taf.core::%hub-which-result entry scope home target version))
+      ((equal reason "not-installed") nil)
+      ((getf entry :candidates)
+       (error "Local App selection for ~A is ~A. Specify a version or an exact artifact from ~{~A~^, ~}."
+              target reason (getf entry :candidates)))
+      (t (error "Cannot verify the local installation of ~A." target)))))
+
+(defun %app-check-installed-record (which info record artifact-name)
+  (let ((name (getf which :package-name))
+        (version (getf which :version-id))
+        (commit (getf which :source-commit))
+        (index-commit (%app-json-string (%app-json-object record "source") "commit")))
+    (unless (and (equal name (getf info :package-name))
+                 (equal name (%app-json-string record "name" name))
+                 (equal version (getf info :version-id))
+                 (equal version (%app-version-id-from-record record))
+                 (equal artifact-name (getf which :artifact-name))
+                 (or (not commit) (not index-commit) (equal commit index-commit)))
+      (error "Index record conflicts with the local installation of ~A ~A." name version))))
 
 (defun %app-resolve-descriptor (arguments)
   (let* ((target (%required-json-string arguments "target"))
          (version (%json-string arguments "version"))
-         (info (%call-app-info arguments target version))
+         (which (%app-local-installation arguments target version))
+         (selector (if which (taf.core::%hub-version-selector (getf which :version-id)) version))
+         (info (%call-app-info arguments target selector))
          (record (getf info :record))
-         (artifact-name (%app-artifact-name-from-record record))
-         (command-name (%app-command-name-from-record record))
-         (version-id (or (getf info :version-id)
-                         (%app-version-id-from-record record))))
-    (multiple-value-bind (which which-error)
-        (%try-call-app-which arguments target version)
-      (let* ((source-dir (and which (getf which :source-dir)))
-             (source-dir-exists-p
-               (not (null (and source-dir
-                               (han.path:directory-exists-p
-                                (han.path:directory-pathname source-dir)))))))
-        (list :ok t
-              :query target
-              :scope (%app-scope arguments)
-              :index (list :available-p t
-                           :index-file (getf info :index-file)
-                           :query-kind (getf info :query-kind)
-                           :package-name (getf info :package-name)
-                           :version-id version-id
-                           :artifact-name artifact-name
-                           :command-name command-name
-                           :record record
-                           :package-entry (getf info :package-entry))
-              :install (list :installed-p (not (null which))
-                             :which which
-                             :source-dir source-dir
-                             :source-dir-exists-p source-dir-exists-p
-                             :error (and which-error
-                                         (format nil "~A" which-error))))))))
+         (artifact-name (%app-artifact-name-from-record record)))
+    (when which
+      (%app-check-installed-record which info record artifact-name))
+    (list :ok t
+          :query target
+          :scope (%app-scope arguments)
+          :index (list :available-p t
+                       :index-file (getf info :index-file)
+                       :query-kind (getf info :query-kind)
+                       :package-name (getf info :package-name)
+                       :version-id (getf info :version-id)
+                       :artifact-name artifact-name
+                       :command-name (%app-command-name-from-record record)
+                       :record record
+                       :package-entry (getf info :package-entry))
+          :install (list :installed-p (not (null which))
+                         :which which
+                         :source-dir (getf which :source-dir)
+                         :source-dir-exists-p (getf which :source-dir-exists-p)
+                         :error (unless which (format nil "No matching local installation for ~A." target))))))
 
 (defun %app-descriptor-index (descriptor key)
   (getf (getf descriptor :index) key))
@@ -138,14 +147,44 @@
   (let ((file (and path (han.path:file-exists-p path))))
     (and file (han.path:->namestring file))))
 
-(defun %app-default-main-path (descriptor)
-  (let* ((record (%app-descriptor-index descriptor :record))
-         (paths (%app-json-object record "paths")))
-    (or (%app-json-string paths "main")
-        "src/main.taf")))
+(defun %app-usage-record (descriptor)
+  ;; The raw Index stays visible under resolve.index. Never attribute another
+  ;; repository's help path, dependencies or trust data to a local project.
+  (let ((which (%app-descriptor-install descriptor :which))
+        (record (%app-descriptor-index descriptor :record)))
+    (when (or (not which)
+              (and (equal "hub-index" (getf which :origin-kind))
+                   (getf which :repository-url)
+                   (equal (getf which :repository-url)
+                          (%app-json-string record "repository_url"))))
+      record)))
+
+(defun %app-regular-input-p (path)
+  ;; Preserve the project reader's regular-file check without staging stdin.
+  (taf.core::%hub-diagnostic-test "-f" path))
+
+(defun %app-main-file (descriptor)
+  (when (%app-source-available-p descriptor)
+    (let* ((taf.core::*project-regular-input-p* #'%app-regular-input-p)
+           (which (%app-descriptor-install descriptor :which))
+           (root (%app-source-dir descriptor))
+           (relative (taf.core::%view-declared-main root))
+           (main (han.path:join-path root relative))
+           (snapshot (taf.core::%hub-interface-snapshot which))
+           (paths (%app-json-object (%app-usage-record descriptor) "paths"))
+           (indexed (%app-json-string paths "main")))
+      (when (and indexed (not (equal indexed relative)))
+        (error "Index main ~A conflicts with installed project main ~A." indexed relative))
+      (when (and (han.path:directory-exists-p snapshot)
+                 (not (equal relative (taf.core::%view-declared-main snapshot))))
+        (error "Installed project main ~A conflicts with the frozen launcher snapshot." relative))
+      (when (and (taf.core::%catalog-safe-file main t)
+                 (not (taf.core::%hub-diagnostic-contained-p main root)))
+        (error "Installed App main is outside the project."))
+      main)))
 
 (defun %app-default-help-path (descriptor)
-  (let* ((record (%app-descriptor-index descriptor :record))
+  (let* ((record (%app-usage-record descriptor))
          (paths (%app-json-object record "paths")))
     (or (%app-json-string paths "help")
         "docs/help.md")))
@@ -153,7 +192,7 @@
 (defun %app-files (descriptor)
   (let* ((source-dir (%app-source-dir descriptor))
          (toml (%app-source-path descriptor "taffish.toml"))
-         (main (%app-source-path descriptor (%app-default-main-path descriptor)))
+         (main (%app-main-file descriptor))
          (help (%app-source-path descriptor (%app-default-help-path descriptor))))
     (list :source-dir source-dir
           :toml-file (and toml (han.path:->namestring toml))
@@ -164,21 +203,14 @@
           :help-file-exists-p (not (null (%app-path-exists-string help))))))
 
 (defun %app-read-capped-file (file max-bytes label)
-  (let ((existing (%app-path-exists-string file))
-        (limit (if (and (integerp max-bytes) (> max-bytes 0))
-                   max-bytes
-                   *mcp-max-app-help-bytes*)))
+  (let ((existing (%app-path-exists-string file)))
     (unless existing
       (return-from %app-read-capped-file
         (list :available-p nil
               :path (and file (han.path:->namestring file))
               :error (format nil "~A does not exist." label))))
-    (let* ((text (han.os:load-string existing))
-           (bytes (length text))
-           (truncated-p (> bytes limit))
-           (result-text (if truncated-p
-                            (subseq text 0 limit)
-                            text)))
+    (multiple-value-bind (result-text bytes truncated-p)
+        (%capped-utf8-text (han.os:load-string existing) max-bytes)
       (list :available-p t
             :path existing
             :bytes bytes
@@ -186,7 +218,8 @@
             :text result-text))))
 
 (defun %app-project-summary (descriptor)
-  (let ((source-dir (%app-source-dir descriptor)))
+  (let ((taf.core::*project-regular-input-p* #'%app-regular-input-p)
+        (source-dir (%app-source-dir descriptor)))
     (if (%app-source-available-p descriptor)
         (handler-case
             (list :ok t
@@ -203,7 +236,7 @@
       (return-from %app-main-summary
         (list :available-p nil
               :path (and main-file (han.path:->namestring main-file))
-              :error "src/main.taf is not available.")))
+              :error "App main file is not available.")))
     (handler-case
         (let* ((source (%ensure-taf-source-size
                         (han.os:load-string existing)))
@@ -216,25 +249,19 @@
               :path existing
               :error (%compiler-condition-plist c))))))
 
-(defun %app-index-container (descriptor)
-  (%app-json-object (%app-descriptor-index descriptor :record) "container"))
-
-(defun %app-index-smoke (descriptor)
-  (%app-json-object (%app-descriptor-index descriptor :record) "smoke"))
-
-(defun %app-index-source (descriptor)
-  (%app-json-object (%app-descriptor-index descriptor :record) "source"))
-
 (defun %app-smoke-summary (descriptor project)
   (or (and project (getf project :smoke))
-      (%app-index-smoke descriptor)
+      (%app-json-object (%app-usage-record descriptor) "smoke")
       :null))
 
 (defun %app-trust-summary (descriptor project)
-  (let* ((container (%app-index-container descriptor))
-         (source (%app-index-source descriptor))
+  (let* ((record (%app-usage-record descriptor))
+         (which (%app-descriptor-install descriptor :which))
+         (verified (and which record
+                        (taf.core::%hub-interface-verified-commit record (getf which :metadata))))
+         (container (%app-json-object record "container"))
          (local-smoke (and project (getf project :smoke)))
-         (index-smoke (%app-index-smoke descriptor))
+         (index-smoke (%app-json-object record "smoke"))
          (smoke (or local-smoke index-smoke)))
     (list :smoke-present (not (null smoke))
           :smoke-source (cond
@@ -249,19 +276,20 @@
                                         (%app-json-value container
                                                          "platforms"))
                                    :null)
-          :source-commit (or (and source
-                                  (%app-json-string source "commit"))
+          :origin-kind (if which (or (getf which :origin-kind) :null) "index")
+          :source-commit-verified (not (null verified))
+          :source-commit (or verified
+                             (and (not which)
+                                  (%app-json-string (%app-json-object record "source") "commit"))
                              :null)
-          :note "MCP exposes smoke/trust metadata but does not run smoke tests or containers.")))
+          :note "This inspection never runs smoke tests. Only source_commit_verified confirms an installed commit. Container metadata comes from the Index.")))
 
 (defun %app-inspect-result (arguments)
-  (let* ((descriptor (%app-resolve-descriptor arguments))
+  (let* ((help-max-bytes (%document-byte-limit arguments "helpMaxBytes"))
+         (descriptor (%app-resolve-descriptor arguments))
          (files (%app-files descriptor))
          (include-help-p (%json-bool arguments "includeHelp" t))
          (include-source-p (%json-bool arguments "includeSource" nil))
-         (help-max-bytes (%json-int arguments
-                                    "helpMaxBytes"
-                                    *mcp-max-app-help-bytes*))
          (toml-file (getf files :toml-file))
          (main-file (getf files :main-file))
          (help-file (getf files :help-file))
@@ -280,7 +308,7 @@
          (source (if include-source-p
                      (%app-read-capped-file main-file
                                             *mcp-max-app-source-bytes*
-                                            "src/main.taf")
+                                            "App main file")
                      (list :available-p (getf files :main-file-exists-p)
                            :path main-file
                            :omitted-p t))))
@@ -331,10 +359,18 @@
 (defun %app-optional-args (args)
   (remove-if (lambda (arg) (getf arg :required)) args))
 
+(defun %main-analysis (main)
+  (let ((problem (getf main :error)))
+    (cond ((getf main :summary) (list :status "complete"))
+          ((or (getf main :available-p) (getf main :available))
+           (list :status "error" :message (getf problem :message)))
+          (t (list :status "unavailable"
+                   :message (if (stringp problem) problem (getf problem :message)))))))
+
 (defun %app-usage-result (arguments)
   (let* ((inspect (%app-inspect-result arguments))
          (descriptor (getf inspect :resolve))
-         (record (%app-descriptor-index descriptor :record))
+         (record (%app-usage-record descriptor))
          (project (getf (getf inspect :project) :project))
          (main (getf inspect :main))
          (main-summary (getf main :summary))
@@ -342,7 +378,8 @@
          (artifact-name (%app-descriptor-index descriptor :artifact-name))
          (command-name (%app-descriptor-index descriptor :command-name))
          (container (%app-json-object record "container"))
-         (dependencies (%app-json-value record "dependencies" :null))
+         (dependencies (if record (%app-json-value record "dependencies" :null)
+                           (or (getf project :dependencies) :null)))
          (help (getf inspect :help)))
     (list :ok t
           :target (getf descriptor :query)
@@ -360,6 +397,7 @@
                                   :command-mode
                                   (getf project :runtime-command-mode)))
                        (%app-json-object record "runtime"))
+          :main-analysis (%main-analysis main)
           :args args
           :required-args (%app-required-args args)
           :optional-args (%app-optional-args args)
@@ -371,14 +409,19 @@
           :dependencies dependencies
           :container (or container :null)
           :smoke (%app-smoke-summary descriptor project)
-          :trust (%app-trust-summary descriptor project)
+          :trust (getf inspect :trust)
           :help help
           :usage-note
           "Check declared options with taffish_get_app_interface and taffish_plan_invocation. For exact user-supplied argv, taffish_compile_app_invocation only previews the installed TAF wrapper.")))
 
 (defun %wrapper-usage-text (result)
   (let ((required (getf result :required-args))
-        (optional (getf result :optional-args)))
+        (optional (getf result :optional-args))
+        (analysis (getf result :main-analysis)))
+    (unless (equal "complete" (getf analysis :status))
+      (return-from %wrapper-usage-text
+        (format nil "Main file analysis is incomplete. ~A Arguments and Flow are unknown. ~A"
+                (getf analysis :message) (getf result :usage-note))))
     (format nil "~A. ~A"
             (if (getf result :args)
                 (format nil "TAF wrapper declares ~D required and ~D optional argument(s)~@[. First required argument: ~A~]"
@@ -395,25 +438,7 @@
       nil))
 
 (defun %app-compiler-context (arguments command-name runtime-args source-path)
-  (let* ((user (han.os:current-user))
-         (home (or (let ((name (han.os:home-directory)))
-                     (and name (han.host:native-namestring (pathname name))))
-                   (han.host:getenv "HOME")
-                   (%fallback-homedir user)))
-         (backend (%resolve-compiler-backend
-                   (%json-string arguments "containerBackend")))
-         (container-config
-           (list (cons :available-backends (%mcp-available-backends)))))
-    (when backend
-      (push (cons :force-backend backend) container-config))
-    (setf container-config (%add-container-env-run-args container-config))
-    (list (cons :user user)
-          (cons :homedir (and home (%strip-trailing-slash home)))
-          (cons :workdir (%compiler-work-dir))
-          (cons :loaddir (%compiler-load-dir source-path))
-          (cons :argv runtime-args)
-          (cons :cmd command-name)
-          (cons :container (nreverse container-config)))))
+  (%compiler-context arguments runtime-args source-path command-name))
 
 (defun %compile-app-source (source arguments command-name runtime-args source-path)
   (let* ((program (%parse-taffish-source source))
@@ -458,7 +483,7 @@
                    :args runtime-args
                    :path (han.path:->namestring file)
                    :shell shell
-                   :bytes (length shell)
+                   :bytes (%utf8-byte-length shell)
                    :summary (%taffish-source-summary source program))))
         (error (c)
           (%compiler-failure c :compiled nil :executed nil :app-option-validity "unknown"

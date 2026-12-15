@@ -12,8 +12,9 @@
    (cons "target" (getf view :artifact)) (cons "scope" (string-downcase (getf view :scope)))
    (cons "interfaceSha256" (getf view :sha256)) (cons "entry" (gethash "id" process))))
 
-(defun %flow-child (command version scope)
-  (let ((view (installed-interface-view command :version version :scope scope)))
+(defun %flow-child (command version-id scope)
+  (let ((view (installed-interface-view command :version (%hub-version-selector version-id)
+                                                :scope scope)))
     (cond ((not (eq :ready (getf view :status))) (values nil (getf view :reason)))
           ((not (equal "help-v1" (getf view :profile))) (values nil "legacy-profile"))
           (t view))))

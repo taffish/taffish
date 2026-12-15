@@ -14,6 +14,8 @@ Han is a Common Lisp library for command-line tools. It parses arguments, reads 
 
 Han targets Apple Silicon macOS and x86-64 Linux with SBCL, LispWorks, Unicode-enabled ECL 26.5.5 and 64-bit Clozure CL (CCL) 1.14. If you start subprocesses with CCL on Apple Silicon, see the [intermittent exit failure](docs/developer/README.md#ccl-process-exit-on-apple-silicon).
 
+On x86-64 Linux, building Han 0.5.1 from source on any of the four Lisps requires a C11 compiler (`cc`), system development headers, writable build and temporary directories, and access to `getrandom`. The build embeds the launcher in the image. A delivered program needs no compiler or separate launcher file. [Older glibc and kernel requirements](docs/upgrade-0.5.md)
+
 Version 0.5 adds [process supervision](docs/user/process.md) and [checked file I/O](docs/user/host.md). If you share files or locks across versions, review the [upgrade notes](docs/upgrade-0.5.md) before switching.
 
 Use literal Unix filenames for host byte I/O. The JSON, digest and ZIP file APIs accept Common Lisp pathname designators. See the [file guide](docs/user/host.md) before passing a filename between them.

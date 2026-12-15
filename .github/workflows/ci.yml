@@ -28,11 +28,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Linux runtime tools
+      - name: Install Linux build and test tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y sbcl zsh fish gnupg shellcheck xz-utils
+          sudo apt-get install -y gcc libc6-dev sbcl zsh fish gnupg shellcheck xz-utils
 
       # macos-15 is the standard arm64 runner; do not use an Intel runner for
       # the darwin-arm64 release payloads in the separate release job below.
@@ -64,8 +64,20 @@ jobs:
             --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (declare (ignore passed)) (when (> failed 0) (sb-ext:exit :code 1)))' \
             --quit
 
+      - name: Check root loader cache isolation and rebuilds
+        run: python3 -I test/loader-build.py sbcl
+
       - name: Build current source outside target
         run: sh test/ci-build.sh "$RUNNER_TEMP/taffish-source-build"
+
+      - name: Test standalone Skill helpers and MCP mode inheritance
+        run: |
+          for script in skills/reproducible-bioinformatics/scripts/*.sh; do
+            sh -n "$script"
+            shellcheck -s sh "$script"
+          done
+          python3 -I test/skill/helpers.py
+          python3 -I test/skill/mcp.py "$RUNNER_TEMP/taffish-source-build/taffish-mcp"
 
       - name: Run complete external suite against current source
         run: |

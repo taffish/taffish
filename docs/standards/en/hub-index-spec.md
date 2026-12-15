@@ -61,12 +61,12 @@ Core fields:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name` | string | Display package name; may match the key. |
-| `latest` | string | Default version id. |
+| `latest` | string or null | Recommended default version ID, or `null` if none is selected. |
 | `repository_url` | string | Canonical repository URL. |
 | `command` | object | Default command information for the package. |
 | `versions` | object | Mapping from version id to version record. |
 
-`latest` should point to an existing key in `versions`.
+A non-null `latest` must be a key in `versions`. The recommendation can be older than the highest listed version. A package with only prereleases can have `"latest": null` and still offer those versions for explicit installation.
 
 ## Command Entry
 
@@ -88,7 +88,7 @@ Fields:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `package` | string | Points to a package key in `packages`. |
-| `version` | string | Default version id; if omitted, package `latest` is used. |
+| `version` | string or null | An existing version ID for this command. A missing or null value falls back to the package’s `latest`. |
 
 ## Version ID
 
@@ -98,13 +98,14 @@ The current version id form is:
 <version>-r<release>
 ```
 
-When users enter a version id, a leading `v` is normalized away. Therefore `v0.1.0-r1` and `0.1.0-r1` resolve to the same version id.
+Index keys, exact dependency IDs and Flow slot targets preserve every character of the version ID. Only a user-supplied version selector drops one leading lowercase `v`.
 
-Version id ordering uses `v<version>-r<release>` semantics first:
+| Exact version ID | CLI or MCP version selector | Artifact suffix |
+| --- | --- | --- |
+| `0.1.0-r1` | `0.1.0-r1` or `v0.1.0-r1` | `-v0.1.0-r1` |
+| `v0.1.0-r1` | `vv0.1.0-r1` | `-vv0.1.0-r1` |
 
-1. If version can be compared as dot-separated numbers, compare numerically.
-2. If versions are equal, compare release as a positive integer.
-3. If parsing fails, fall back to string comparison.
+Local ordering compares numeric components as integers, then prerelease identifiers. A final release ranks above its prereleases. Build metadata has no effect on precedence. Tied versions are ordered by their packaging release (`r10` follows `r9`). Other formats have a deterministic display order, but maintenance needs a reliable comparison before upgrading or pruning. See [version selection and safe pruning](../../dev/en/taf-core/hub-system.md#version-selection-and-safe-pruning).
 
 ## Version Record
 
@@ -131,7 +132,7 @@ Core fields:
 | `container` | object | optional | Container information. |
 | `smoke` | object | optional | Declared smoke checks and index-side smoke result. |
 | `source` | object | recommended for install | Source clone/copy information. |
-| `dependencies` | object | optional | Dependent apps. |
+| `dependencies` | object or null | optional | Dependent apps. |
 
 ## `meta`
 
@@ -292,7 +293,7 @@ delivery path traceable from index record to source commit and container image.
 
 ## `dependencies`
 
-`dependencies` is an object whose keys are query targets and whose values select versions.
+An absent or null `dependencies` field means no dependencies. Otherwise the object maps query targets to version selectors.
 
 Values may be:
 
@@ -300,9 +301,9 @@ Values may be:
 2. `"latest"`
 3. `"*"`
 4. A version id string
-5. An array of version id strings
+5. A nonempty array of these selectors, one request per element
 
-`null`, `latest`, and `*` all mean the default version.
+`null`, `"latest"` and `"*"` request the target’s default. The installer also accepts `""` for this purpose. If the target has no default, specify its exact version ID.
 
 Example:
 
@@ -331,7 +332,9 @@ Exact artifact names have the form:
 <command.name>-v<version>-r<release>
 ```
 
-If the user queries an exact artifact name and also passes an inconsistent version id, that is an error.
+For `taf info` and ordinary indexed `taf install`, an explicit version ID takes precedence over the command or package default. An exact artifact name already fixes the version. A conflicting ID is an error.
+
+If the package has no default, `taf info demo` and `taf install demo` cannot select a version. To inspect and preview an indexed release, use `taf info demo 0.1.0-r1` and `taf install --dry-run demo 0.1.0-r1`. After installation, the unversioned launcher follows the highest installed version of that command in the same scope and bin directory. Use `taf-demo-v0.1.0-r1` to run this exact release.
 
 ## Index Update
 

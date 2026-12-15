@@ -14,6 +14,8 @@ Han 是一个用于编写命令行工具的 Common Lisp 基础库。它能解析
 
 Han 面向 Apple Silicon macOS 和 x86-64 Linux 上的 SBCL、LispWorks、启用 Unicode 的 ECL 26.5.5 和 64 位 Clozure CL（CCL）1.14。在 Apple Silicon 上用 CCL 启动子进程时，请留意[偶发的进程退出异常](docs/developer/README.zh-CN.md#apple-silicon-上的-ccl-进程退出)。
 
+从 0.5.1 起，x86-64 Linux 的四种实现从源码构建 Han 时都需要 C11 编译器（`cc`）、系统开发头文件、可写的构建和临时目录，并且能调用 `getrandom`。构建时会把进程启动模块编入镜像，交付后无需另装编译器或随程序分发辅助文件。[旧版 glibc 与内核要求](docs/upgrade-0.5.zh-CN.md)
+
 0.5 新增[进程监管](docs/user/process.zh-CN.md)和[受控文件读写](docs/user/host.zh-CN.md)。从旧版迁移时请检查[升级说明](docs/upgrade-0.5.zh-CN.md)，尤其是共享文件和锁的路径。
 
 宿主字节读写使用 Unix 字面文件名。JSON、摘要与 ZIP 的文件接口使用 Common Lisp 路径指示符。跨接口传递文件名前，请先看[文件用法](docs/user/host.zh-CN.md)。

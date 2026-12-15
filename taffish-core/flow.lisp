@@ -5,7 +5,7 @@
 (defun %flow-reference (part table)
   (let* ((spec (han.args:parse-arg-spec (taf-token-value (getf part :token))))
          (name (han.args:arg-spec-name spec)))
-    (values name (cond ((string-equal name "*ARGV*") "argv")
+    (values name (cond ((and (stringp name) (string-equal name "*ARGV*")) "argv")
                        ((eq (han.args:arg-spec-arity (gethash name table spec)) :block) "block")
                        (t "parameter")))))
 

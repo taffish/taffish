@@ -11,17 +11,18 @@
 ```text
 taffish-core
   -> taf-core
-  -> taf-cli
+  -> taf-cli / taffish-mcp
 ```
 
-`taf-core` may call `taffish-core`, but `taffish-core` should not depend back on `taf-core`.
+`taf-core` calls `taffish-core` for compilation. Both `taf-cli` and `taffish-mcp`
+use `taf-core`. The language core stays independent of installation state.
 
 ## Subsystems
 
 | Subsystem | Path | Role |
 | --- | --- | --- |
-| project | `project/` | taf-app project creation, checking, compilation, build, run, and publish. |
-| hub | `hub/` | Index update, query, search, install, maintenance, uninstall, and lookup. |
+| project | `project/` | Create, check, compile, build, run and publish Apps. Validate interface descriptions and plan arguments. |
+| hub | `hub/` | Update the Index and interface catalog, query and manage installations, and read verified App descriptions. |
 | system | `system/` | Home directories, config, history, and diagnostics. |
 
 ## Public API
@@ -29,15 +30,19 @@ taffish-core
 Human-only [command status](command-progress.md) is shared internally by slow
 operations; it does not add a public API or alter machine results.
 
-APIs exported by `taf-core/package.lisp` cover three capability groups:
+The main `taf-core/package.lisp` exports are grouped by use.
 
 | Category | Examples |
 | --- | --- |
 | Project | `project-new`, `project-check`, `project-compile`, `project-build`, `project-run`, `project-publish` |
 | Hub | `hub-update`, `hub-info`, `hub-search`, `hub-install`, `hub-install-all`, `hub-outdated`, `hub-upgrade`, `hub-prune`, `hub-uninstall`, `hub-list`, `hub-which` |
+| [App interfaces and Flow help](../api/taf-core-api.md#interface-api) | `installed-interface-view`, `evaluate-interface-invocation`, `plan-interface-invocation`, `flow-step-help`, `flow-slot-help` |
 | System | `system-config`, `system-config-path`, `system-config-init`, `system-doctor`, `system-history`, `system-record-history-event` |
 
-The exact export list should be checked in `taf-core/package.lisp`.
+For the complete export list, see `taf-core/package.lisp`. Internal adapters
+such as `decode-utf8-octets` and `compile-isolated-invocation` are exported for
+use between modules. The latter compiles local source for an MCP plan without
+running it.
 
 ## Design Boundaries
 

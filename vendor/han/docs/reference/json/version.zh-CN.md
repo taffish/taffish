@@ -20,7 +20,7 @@
 
 ```lisp
 (han.json:version nil)
-;; => "0.5.0"
+;; => "0.5.1"
 ```
 
 捕获面向读者的版本提示行，同时保留可供程序处理的版本字符串。
@@ -30,7 +30,7 @@
        (version (han.json:version out))
        (banner (get-output-stream-string out)))
   (list version (with-input-from-string (in banner) (read-line in))))
-;; => ("0.5.0" "han.json v0.5.0")
+;; => ("0.5.1" "han.json v0.5.1")
 ```
 
 [`help`](help.zh-CN.md) · [源码](../../../json/package.lisp#L70) · [索引](../README.zh-CN.md)

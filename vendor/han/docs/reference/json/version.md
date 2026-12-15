@@ -20,7 +20,7 @@ Read the package version quietly for a programmatic check.
 
 ```lisp
 (han.json:version nil)
-;; => "0.5.0"
+;; => "0.5.1"
 ```
 
 Capture the human-readable banner while retaining the version string separately.
@@ -30,7 +30,7 @@ Capture the human-readable banner while retaining the version string separately.
        (version (han.json:version out))
        (banner (get-output-stream-string out)))
   (list version (with-input-from-string (in banner) (read-line in))))
-;; => ("0.5.0" "han.json v0.5.0")
+;; => ("0.5.1" "han.json v0.5.1")
 ```
 
 [`help`](help.md) · [Source](../../../json/package.lisp#L70) · [Index](../README.md)

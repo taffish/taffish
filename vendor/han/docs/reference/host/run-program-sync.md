@@ -14,6 +14,8 @@
 
 Waits for the program and returns three values. A string list denotes argv and a command string invokes shell syntax. Absent input gives EOF. `t` selects standard input, and a character stream supplies its remaining content. For output, `:string` captures text, while `t` or a supplied stream replays text after completion and returns `nil` for that channel. Capture uses temporary files.
 
+Omitting `:input` or passing `nil` supplies EOF through an empty temporary file. This requires a writable temporary directory even if both outputs go directly to files.
+
 An ordinary exit supplies the program's exit code. When a Unix signal terminates the child, SBCL returns the signal number and LispWorks, ECL and CCL return 128 plus that number. Set `ignore-error-status` to `nil` to signal an error for either kind of nonzero status. With direct argv, a missing program or a file lacking execute permission signals a launch error even with the default `ignore-error-status` of `t`.
 
 With `:input t`, SBCL passes the current standard input stream to the backend. LispWorks, ECL and CCL read it into a temporary file up to EOF before launching the child. CCL uses UTF-8 for character input, capture and replay. SBCL, LispWorks and ECL read their capture files using the host’s default external format. A LispWorks image using Latin-1 can display UTF-8 output as separate characters for each byte. When the encoding is known, redirect the tool to a new file and read it with the matching external format.

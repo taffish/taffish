@@ -69,7 +69,7 @@ notes:
 - `[package].version` is non-empty and contains no space or tab.
 - `[package].release` is a positive integer.
 - `[package].main` is a project-relative path to a `.taf` file.
-- `[repository].url` is a canonical GitHub repository URL.
+- `[repository].url` is a Git repository URL. Local checks accept other hosts. `taf publish` requires a canonical GitHub URL.
 - `[command].name` starts with `taf-`.
 - `[runtime].pipe` and `[runtime].command_mode` are booleans.
 - `docs/help.md` exists.
@@ -84,13 +84,12 @@ notes:
 - `[smoke].timeout`, when present, is a positive integer.
 - `[smoke].exist` and `[smoke].test`, when present, are string arrays, and at least one of them is non-empty.
 - `[smoke].exist` and `[smoke].test` do not contain default `TODO` placeholders.
-- If the project is a flow, `[[taf:...]]` dependencies in the main `.taf` file are declared in `[dependencies]` or can be synchronized by `taf build`.
+- A Flow declares the commands referenced by `[[taf:...]]` in `[dependencies]`, including exact versions where specified. After synchronization with `taf build`, review the changes and rerun `taf check`.
+- For `taf publish`, `LICENSE` exists, is nonempty and contains no placeholder. With `--release`, `release.md` has a nonempty first line with a real summary.
 
 ### Recommended
 
 - `README.md` should describe what the app does.
-- `LICENSE` should exist and should not be a placeholder.
-- `release.md` should exist before release, with a clear release summary on the first line.
 - Tool projects usually set `pipe = true` and `command_mode = true`.
 - Flow projects usually set `pipe = false` and `command_mode = false`.
 - Containerized tools should provide both a Dockerfile and an explicit image.
@@ -104,7 +103,7 @@ notes:
 - Uses `latest` or `*` in `[dependencies]`.
 - Mixes canonical repository URLs with mirror source identities.
 - Public Hub candidate lacks `[meta]`, or a third-party tool wrapper lacks `[upstream]`.
-- `release.md` still keeps the default release placeholder, or `README.md` still contains unfinished TODO-like placeholders.
+- `README.md` still contains unfinished TODO-like placeholders.
 
 ## Hub Index Checks
 
@@ -116,11 +115,11 @@ notes:
 - The top-level `commands` field exists and is an object.
 - Every package entry is an object.
 - Every package entry has a `versions` object.
-- Every package entry has a `latest` value that points to an existing version id.
+- Each package’s `latest` is an existing key in `versions` or `null` when no default is recommended. A lower recommended version is valid.
 - Every installable version record contains `version` and `release`.
 - Every installable version record contains `command.name`.
 - Every installable version record can resolve a source URL.
-- Every command entry has a `package` value that points to an existing package.
+- Every command entry points to an existing `package`. A non-null `version` must exist in that package’s `versions`.
 - Exact artifact names follow `<command>-v<version>-r<release>`.
 
 ### Recommended
@@ -139,7 +138,6 @@ notes:
 
 - `source` only provides `local_path`, unless this is a development or test index.
 - Dependency values use `latest`, `*`, or `null`.
-- Package `latest` is not semantically the newest version id.
 - The index mixes canonical GitHub URLs and mirror URLs as identities.
 
 ## Install Metadata Checks
@@ -155,7 +153,7 @@ notes:
 - `install_root` exists.
 - `source_dir` exists.
 - The versioned launcher executes `command_file`.
-- If a command alias exists, it points to the newest installed version of the current command.
+- If a command alias exists, it points to the highest installed version of that command in the same scope and bin directory, independently of the index recommendation.
 
 ### Recommended
 
@@ -169,7 +167,7 @@ notes:
 ### Warnings
 
 - `command_file` does not exist while metadata still exists.
-- `command_launcher_file` exists but does not contain the current command file.
+- The shared `command_launcher_file` recorded for this command is missing or unrecognized. Check the alias once per command and bin directory, even when several versions are installed.
 - `source_commit` is missing, so reproduction depends only on a tag or branch.
 - `source_commit` is present but not verified, so the installed source path is not fully auditable.
 
@@ -285,8 +283,9 @@ Before releasing a taf-app, at least run:
 1. `.taf` file checks.
 2. taf-app project checks. For tools and flows, the commit to publish contains a valid `docs/interface.cwl` with profile `help-v1` and status `ready` matching the package, command, repository and full version, including `-rN`. Partial coverage is allowed. [App parameter description](taffish-project-spec.md#app-parameter-description)
 3. Runtime/container checks if the app uses a container.
-4. Hub index record checks if the app will enter the Hub.
-5. Install metadata checks if installation is being verified.
+4. Review the publication plan with `taf publish --release --dry-run` when preparing a GitHub Release.
+
+After indexing, verify the [user path](../../architecture/en/app-release-lifecycle.md) for the exact version, including `-rN`. Check the index record, install from that record and inspect the installation metadata. Run the versioned launcher on a small example and check its exit status and output separately.
 
 Before releasing TAFFISH itself, at least run:
 

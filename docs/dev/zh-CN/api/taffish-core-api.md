@@ -19,7 +19,7 @@
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `taf-code` | string | TAF 源码。 |
-| `input-args` | list | 类似 `("cmd" "--name" "x")` 的参数列表。 |
+| `input-args` | list | 不含启动命令名的参数列表，例如 `("--name" "x")`。 |
 | `context` | alist 或 `taf-context` | 运行上下文。 |
 
 返回：shell string。
@@ -38,6 +38,15 @@ parse-taf -> bind-taf -> compile-taf
 4. emitter 无法匹配 tag。
 
 ## 编译阶段 API
+
+### `taffish.core:lex-taf`
+
+```lisp
+(taffish.core:lex-taf taf-code)
+```
+
+这个半稳定接口在内存中读取源码字符串，返回带位置的 `taf-line` 对象列表。
+非字符串输入会报错。词法诊断见[词法分析器](../taffish-core/lexer.md)。
 
 ### `taffish.core:parse-taf`
 
@@ -59,6 +68,26 @@ parse-taf -> bind-taf -> compile-taf
 
 不适合场景：不要用它执行参数绑定或生成 shell。
 
+### `taffish.core:analyze-taf-flow`
+
+```lisp
+(taffish.core:analyze-taf-flow program)
+```
+
+这是供 TAFFISH 模块间使用的半稳定接口。传入 `parse-taf` 返回的 `taf-program`，
+静态分析 `<taffish>` 块中的 `[[taf: ...]]` 调用。分析时不绑定参数，不做 I/O，也不执行代码。
+
+返回的 plist 包含 `:phase "compile-before-body"` 和两个向量。
+
+- `:steps` 按源码中的出现顺序从 1 编号，记录每处调用的位置、命令、参数及可识别的
+  重定向和管道。动态命令可能为 `:null`。`:shell "partial"` 表示只能识别部分结构。
+  不能用步骤编号推断运行顺序或实际进入的分支。
+- `:issues` 记录逐行扫描时捕获的 `taffish-error` 的行号、列号及消息。遇到这类错误后
+  继续分析后面的行。调用前的解析错误仍需在 `parse-taf` 处处理。
+
+将其中一个步骤传给 [`taf.core:flow-step-help`](taf-core-api.md#tafcoreflow-step-help)，
+可以查询本地安装的子 App。
+
 ### `taffish.core:normalize-input-args`
 
 稳定性：半稳定。
@@ -69,7 +98,8 @@ parse-taf -> bind-taf -> compile-taf
 
 作用：把 list 输入转换为 `han.args:args-input`。
 
-注意：TAFFISH 会补默认 command 名 `taffish`。上层通常不需要直接调用它，除非要单独调试参数输入。
+[规范化函数](../taffish-core/input.md)在交给 Han 解析时补上前缀 `taffish`，调用方传入的
+整个列表都保留在 `raw-argv`。调用方另行在上下文中提供 `:cmd` 和 `:argv`。
 
 ### `taffish.core:normalize-input-context`
 
@@ -186,13 +216,17 @@ parse-taf -> bind-taf -> compile-taf-result
 ## 调用示例
 
 ```lisp
-(let* ((taf-code "RUN
+(let* ((taf-code "ARGS
+<!(--/-n)name>
+RUN
 <shell>
 echo ::name::")
        (shell (taffish.core:taffish-to-shell
                taf-code
-               '("demo" "--name" "Alice")
-               '((:user . "alice")
+               '("--name" "Alice")
+               '((:cmd . "demo")
+                 (:argv . ("--name" "Alice"))
+                 (:user . "alice")
                  (:workdir . "/tmp")
                  (:loaddir . "/tmp")))))
   shell)

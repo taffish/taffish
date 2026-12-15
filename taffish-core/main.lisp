@@ -7,8 +7,8 @@
 (defun taffish-to-shell (taf-code input-args context)
   "Compile TAF-CODE with INPUT-ARGS and CONTEXT into shell code.
 TAF-CODE must be a string.
-INPUT-ARGS should be a list like:
-  (\"cmd\" \"--name\" \"alice\")
+INPUT-ARGS is a list of arguments without the command name,
+for example '(\"--name\" \"alice\").
 CONTEXT may be an alist or a TAF-CONTEXT object.
 Returns the final compiled shell code as a string."
   (unless (stringp taf-code)

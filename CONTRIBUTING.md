@@ -4,6 +4,10 @@ Thank you for considering a contribution. TAFFISH is still in the `0.x` stage, s
 
 ## Development Setup
 
+On x86-64 Linux, loading the development system builds the embedded Han launcher.
+Install a C11 compiler available as `cc` and the system development headers first.
+See the [build and runtime requirements](docs/dev/en/build-from-source.md#requirements).
+
 Load the development system:
 
 ```sh
@@ -31,14 +35,16 @@ test/run-tests.sh --taf "$build_dir/taf" --taffish "$build_dir/taffish" --taffis
 See [TAFFISH External Tests](test/README.md) for binary selection, filtering,
 temporary-state isolation, and the current suite boundaries.
 
-Build local binaries:
+The SBCL test build above uses a separate entry point. If you change the root loader or its build scripts, also run the [loader tests for your platform](docs/dev/en/03-development-workflow.md#testing-notes). They create their own temporary source copy.
+
+To build all three local commands in [`target/`](docs/dev/en/build-from-source.md#building-into-target), run the root loader.
 
 ```sh
 sbcl --load load-taffish.lisp --compile
 ```
 
 The 0.13.0 release configuration uses SBCL built without core compression on Apple Silicon and LispWorks on Linux x86-64. CCL and ECL remain available for development and compatibility testing.
-The current source tree includes [Han Lisp 0.5.0](docs/dev/en/han/README.md). See [Build From Source](docs/dev/en/build-from-source.md) for the CCL, ECL, SBCL, and LispWorks commands.
+The current source tree includes [Han Lisp 0.5.1](docs/dev/en/han/README.md). See [Build From Source](docs/dev/en/build-from-source.md) for the CCL, ECL, SBCL, and LispWorks commands.
 
 ## Patch Expectations
 
@@ -68,17 +74,25 @@ Check changes to host, process, path, or stream behavior with the macOS/SBCL
 and Linux/LispWorks release builds, and retain CCL/ECL compatibility coverage for affected paths.
 
 Changes to the installer template, generator, download/verification behavior,
-transaction handling, paths, or permissions must also pass:
+transaction handling, paths, or permissions also require the [installer checks](install/README.md#testing-the-installer).
+Use a non-root account for signed package preparation so the installer creates
+the personal Skill links. On Linux the script passes `--accept-runtime-license`.
+Read and accept the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt) before running it.
 
 ```sh
-qa=$(mktemp -d)
-bash test/ci-release-payloads.sh "$qa/release"
-test/run-tests.sh --target-dir "$qa/release/target" --filter installer/
+qa=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$qa/release" &&
+  test/run-tests.sh --target-dir "$qa/release/target" --filter installer/
 ```
 
 Run that subset on both macOS and Linux. The root-only system permission branch
 can be exercised with `sudo test/run-tests.sh --target-dir "$qa/release/target" --filter installer/system-permissions`.
 It uses an isolated temporary tree. Regenerate both provider scripts from the template.
+
+For changes to the [bundled Skill](skills/reproducible-bioinformatics/SKILL.md),
+run the [Skill checks](test/README.md#bundled-skill). When adding or removing
+a packaged file or changing its permissions, update [the file list](install/skill-files.txt)
+and regenerate both installers.
 
 ## Code Boundaries
 

@@ -101,7 +101,7 @@
 (in-package :han.host)
 
 (defun %get-help-string ()
-  "han.host v0.5.0
+  "han.host v0.5.1
 
 Purpose:
   Adapt process, file and system operations to SBCL, LispWorks, ECL and CCL.
@@ -164,7 +164,7 @@ Note:
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.5.0"))
+  (let ((version "0.5.1"))
     (when stream
       (format stream "han.host v~A~%" version))
     version))

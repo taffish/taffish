@@ -16,13 +16,11 @@ The main ASDF system is `taffish`. The development/test system is `taffish.dev`.
 
 ## Requirements
 
-Minimum source-build requirements:
+All platforms require a Common Lisp implementation, POSIX shell tools and Git.
 
-```text
-Common Lisp implementation
-POSIX shell tools
-Git
-```
+**Building on x86-64 Linux.** SBCL, LispWorks, Unicode ECL and 64-bit CCL all need a C11 compiler named `cc`, system development headers, writable cache and temporary directories, and access to `getrandom`. These requirements also apply when loading Han from source for development or testing.
+
+**Running on x86-64 Linux.** The executable embeds the Han launcher. Users need no separate launcher library or compiler. Han targets glibc 2.17 or later. Secure random bytes require `getrandom`. Supervised and background processes require `memfd_create` with sealing, access to `/proc/self/fd` and permission to load the embedded module. Check the target kernel and host policy alongside the glibc version. Some text-based process calls still need a writable temporary directory. See [Han compatibility notes](../../../vendor/han/docs/upgrade-0.5.md).
 
 Maintainer builds by release
 
@@ -35,9 +33,9 @@ The 0.13.0 Apple Silicon package requires macOS 15 or later. The system `tar` ca
 
 ## Load For Development
 
-The build loads [Han Lisp 0.5.0](han/README.md) from `vendor/han/`. The checkout includes all Han sources needed for an offline build.
+The build loads [Han Lisp 0.5.1](han/README.md) from `vendor/han/`. The checkout includes all Han sources needed for an offline build.
 
-After upgrading Han, start a fresh Lisp process with a clean build cache. Once the development system loads, evaluate `(asdf:system-source-file "han")` and confirm it points to this checkout's `vendor/han/han.asd`. Rebuild all three commands together. The MCP execution code is included in the Lisp build. It needs no separate Python adapter. Python is still used by the external test suite.
+After upgrading Han, start development and unit tests in fresh Lisp processes with separate clean caches. Once the development system loads, evaluate `(asdf:system-source-file "han")` and confirm it points to this checkout's `vendor/han/han.asd`. Check that `(asdf:component-version (asdf:find-system "han"))` returns `0.5.1`. Rebuild all three commands together. The MCP execution code is included in the Lisp build. It needs no separate Python adapter. Python is still used by the external test suite.
 
 Load the development system:
 
@@ -61,6 +59,16 @@ sbcl --no-userinit --no-sysinit --disable-debugger --load load-taffish.dev.lisp 
   --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (han.host:quit (if (and (plusp passed) (zerop failed)) 0 1)))'
 ```
 
+## Building into target/
+
+With SBCL, LispWorks, CCL or ECL, pass `--compile` to `load-taffish.lisp` to build all three commands in `target/`. For a single command, use `--compile-taf`, `--compile-taffish` or `--compile-taffish-mcp` (alias `--compile-mcp`). Only the selected executables are replaced.
+
+Each invocation creates a private ASDF cache in `target/.taffish-build/`. No manual `XDG_CACHE_HOME` setting is needed. SBCL and LispWorks build the executables in successive processes that reuse the Han and TAFFISH code compiled during that invocation. The [build script](../../../scripts/build-from-source.sh) and [Lisp adapter](../../../scripts/build-from-source.lisp) handle `--target` internally.
+
+Use a real directory for `target/`. If a selected executable already exists, it must be a regular file that the script can back up with a hard link. The script rejects symlinks at either location. It runs each new executable with `--version` and replaces the selected files one at a time only after all checks succeed.
+
+**If a build stops unexpectedly.** The script normally removes the staging directory. If it still exists, a new build stops. First confirm that no build is running. After a power loss or forced stop, some executables may already have been replaced. Compare the files in `target/` with the backups in `target/.taffish-build/prior/` and any new files left in `target/.taffish-build/bin/` before moving the staging directory aside. If the files come from different builds, rebuild all three commands with `--compile`.
+
 ## Developer builds with ECL or Clozure CL
 
 macOS CCL development builds have an unresolved intermittent native crash. Use the official SBCL package when you need the release build.
@@ -75,7 +83,7 @@ ccl --load ./load-taffish.lisp -- --compile
 ecl -shell ./load-taffish.lisp -- --compile
 ```
 
-Both commands build `target/taf`, `target/taffish` and `target/taffish-mcp` beside the loader. To build one executable, replace `--compile` with `--compile-taf`, `--compile-taffish` or `--compile-taffish-mcp`. Building again, including with a different implementation, replaces the selected executables at those paths. If your CCL installation has no `ccl` launcher on PATH, invoke its executable by path (for example, `darm64cl` on Apple Silicon).
+If your CCL installation has no `ccl` launcher on PATH, invoke its executable by path (for example, `darm64cl` on Apple Silicon).
 
 ECL builds require Unicode ECL, a C compiler, headers and a linker. CCL builds require a 64-bit installation. The project uses ECL 26.5.5 and CCL 1.14 on macOS arm64 and Linux x86-64. To keep builds from different implementations side by side, the existing shell command accepts a separate output directory for each build.
 
@@ -139,12 +147,14 @@ renamed/copied to versioned file names such as
 
 ## Binary Smoke Test
 
-To exercise the signed platform package from this checkout, first prepare the installed files:
+Run the signed package checks as a **non-root user**. The installer skips the Skill for root in personal scope, and these checks require personal discovery links. On Linux the script passes `--accept-runtime-license`. Run it only after reading and accepting the [LispWorks runtime terms](../../../licenses/LISPWORKS-RUNTIME.txt).
+
+From the repository root, verify both archives, install the native package in a temporary directory and run the smoke test.
 
 ```sh
-scratch=$(mktemp -d)
-bash test/ci-release-payloads.sh "$scratch/release"
-test/binary-smoke.sh --target-dir "$scratch/release/target"
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  test/binary-smoke.sh --target-dir "$scratch/release/target"
 ```
 
 For unsuffixed local build outputs, pass explicit paths:
@@ -161,7 +171,7 @@ creates/checks/compiles a minimal `taf` project, and verifies basic MCP
 JSON-RPC startup/tool discovery. It also verifies container runtime-argument
 compilation paths without pulling images or running containers.
 
-For the fuller external test suite, run:
+For the full external suite, use the same paths as in the smoke test. For a local build, pass the three explicit paths to `test/run-tests.sh`. For the signed package installed above, run the following in the same shell.
 
 ```sh
 test/run-tests.sh --target-dir "$scratch/release/target"
@@ -170,7 +180,7 @@ test/run-tests.sh --target-dir "$scratch/release/target"
 This wraps the binary smoke test and adds real `taffish` conformance cases plus
 project, Hub, system, i18n, MCP, publish-recovery, and installer conformance.
 
-Run only the standalone installer cases with:
+To run only the installer cases against that package, add a filter.
 
 ```sh
 test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
@@ -188,7 +198,7 @@ sudo test/run-tests.sh \
 
 Installer maintainers must also run `install/generate-installers.sh --check`
 and the syntax/static checks documented in
-[the installer manual](../../../install/README.md).
+[the installer manual](../../../install/README.md#testing-the-installer).
 
 ## Build Binaries With LispWorks
 
@@ -197,6 +207,8 @@ LispWorks builds use the same loader entrypoint:
 ```sh
 lispworks -build load-taffish.lisp --compile
 ```
+
+If you set `LISPWORKS`, point it to a working executable. Unset it to let the loader locate the running LispWorks image.
 
 The loader creates the three unsuffixed entrypoints under `target/`:
 
@@ -231,6 +243,8 @@ Existing parts or manifests are never overwritten. The `.parts` list is transpor
 
 The output contains the macOS `.tar.xz`, Linux `.tar.gz`, outer manifest `ARCHIVE-SHA256SUMS`, release public key and a second `make-sha-asc.sh` for signing the archives. Each archive includes its three executables, the shared six-program manifest and signature, public key, completions, Vim files and license notices. The macOS archive includes `licenses/SBCL-NOTICES.txt`; the Linux archive includes `licenses/LISPWORKS-RUNTIME.txt`. Both archives must be rebuilt when the shared inner manifest or signature changes, even if only the macOS executables were replaced.
 
+The 0.13.0 archives include the same `skills/reproducible-bioinformatics/` files. The packager and installer generator share [a file and mode list](../../../install/skill-files.txt). Scripts use `0755` and other files use `0644`. After editing the list, regenerate both [installers](../../../install/README.md#files). Local bindings and discovery links are created at installation time. The outer archive signature covers the bundled Skill.
+
 Signing uses an installed UTF-8 locale for GPG and Pinentry; checksum processing uses the C locale. Packaging uses `sh`, `tar`, `shasum`, `gpg` and `gpgv`. The macOS system tar compresses both formats directly. Hosts using GNU tar also need `xz` and `gzip`.
 
 An existing output directory is never overwritten. Preserve previous packages in a separate evidence directory before preparing the same version again, or pass a new output path. Signing failures preserve the previous inner manifest and signature and stop before packaging. If compression fails after signing, the valid inner signature remains available and no partial package directory is published.
@@ -248,7 +262,7 @@ For recovery or automation, the same script supports separate stages:
 ./make-sha-asc.sh "$version" "$payload_dir" "$output_dir"
 ```
 
-The optional version precedes any custom directory arguments. An explicit output directory must be outside the source and input directories, under an existing parent. `--sign-only` accepts a version and input directory, but no output directory. The older `scripts/package-release.py` interface delegates to `--package-only`; it does not sign the programs. When only accompanying notices change, reuse the verified programs and inner signature with `--package-only`, then sign the new outer manifest.
+The optional version precedes any custom directory arguments. An explicit output directory must be outside the source and input directories, under an existing parent. `--sign-only` accepts a version and input directory, but no output directory. The older `scripts/package-release.py` interface delegates to `--package-only`; it does not sign the programs. When only the Skill or accompanying notices change, reuse the verified programs and inner signature with `./make-sha-asc.sh --package-only 0.13.0`. Rebuild both archives and macOS parts, then sign the new outer manifest.
 
 Enter the output directory and run its generated signing script. It checks both archives against `ARCHIVE-SHA256SUMS`, then uses the release key to create `ARCHIVE-SHA256SUMS.asc`. It stops if that signature already exists and preserves the file. An old outer signature applies only to its original manifest.
 
@@ -261,7 +275,9 @@ Publish the two archives, macOS `.parts` manifest and every listed `.part-*` fil
 
 Also attach the two complete platform archives, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc` to the GitHub Release for that tag. Verify that all five assets are downloadable and byte-identical to the tagged files. On each platform, install from the default GitHub source with `--verify gpg` and check that the log reports `GitHub Release` and both manifests pass signature verification.
 
-Once the signed packages are in the checkout, run the following from the repository root on each platform. The first script verifies and installs the native package in a fresh directory. The external tests use those installed binaries.
+Once both signed packages are available, repeat the [non-root preparation](#binary-smoke-test) on each platform from the repository root. The same Linux license terms apply. For 0.13.0 the script verifies both archives and uses Python 3 to check the names, order, digests and exact bytes of the macOS parts against the verified archive.
+
+The script installs the native package twice in temporary directories. The custom prefix supplies the binaries for the external tests. A separate personal installation checks the default Skill links, file contents, executable permissions and MCP launcher. [Skill checks](../../../test/README.md#bundled-skill)
 
 ```sh
 scratch=$(mktemp -d) &&

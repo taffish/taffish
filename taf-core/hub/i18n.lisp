@@ -459,6 +459,12 @@ Use --force to replace it."
          ("error.installed-missing"
           "[{command}] app version is not installed: {query}{version}"
           "[{command}] 应用版本尚未安装：{query}{version}")
+         ("error.installed-invalid"
+          "[{command}] invalid installation record for {query}{version}. Check the receipt."
+          "[{command}] {query}{version} 的安装记录异常，请检查安装收据。")
+         ("error.installed-unknown"
+          "[{command}] installation state unknown for {query}{version} (inspection-failed). Check scope and read access."
+          "[{command}] 无法确定 {query}{version} 的安装状态（inspection-failed），请检查安装范围和读取权限。")
          ("error.installed-multiple"
           "[{command}] multiple installed versions match {query}. Specify VERSION-ID.
 Candidates: {candidates}"

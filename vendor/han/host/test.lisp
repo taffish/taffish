@@ -54,7 +54,7 @@
     (check-true (search "fd 2" help-string))
     (check-true (search "closed stderr returns NIL" help-string))
     (check-true (search "run-program" help-string)))
-  (check-equal "0.5.0" (han.host:version nil)))
+  (check-equal "0.5.1" (han.host:version nil)))
 
 (deftest test-host-argv ()
   (let ((argv (han.host:argv)))
@@ -1204,3 +1204,23 @@
                          (check-equal 17 (han.host:process-exit-code child)))
                (han.host:process-close child))))
       (han.host:delete-directory-tree-checked root))))
+
+#+ecl
+(deftest test-host-shared-waiter ()
+  ;; A long-running child cannot prevent a later handoff from completing.
+  (let ((finish (mp:make-semaphore)) (done (mp:make-semaphore))
+        (first-done (mp:make-semaphore)))
+    (check-true
+     (han.host::%p-start-reaper
+      (lambda ()
+        (if (mp:try-get-semaphore finish)
+            (progn (mp:signal-semaphore first-done) nil)
+            t))))
+    (unwind-protect
+         (let ((waiter han.host::*ecl-waiter*))
+           (check-true
+            (han.host::%p-start-reaper (lambda () (mp:signal-semaphore done) nil)))
+           (check-true (mp:wait-on-semaphore done :timeout 5))
+           (check-true (eq waiter han.host::*ecl-waiter*)))
+      (mp:signal-semaphore finish))
+    (check-true (mp:wait-on-semaphore first-done :timeout 5))))

@@ -1,32 +1,29 @@
 # Automation Pipeline Architecture
 
-This document records how the main TAFFISH ecosystem automations are divided: app repositories build container images, `taffish-index` scans the organization and generates static index files, Web Hub displays the index, Gitee acts only as a repository mirror and access-optimization layer, and `hubctl` monitors upstream versions for maintainers.
+App repositories build any container images their Apps need. `taffish-index`
+checks releases and publishes static data for `taf` and Web Hub. Gitee mirrors
+repositories. Maintainers use `hubctl` locally to review updates.
 
-This is a system-flow document. It does not replace concrete workflow files, the `taffish.toml` specification, or the index schema.
+This page describes how those components interact. For exact fields and
+options, consult the workflows, the [project specification](../../standards/en/taffish-project-spec.md)
+and the [index specification](../../standards/en/hub-index-spec.md).
 
 ## Current State
 
-From the current TAFFISH implementation and the sibling `taffish-hub` workspace, automation status can be grouped as follows:
-
-| Category | Current state | Notes |
+| Task | Owner | Trigger and result |
 | --- | --- | --- |
-| app image workflow | TAFFISH can generate it | `taf new --docker` generates `.github/workflows/build-image.yml`; each app repository runs its own workflow. |
-| index generation workflow | implemented in `taffish-index` | `.github/workflows/build-index.yml` supports manual and daily scheduled scans of the `taffish` organization. |
-| maintainer upstream checks | implemented as a local `taffish-hub` tool | `hubctl check --all` writes `update/updates.md` and only reports upstream version changes. |
+| App image | Each App repository | `taf new NAME --tool --docker` generates `.github/workflows/build-image.yml`. A version tag or manual run can start the build. |
+| Index | `taffish-index` | A scheduled check or manual request can start an update. Only the aggregation job can publish changes. |
+| Update review | Hub maintainers | `hubctl` checks upstream sources and helps maintain the review queue. A full check can change queue records. |
 
-Automation is deliberately split. `hubctl` automates upstream detection, while
-app migration or curation, biological review, testing decisions, release
-approval, and archive snapshots remain human-reviewed maintainer work. Once a
-maintainer publishes the required source/tag inputs, per-app GitHub Actions can
-build container images and `taffish-index` can regenerate the public index.
-Documentation must distinguish those automated repository jobs from the
-maintainer decisions that trigger and approve them.
+Maintainers review migrations, licenses, test results and scientific validity.
+They decide whether to publish a release and archive its source.
 
 ## Overall Data Flow
 
 ```mermaid
 flowchart TD
-    A["maintainer<br/>taf new / edit / taf check"] --> B["taf publish<br/>commit + tag + push"]
+    A["maintainer<br/>taf new / edit / taf check"] --> B["taf publish --yes<br/>commit + tag + push"]
     B --> C["taffish/&lt;app&gt;<br/>canonical app repository"]
     C --> D["app image workflow<br/>build-image.yml"]
     D --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
@@ -36,10 +33,10 @@ flowchart TD
     G --> I["taffish.github.io<br/>Web Hub"]
     C --> J["Gitee mirror<br/>taffish-org/&lt;app&gt;"]
     G --> K["Gitee mirror<br/>taffish-org/taffish-index"]
-    L["hubctl check --all<br/>upstream monitor"] --> M["update/updates.md<br/>maintainer queue"]
+    L["hubctl<br/>update review"] --> M["update/updates.md<br/>maintainer queue"]
 ```
 
-Core rule: each automation owns its own artifact and should not mutate other layers.
+The arrows show data dependencies. Pushing an App tag does not directly trigger an index update.
 
 ## Automation 1: App Image Publishing
 
@@ -54,7 +51,8 @@ taffish/<app>/
   .github/workflows/build-image.yml
 ```
 
-The current `taf new --docker` generates this workflow. It:
+Run `taf new NAME --tool --docker` with your App name in place of `NAME`.
+The generated workflow handles the following steps.
 
 1. Runs on tag push `v*` or manual `workflow_dispatch`.
 2. Checks out the triggering ref, or an explicit `source_ref` for a manual recovery.
@@ -117,96 +115,47 @@ Changing TAFFISH does not rewrite workflows already committed to existing app
 repositories. Migrating an existing app to a newer generated workflow is a
 separate, reviewed maintenance change.
 
-If TAFFISH later adds "trigger index rebuild after app publish", the trigger should run after the image workflow succeeds, not immediately after tag push. Otherwise the index may record a containerized app before its GHCR image has been built or made public.
-
 ## Automation 2: Index Scanning And Generation
 
-`taffish-index` is the static index repository. Its workflow lives at:
+The [index workflow](https://github.com/taffish/taffish-index/blob/main/.github/workflows/build-index.yml)
+checks every **4 hours**. A scheduled run skips both App processing and the
+interface catalog check if the last commit on `main` that changed
+`index/reports/latest.json` is less than **20 hours** old. A successful run
+can therefore leave the index unchanged.
 
-```text
-taffish-index/.github/workflows/build-index.yml
-```
+Manual runs bypass the interval. Leave all inputs at their defaults for a
+normal update, or select one of these mutually exclusive options.
 
-Current triggers:
+| Input | Effect |
+| --- | --- |
+| `catalog_only=true` | Verify the interface catalog without scanning Apps or publishing an index. Verification alone never changes the catalog pointer. |
+| `backfill_limit` | Select 1–50 as the maximum number of additional historical releases to check in this batch. |
+| `retry_failed=true` | Retry only failed or unchecked records that still match the exact inputs. |
 
-```yaml
-on:
-  workflow_dispatch:
-    inputs:
-      include_default_branch:
-        type: boolean
-        default: false
-  schedule:
-    - cron: "17 1 * * *"
-```
+The production workflow uses `scripts/index-phase.lisp` in four stages.
 
-It runs manually or daily. Current workflow settings:
+1. `plan` scans the `taffish` organization for immutable release tags. Default-branch snapshots are excluded.
+2. `inspect` checks the published image digests and platforms for planned container tasks.
+3. `smoke` records separate results for Docker, Podman and Apptainer. The App repository supplies the image.
+4. `aggregate` combines and checks the results. Only this job has `contents: write` and can commit and push changes under `index/` to `main`.
 
-```yaml
-permissions:
-  contents: write
+When no container tasks are needed, the planning job supplies empty results
+and the workflow still checks the aggregate. See the [index repository](https://github.com/taffish/taffish-index#readme)
+for the full procedure.
 
-concurrency:
-  group: taffish-index
-  cancel-in-progress: false
-```
-
-Core command:
-
-```sh
-sbcl --script scripts/build-index.lisp -- --org "taffish" --output index
-```
-
-The workflow:
-
-1. Checks out `taffish-index`.
-2. Installs SBCL.
-3. Scans the `taffish` GitHub organization.
-4. Reads each candidate app repository's `taffish.toml`, `docs/help.md`, and release tags.
-5. Generates `index/index.json`, `index/packages/<package>.json`, and `index/commands/<command>.json`.
-6. Commits and pushes `index/` if it changed.
-
-Token order:
-
-```text
-TAFFISH_BOT_TOKEN -> preferred
-GITHUB_TOKEN      -> fallback
-```
-
-The index builder discovers, validates, and records app metadata. It does not
-build images and does not publish app releases. It can write `[meta]`,
-`[upstream]`, `[container].image`, image digest/platform metadata, and `[smoke]`
-results into the index, but the image itself must be published by the app
-repository workflow.
-
-For release-tag records, the index builder should also record the resolved
-source commit as `source.commit`. `taf install` uses that field to verify the
-resolved source before building the installed command, so mirrors and source
-rewrite do not weaken source traceability.
-
-By default, the index should prioritize release tags. Default-branch snapshots are for development/debugging and should be enabled explicitly through manual `include_default_branch`.
+The index records the source commit for release tags. When `source.commit`
+is present, `taf install` checks the resolved source against it before
+building the command, including when using a mirror.
 
 ## Automation 3: Web Hub Display
 
 `taffish.github.io` is the presentation layer. It consumes static JSON from `taffish-index` and provides search, filters, detail views, and install commands.
 
-If the Web Hub is a static frontend that fetches:
-
-```text
-https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
-```
-
-then index updates do not necessarily require redeploying the website. The website reads the latest index at runtime.
-
-If the Web Hub later becomes a static pre-rendered site, a third GitHub Action can:
-
-1. Trigger after `taffish-index` updates.
-2. Check out `taffish.github.io`.
-3. Read the index.
-4. Generate static pages.
-5. Deploy GitHub Pages.
-
-Even if this pipeline fails, it should not break `taf update` or `taf install`, because the CLI's machine-readable entry point is `taffish-index`, not the website.
+The browser fetches the index at runtime. A normal data update needs no
+website deployment. If a live request fails, the page may show a cached copy
+with a warning. Check the displayed version and sync status before copying
+an install command. The CLI maintains its own cache through `taf update` and
+does not depend on the website.
 
 ## Automation 4: Gitee Mirror Sync
 
@@ -242,41 +191,32 @@ Container registries are separate. `source.rewrite` rewrites app repository clon
 
 ## Maintainer Automation: hubctl
 
-`hubctl` is a maintainer-side tool in `taffish-hub`. It is not the user CLI and not an app repository workflow.
+Hub maintainers use `hubctl` to check upstream sources and manage
+`update/updates.md`. A full `hubctl check --all` can write to the queue
+and, in versions that support it, record publication checks for registered
+candidates. A closed item alone does not establish that an App was published.
 
-See [taffish-hub Architecture](taffish-hub-architecture.md) for the full workspace layout and maintainer data flow.
-
-For now it does one automated job:
+To preview a single App from the **Hub workspace root**, use the local build
+and replace the example path with the project directory.
 
 ```sh
-hubctl/target/hubctl check --all
+hubctl/target/hubctl check --app-root repos/apps/bio/tools/augustus --no-write
 ```
 
-It scans taf-apps under `repos/apps/`, reads `[upstream]`, checks upstream GitHub tags with `git ls-remote`, and writes pending work to:
-
-```text
-update/updates.md
-```
-
-`hubctl` explicitly does not:
-
-1. Edit taf-app projects.
-2. Build Docker images.
-3. Publish GitHub repositories.
-4. Create app releases.
-5. Archive release snapshots.
-
-Upstream version discovery can be semi-automated, but migration, parameter review, license checks, citation metadata, image builds, and reproducibility tests still need maintainer judgment.
+From inside that App, use `hubctl check --no-write` if `hubctl` is on
+`PATH`. See [Hub workspace and queue](taffish-hub-architecture.md) and the
+`hubctl/README.md` that accompanies your build. Maintainers review changes
+and publish Apps separately.
 
 ## Recommended Trigger Matrix
 
 | Automation | Repository | Trigger | Writes | Failure impact |
 | --- | --- | --- | --- | --- |
 | app image build | `taffish/<app>` | tag push `v*` / manual | GHCR package | Affects that app's container runtime. |
-| index build | `taffish/taffish-index` | daily / manual | `index/` JSON | Affects app discovery/search/install metadata freshness. |
-| Web Hub deploy | `taffish.github.io` | optional index update / manual | GitHub Pages | Affects website display only. |
+| index build | `taffish/taffish-index` | scheduled interval check / manual | `index/` JSON | Affects app discovery/search/install metadata freshness. |
+| Web Hub deploy | `taffish.github.io` | site changes / manual | GitHub Pages | Affects website display only. |
 | Gitee mirror sync | mirror pipeline | scheduled / manual | `gitee.com/taffish-org/*` | Affects China mirror path only. |
-| upstream check | local `taffish-hub` | scheduled / manual | `update/updates.md` | Affects maintainer update queue only. |
+| update review | local `taffish-hub` | maintainer request | `update/updates.md` | Affects maintainer update queue only. |
 
 ## Why Split Automations
 
@@ -294,15 +234,13 @@ This design also lets early single-maintainer work scale to multiple maintainers
 
 For a containerized app:
 
-1. Finish local `taf check`, `taf build --all`, and required scientific checks.
+1. Run `taf check` and the required scientific checks. Build the wrapper and image locally with `taf build --all`, then test them separately. The publishing command accepts source without prebuilt artifacts.
 2. Run `taf publish --release --dry-run`.
 3. Run `taf publish --release --yes`.
 4. Wait for the app repository `build-image.yml`, then confirm GHCR package is public.
-5. Manually run or wait for `taffish-index` `build-index.yml`; containerized apps should pass declared `[smoke]`.
-6. Verify user-side install with `taf update` and `taf install <app>`.
-7. Sync Gitee mirror and verify `taf update` / `taf install` under the China profile.
-
-If faster visibility is needed later, an app workflow can trigger `taffish-index` rebuild after step 4 succeeds. This should be an optional event-driven optimization, not a replacement for daily scans.
+5. Request or wait for a normal update by `build-index.yml` in `taffish-index`. Check the index entry and `[smoke]` results for the exact version.
+6. Run `taf update` and `taf install <app> <version-id>`. Verify the source commit, then run the versioned command on a small example and check its output and exit status.
+7. Sync the Gitee mirror and verify installation of the same release in a separate test home with the China profile.
 
 For the full app state model, manual checkpoints, and failure recovery, see [App Release Lifecycle](app-release-lifecycle.md).
 
@@ -310,10 +248,10 @@ For the full app state model, manual checkpoints, and failure recovery, see [App
 
 When changing the automation system, check:
 
-1. `taf new --docker` generated workflow still reads `[container]`.
+1. The workflow generated by `taf new NAME --tool --docker` still reads `[container]`.
 2. App image tags still equal `<version>-r<release>`.
-3. `taf publish` still creates `v<version>-r<release>` tags.
+3. `taf publish --yes` still verifies or creates the `v<version>-r<release>` tag.
 4. `taffish-index` still scans GitHub `taffish`.
 5. `taffish-index` still writes static JSON only and does not build images.
 6. Gitee mirrors preserve canonical GitHub identity.
-7. `hubctl` remains upstream detection and maintainer queue unless explicitly extended.
+7. Checks in `hubctl` leave App source and published releases unchanged.

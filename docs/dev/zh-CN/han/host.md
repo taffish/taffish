@@ -30,7 +30,7 @@ ECL 后端要求 macOS 或 Linux 上的 Unicode ECL，CCL 后端要求这两个�
 6. delete-directory-tree。
 7. temporary-directory。
 8. POSIX shell token escape。
-9. 同步进程运行需要的临时输入输出文件机制。
+9. 用于同步捕获文本的临时输入输出文件。
 
 ## Runtime I/O 与终端检测
 
@@ -93,6 +93,10 @@ SIGTERM 行为不变。这不保证覆盖原生崩溃或运行时
 
 ### 受监管的子进程
 
+在 x86-64 Linux 上，Han 0.5.1 在构建时嵌入[进程启动模块](../../../../vendor/han/host/child-linux.lisp)。[构建环境](../build-from-source.md#需求)需要 C11 编译器。[目标主机](../../../../install/README-CN.md#linux-运行条件)需要具备加载内嵌模块所需的内核能力和权限。macOS 沿用原有启动方式。
+
+TAFFISH 通过受监管的进程[探测可用 CPU](../../../../taf-core/project/compile.lisp)和[检查安装目录](../../../../taf-core/hub/diagnostics.lisp)。这些检查通过管道读取输出。若主机禁止启动进程，检查仍可能失败。
+
 调用 [`han.process:run-program-supervised`](../../../../vendor/han/docs/user/process.zh-CN.md) 时提供程序绝对路径、独立参数和输出字节上限。分别检查停止原因、退出码或信号，以及每路捕获字节是否完整。`:completed` 也可能伴随非零退出码。回收只涵盖直接子进程，容器或后代进程的状态由调用方另行确认。
 
 遇到 `supervision-error`，检查部分结果、清理错误和关闭错误。若仍有有效的 `child-error-token`，先处理该句柄，避免重复派发。后台启动使用 `start-background-program`，仅凭 PID 不能确认完成。见[执行策略](../../../../taffish-mcp/runner-policy.lisp)和[运行回执](../../../../taffish-mcp/runner.lisp)。
@@ -107,7 +111,7 @@ SBCL 使用：
 4. `sb-ext:run-program`
 5. `O_APPEND` 配合 `write(2)` 写入完整 UTF-8 日志记录
 
-同步运行会把 stdout/stderr 捕获到临时文件，再读回字符串或 replay 到 stream。
+同步文本接口可以先将 stdout 和 stderr 捕获到临时文件，再读回字符串或将输出转发到流。
 
 ## LispWorks 实现
 

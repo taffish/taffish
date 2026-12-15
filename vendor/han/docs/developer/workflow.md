@@ -85,9 +85,13 @@ When investigating long Unicode arguments, pass them from a parent process, then
 
 ## Test process supervision
 
-From the checkout root, run `python3 scripts/check-supervision.py sbcl` to build and exercise an executable through the [external driver](../../scripts/check-supervision.py). For another backend use `ecl`, `ccl` or `lispworks` and specify the executable with `--lisp`. Release checks cover delivered applications on SBCL, ECL and CCL on both platforms plus Linux LispWorks Professional. Record the macOS LispWorks Personal Listener separately. All six public CI jobs exercise real children in the library suite. The two SBCL jobs also run the driver.
+From the checkout root, run `python3 scripts/check-supervision.py sbcl` to build and exercise an executable through the [external driver](../../scripts/check-supervision.py). For another backend use `ecl`, `ccl` or `lispworks` and specify the executable with `--lisp`. Release checks cover delivered applications on SBCL, ECL and CCL on both platforms plus Linux LispWorks Professional. Record the macOS LispWorks Personal Listener separately. All six public CI jobs exercise real children in the library suite. The three Linux jobs and the macOS SBCL job also run the driver.
 
 The [demo](../../scripts/supervision-demo.lisp) uses Common Lisp and Han’s public API. Python builds the test executable and observes it from outside. A successful driver exits with status 0 after printing `PASS supervised delivery`. To inspect the executable, pass `--keep` with an unused destination filename. Check the reported dynamic libraries on the target platform.
+
+On x86-64 Linux provide `cc` and system development headers for all four implementations. The external driver also uses `readelf` to check the actual embedded module’s dependencies and glibc symbol versions. It removes the inspection copy and tests the executable with unusable HOME and temporary paths.
+
+Keep the binary with `--keep /path/to/han-demo`, record its SHA-256 and run `HAN_DEMO_ACTION=compatibility /path/to/han-demo` in each target environment. Require status 0 and exactly `PASS Han compatibility` on stdout. This mode needs `/bin/pwd` and `/bin/sh`. Before release, also check sessions, reaping, concurrent descriptors and actual failure conditions with a fixed LispWorks executable on glibc 2.17, 2.28, 2.31, 2.33, 2.34 and the build system. Identify the kernel and label userspace tests that share it.
 
 - Compare a failed launch with a program that exits 127. Distinguish a signal from an ordinary exit with the same numeric value. Test inherited, merged, replaced and empty environments. Check the parent’s directory and environment afterwards.
 - Fill both pipes beyond capacity. Compare bytes, digests and completeness per channel. Cover the exact budget and one more byte, cancellation during silence and continuous output, and both orders of child exit and pipe EOF. [Process supervision](../user/process.md)
@@ -150,6 +154,8 @@ python3 scripts/check-docs.py --implementation ccl --lisp "$CCL_BIN"
 Keep the `lisp` examples in the README and guides identical across languages. Each example runs in a fresh process and ends with the result or condition annotation described below. Mark setup that requires an explicit path or a particular Listener with a `lisp manual` fence. The checker compares both versions of these instructions and leaves execution to the reader.
 
 ## Verify the symbol reference
+
+The guide and reference checkers require exit status zero and one success marker on the final line of standard output. Both check stdout and stderr for [known runtime failures](../../scripts/example-diagnostics.txt), including ECL shutdown errors and CCL Mach exceptions. Routine compiler notes are allowed. When a worker fails, inspect both streams even if the example returned the expected value.
 
 From the checkout root, run `sbcl --script scripts/check-reference.lisp`, `ecl -norc -shell scripts/check-reference.lisp` and `"$CCL_BIN" --no-init --batch --quiet --load scripts/check-reference.lisp`. The [checker](../../scripts/check-reference.lisp) matches exported symbols to both editions of their pages and checks the package and alphabetical indexes in each language. It compares each pair’s symbol name, signature and example blocks, including the expected results. Each matching example runs once per invocation, in a fresh process of the selected implementation with this checkout loaded.
 

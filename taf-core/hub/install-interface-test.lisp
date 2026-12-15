@@ -161,7 +161,7 @@
            (snapshot (getf fixture :snapshot))
            (path (han.path:join-path snapshot "taffish.toml"))
            (receipt (han.json:read-json-file (getf fixture :metadata-file)))
-           (run (symbol-function 'han.os:run-program))
+           (run (symbol-function 'han.process:run-program-supervised))
            (calls 0))
       (with-open-file (out path :direction :output :if-exists :append)
         (format out "~%[repository]~%url = ~S~%" (gethash "repository_url" receipt)))
@@ -169,12 +169,12 @@
         (let ((taf.core::*catalog-path-probes* (taf.core::%catalog-read-only-probes (list path) nil)))
           (unwind-protect
                (progn
-                 (setf (symbol-function 'han.os:run-program)
+                 (setf (symbol-function 'han.process:run-program-supervised)
                        (lambda (&rest args) (incf calls) (apply run args)))
                  (dotimes (i 5)
                    (check-equal "repair-demo" (getf (read-project) :name)))
                  (check-equal 0 calls))
-            (setf (symbol-function 'han.os:run-program) run))))
+            (setf (symbol-function 'han.process:run-program-supervised) run))))
       ;; A subsequent standalone check must reject even a link to identical bytes.
       (let ((original (han.path:join-path snapshot "saved.toml")))
         (rename-file path original)
@@ -190,12 +190,12 @@
                       collect (list :resolved-result (list :install-root app :source-dir (han.path:join-path app "source/")
                                                            :artifact-name "taf-fixture"))))
          (orphan (getf (getf (first plans) :resolved-result) :install-root))
-         (original (symbol-function 'han.os:run-program))
+         (original (symbol-function 'han.process:run-program-supervised))
          (calls 0))
     (%taf-hub-write-string (han.path:join-path orphan "interfaces/generations/interrupted/property") "preserve")
     (unwind-protect
          (progn
-           (setf (symbol-function 'han.os:run-program)
+           (setf (symbol-function 'han.process:run-program-supervised)
                  (lambda (&rest args) (incf calls) (apply original args)))
            (let* ((taf.core::*catalog-path-probes* (taf.core::%hub-repair-interface-probes plans))
                   (prefetch calls))
@@ -205,7 +205,7 @@
                (check-false (taf.core::%hub-interface-read (getf (getf plan :resolved-result) :install-root))))
              ;; Only the existing generation directory needs a process to inspect its contents.
              (check-equal (1+ prefetch) calls)))
-      (setf (symbol-function 'han.os:run-program) original))))
+      (setf (symbol-function 'han.process:run-program-supervised) original))))
 
 (deftest test-taf-install-interface-batch-probe-is-read-only-and-path-safe ()
   (with-taf-hub-temp-dir (root)

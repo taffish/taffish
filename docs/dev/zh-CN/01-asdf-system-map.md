@@ -1,6 +1,6 @@
 # ASDF 系统与模块地图
 
-[主系统](../../../taffish.asd) `taffish` 和[开发系统](../../../taffish.dev.asd) `taffish.dev` 均要求 Han Lisp 0.5.0 或更高版本。当前源码随附 [Han Lisp 0.5.0](han/README.md)。
+[主系统](../../../taffish.asd) `taffish` 和[开发系统](../../../taffish.dev.asd) `taffish.dev` 均要求 Han Lisp 0.5.1 或更高版本。当前源码随附 [Han Lisp 0.5.1](han/README.md)。
 
 ## 主系统加载顺序
 

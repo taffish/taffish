@@ -14,6 +14,7 @@
 - [生成 shell 契约](generated-shell-contract.md)
 - [参数替换、转发与展示](argument-passing.md)
 - [TAFFISH 项目规范](taffish-project-spec.md)
+- [为 Tool 和 Flow 编写 help-v1 参数描述](help-v1-examples.md)
 - [TAFFISH home 与系统布局规范](system-home-spec.md)
 - [TAFFISH 配置规范](system-config-spec.md)
 - [TAFFISH 本地化契约](localization.md)
@@ -71,7 +72,7 @@ TAFFISH 当前按四个层级治理：
 | install metadata | Draft v0.2 稳定 | 本地安装、list、which、uninstall 依赖这些字段。 |
 | config/home/history | Draft v0.2 稳定 | 已有持久化路径和 schema，后续主要是扩展字段。 |
 | runtime/container | Draft v0.2 半稳定 | 后端选择和基本挂载稳定，高级参数仍可能演进。 |
-| MCP interface | Draft v0.2 核心稳定 | 已有保守 tools/resources/prompts；执行和发布仍不在范围内。 |
+| MCP interface | Draft v0.2 核心稳定 | 默认关闭执行。只有 `execute` 配好执行器并逐项获批后，才能运行符合条件的计划。发布功能不开放。[模式说明](../../dev/zh-CN/taffish-mcp/usage.md) |
 | 一致性测试 | 已部分自动化 | 已有 binary、编译器、项目、Hub、system、i18n、installer 与 CLI 错误边界外部测试；书面 checklist 的覆盖范围仍然更广。 |
 
 ## 写作原则

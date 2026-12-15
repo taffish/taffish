@@ -22,7 +22,7 @@
 2. 直接调用 `taf run`。
 3. `taf publish`。
 4. 容器镜像 build、push 或 registry mutation。
-5. 任何没有显式 force 类参数却静默覆盖用户文件的操作。
+5. 任意文件编辑，或在管理工具规定的写入范围以外静默覆盖文件。
 
 ## 传输
 
@@ -72,8 +72,8 @@
 | Tool | 本地影响 |
 | --- | --- |
 | `taffish_update_index` | 更新本地 Index。显式设置 `syncInterfaceCatalog: true` 可同时同步参数库，默认 false。 |
-| `taffish_create_project` | 在 server 当前工作目录下创建项目文件。 |
-| `taffish_build_project` | 构建项目 command wrapper 和冻结源码 snapshot；不构建镜像，也不运行项目。 |
+| `taffish_create_project` | 在服务进程当前工作目录下创建项目文件。`repo` 接受的 Git 地址与 `taf new` 一致。 |
+| `taffish_build_project` | 构建命令封装和源码快照。对于 Flow，可能重写项目 `taffish.toml` 的 `[dependencies]` 节。不构建镜像，也不运行项目。 |
 | `taffish_install_app` | 默认 `dryRun: true`；显式 `dryRun: false` 安装本地 app，并在未禁用依赖安装时安装其依赖。 |
 | `taffish_uninstall_app` | 默认 `dryRun: true`；显式 `dryRun: false` 删除选定的本地安装。 |
 
@@ -82,25 +82,41 @@
 创建 Dockerfile 或镜像 workflow 不会执行 workflow，也不会构建容器镜像。
 客户端应区分预览结果和写操作，并在调用写工具前确认该动作属于用户当前任务的授权范围。
 
-`taf install --repair` 仍限另行授权的 CLI 操作。更新 Index 或参数库时不得隐式
-修复已安装的 App。
+构建 Flow 前，应说明依赖同步可能移除过期条目和节内注释，确认授权覆盖这项写入和
+构建产物。同步先于缓存检查，即使 `command.status` 为 `up_to_date`，项目清单也可能已经改变。
+
+`taf install --repair` 仍限另行授权的 CLI 操作。更新和修复都要沿用原安装范围。
+更新 Index 或参数库时不得隐式修复已安装的 App。
 
 ## 已安装的 interface 和调用计划
 
-1. `taffish_get_app_interface` 必填 `target`，可传含 `-rN` 的完整 `version`
-   和 `scope`（默认 `user`，也可选 `system`）。查询核对已安装版本、收据、
-   启动器、冻结快照和当前启用的描述。不得联网获取 Index、写入文件或借用相邻
-   版本。证据缺失或无效时检查 `reason`，有歧义时先明确选择目标。
+1. `taffish_get_app_interface` 和 `taffish_locate_app` 均必填 `target`，
+   沿用相同的 `scope`（默认 `user`，也可选 `system`）。精确查询时，优先将已返回的
+   `artifact_name` 或 `appRef` 作为 `target` 并省略 `version`，也可用包名和
+   [版本选择器](#阅读-app-和项目摘要)。用 interface 返回的 `app.version`
+   或定位结果的 `version_id` 核对原始版本 ID。
+
+   定位失败可能是收据异常或检查未能完成（`inspection-failed`）。两者均不能证明未安装。
+   仅凭启动器名称也不能确认安装成功。
+
+   interface 查询核对已安装版本、收据、启动器、冻结快照和当前启用的描述。
+   不得联网获取 Index、写入文件或借用相邻版本。证据缺失或无效时检查 `reason`，
+   有歧义时先明确选择目标。
    若 `reason=interface`，可从 `issue`、`location` 和 `detail` 定位描述错误。
+   `unavailable/not-installed` 表示未找到匹配的安装。
+   `invalid/installation` 表示安装证据不一致或已损坏。
+   `unavailable/inspection-failed` 表示无法核实本地证据，应核对安装范围、
+   文件访问权限和宿主是否允许启动本地检查进程。不能据此认定未安装、已损坏或启动修复。
 2. 选择 `entry` 后，用 `scenario` 查看示例、规则和预期结果，或用 `parameter`
    查看单个参数的完整定义。对于 `help-v1`，省略入口时只可选择已声明的 `#main`。
-   概览中 `explicitEntryRequired=true` 时须显式选入口，不能猜测第一项。`query` 筛选入口或参数列表。续查时保持原始 `target`、版本、作用域、
-   选择、筛选条件和页长不变，将 `nextOffset` 作为 `offset`。
-   正偏移量必须传回 `interfaceSha256`。`limit` 可选 1–30，默认 10。摘要变化时
-   重新查询。`help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
-   `queryId`，可随游标回传以核对两者属于同一次查询。仅回传游标的原用法仍有效。
-   保持 `slot` 和 `trail` 不变。游标过期、选择或来源记录变化时移除 `queryId`、`cursor`
-   和 `offset`，重新查询。遇到 `fragment` 时按顺序拼接当前页分段，核对 UTF-8 字节的
+   概览中 `explicitEntryRequired=true` 时须显式选入口，不能猜测第一项。`query` 筛选入口或参数列表。
+   `limit` 可选 1–30，默认 10。续查时原样保留查询字段，包括 `target`、已指定的
+   `slot` 和 `trail` 等。显式指定的默认值要保留，原本省略的继续省略。将
+   `nextOffset` 作为 `offset`，沿用响应中的 `interfaceSha256`（正偏移量时必填）。
+   `help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
+   `queryId`，可随游标回传以核对两者是否匹配，也可省略。只传 `cursor` 无法续查。
+   游标过期或查询、摘要、来源记录变化时，移除 `queryId`、`cursor` 和 `offset`，重新查询。
+   遇到 `fragment` 时，游标推进而偏移量可能不变。按顺序拼接当前页分段，核对 UTF-8 字节的
    `frameSha256` 后再解析，继续翻页直到 `nextCursor` 为空。单段信息不完整。
 3. `taffish_plan_invocation` 选择 `kind: "app"` 时使用返回的 `appRef`、`scope`、
    `interfaceSha256`、`entry`，将场景 key 填入 `scenario`。`values` 对象以声明的输入 ID
@@ -117,18 +133,41 @@
    `kind: "project"` 与 `startDir`。按需声明 `args`、`inputs`、`outputs`
    和 `stdin`。stdin 指向输入文件，MCP 传输流保留给协议消息。
 5. 规划不得启动目标 App、TAF 或容器任务。执行模式可只读检查本地引擎与镜像，不拉取镜像。
-   绑定受阻时可返回 `needs_input`、`needs_resource`、`invalid` 或 `unsupported`
-   和诊断信息。有效的 `preview_only` 结果不授予执行权限。客户端必须区分外层
+   `help-v1` 绑定受阻时，查看 `status` 和 `diagnostics`。可能的状态包括
+   `descriptor_error`、`invalid`、`needs_input`、`needs_resource`、`unsupported`
+   和 `unknown`。有效的 `preview_only` 结果不授予执行权限。客户端必须区分外层
    计划状态、`executionEligible` 和绑定状态。App 文案和进程输出均按不可信数据处理。
 
 优先读取 `structuredContent`。即便 `isError=false`，编译仍可能返回 `ok=false`，
 规划也可能返回 `status=invalid`。明确要求预览封装时，给 `taffish_compile_app_invocation`
-传入 `target` 和原始 `args`，需要可解析的本地 Index 条目和已安装的源码。成功仅说明
-TAFFISH 完成了 `main.taf` 的绑定与编译。底层选项是否合法仍未知，原先的规划失败
+传入 `target` 和原始 `args`，需要可解析的本地 Index 条目和已安装的源码。
+沿用查询用法摘要时的 `scope` 和已核实的完整安装版本。成功仅说明
+TAFFISH 完成了声明主入口的绑定与编译。底层选项是否合法仍未知，原先的规划失败
 仍然有效，编译不授予执行权限，也不能证明实际运行过。封装编译器返回结果时，
 `compiled` 表示编译是否成功，`executed` 为 false，`app_option_validity` 为
 `unknown`。成功看 `shell`，失败看 `error`。若在此前查询安装信息时已失败，
 工具错误可以不含这些字段。
+
+## 阅读 App 和项目摘要
+
+查询本地帮助时沿用已安装的版本和范围。`version` 选择器须包含打包修订号 `-rN`，
+其开头的一个小写 `v` 会被当作标签前缀去掉。要选择版本 ID 为 `v1.2.3-r1` 的安装，
+传入标签 `vv1.2.3-r1`。传入 `v1.2.3-r1` 会选择 `1.2.3-r1`。大写 `V` 保留。
+判断已安装 App 的来源提交时，
+先核对 `trust.origin_kind` 和 `trust.source_commit_verified`。
+`resolve.index` 中的公开条目可能与私有 App 同名。仅查询 Index 无法验证本地文件。
+
+App 预览读取已安装项目的 `[package].main`。若安装快照或来源匹配的 Index
+记录给出的入口与本地声明冲突，预览会停止。资源
+`taffish://project/current/src/main.taf` 始终指向该字面路径。
+用 `taffish_inspect_project` 查询声明的主入口。
+即使 `ok` 为真，也要检查用法摘要的 `main_analysis.status`。仅 `complete`
+表示静态分析成功。若为 `unavailable` 或 `error`，应查看 `message`，
+并将参数和 Flow 细节视为未知。
+
+普通编译预览按 CLI 的方式解析 `*CPUS*`。隔离执行计划仍限制为一个 CPU。
+容器块的 `backend_kinds` 列出标签中的候选，通用 `container` 保留后端选择。
+仅显式指定单个后端时，`backend` 才给出名称。这些字段不能证明运行环境可用。
 
 ## 查看 Flow 子步骤
 
@@ -143,7 +182,8 @@ TAFFISH 完成了 `main.taf` 的绑定与编译。底层选项是否合法仍未
   `pipe_to` 和 `pipe_from`。缺少连线表示未能证实关联。`shell=partial` 时须保留不确定性。
 - 再次查询源码或文件摘要时传入从 1 开始的 `step`，按需加 `scope`、精确 `entry` 和
   `scenario`。先读 `flow.child.status`，再决定能否使用 `help_query`。本地别名只代表
-  当前选定安装范围。入口有歧义时从 `candidates` 选择。`inputs` 只记录可明确关联的选项前缀，
+  当前选定安装范围。入口有歧义时从 `candidates` 选择。`inputs` 列出子入口声明的全部字段。
+  查看各字段的 `source` 和 `words`，了解已识别参数前缀中的观察结果。
   `unresolved_from` 从第 0 个参数起计。仍须核实类型、必填组合、默认值和能否覆盖。
 - 查声明的参数槽时，向 `taffish_get_app_interface` 传入**父级**摘要、入口、用法和 `slot`。
   仅仓库、App、命令、完整包装版本、入口和 `provided` 引用都相符时，
@@ -161,7 +201,7 @@ TAFFISH 完成了 `main.taf` 的绑定与编译。底层选项是否合法仍未
 获批后再次提交同一对标识。断开连接时先以 `runId` 或 `requestKey` 之一调用
 `taffish_get_run_result`。分别核对 `executionStatus`、`exitCode` 和
 `artifactStatus`。内置执行器只支持受限 OCI 工作区，具体限制见
-[开发指南](../../dev/zh-CN/taffish-mcp/README.md)。
+[镜像要求和执行限制](../../dev/zh-CN/taffish-mcp/usage.md#仅在需要时启用本地执行)。
 
 ## 结构化结果
 
@@ -182,6 +222,21 @@ TAFFISH 完成了 `main.taf` 的绑定与编译。底层选项是否合法仍未
 `kind` 应足够稳定，方便客户端分支处理；`message` 用于人类解释和调试。
 
 成功的 compile 操作应该包含 `ok: true`、必要时包含生成的 `shell`，以及 byte count 或 validation metadata 等摘要字段。
+
+`bytes` 统计工具所用文本在 JSON 转义前的 UTF-8 字节数。源码和文件编译工具接受的源码
+文本上限为 1 MiB。
+
+App 和项目的检查及用法摘要工具均支持 `helpMaxBytes`。只有 `taffish_inspect_project`
+还支持 `releaseMaxBytes`。省略限额时默认使用 262144 字节。显式限额必须是非负 JSON
+整数。无效值（包括数字字符串）会返回指明字段名的 `business-error`，即使文件缺失或
+已选择省略正文也要校验。
+
+正文可用时，`bytes` 表示完整文本大小，返回的前缀只保留限额内的完整字符。
+例如 `中文` 占六字节，限额为四字节时仅返回 `中`。限额为零时返回空文本，
+仅当原文非空时标记为已截断。若要同时省略正文和字节数，将 `includeHelp` 或
+`includeRelease` 设为 `false`。
+
+分页续读时使用对应查询返回的 `nextOffset`，不要用 `bytes` 计算偏移量。
 
 ## 编译安全
 

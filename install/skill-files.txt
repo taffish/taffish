@@ -1,0 +1,14 @@
+0644 SKILL.md
+0644 agents/openai.yaml
+0644 assets/handoff.md
+0644 references/analysis.md
+0644 references/apps.md
+0644 references/environments.md
+0644 references/hub.md
+0644 references/local.md
+0644 references/mcp.md
+0644 references/reproducibility.md
+0644 references/workflows.md
+0755 scripts/compare-rows.sh
+0755 scripts/hub-path.sh
+0755 scripts/mcp.sh

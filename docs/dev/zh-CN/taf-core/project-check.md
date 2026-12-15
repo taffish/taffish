@@ -36,7 +36,7 @@
 | `[package]` | `version` | 非空且不含空白。 |
 | `[package]` | `release` | 正整数。 |
 | `[package]` | `main` | 项目相对路径，必须是 `.taf`。 |
-| `[repository]` | `url` | GitHub repository URL。 |
+| `[repository]` | `url` | Git 仓库 URL。执行 `taf publish` 时才要求 GitHub 地址。 |
 | `[command]` | `name` | 必须以 `taf-` 开头。 |
 | `[runtime]` | `pipe` | boolean。 |
 | `[runtime]` | `command_mode` | boolean。 |
@@ -128,7 +128,7 @@ taffish.core:parse-taf
 | `:kind` | `:tool` 或 `:flow`。 |
 | `:version` | package version。 |
 | `:release` | release integer。 |
-| `:repository-url` | GitHub repository。 |
+| `:repository-url` | 项目的 Git 仓库 URL。 |
 | `:command-name` | 逻辑命令名。 |
 | `:main-path` | main 相对路径。 |
 | `:main-file` | main 绝对路径。 |
@@ -137,8 +137,8 @@ taffish.core:parse-taf
 | `:interface-profile`、`:interface-revision`、`:interface-sha256` | 文件存在时返回 profile、描述修订号及原始字节的 SHA-256。 |
 | `:interface-entry-coverage`、`:interface-stale-translations`、`:interface-binding-notes` | 入口清点范围及兼容性诊断。`help-v1` 不允许内嵌译文，其过期计数为零。 |
 | `:target-dir` | target 目录。 |
-| `:runtime-pipe` | runtime pipe。 |
-| `:runtime-command-mode` | runtime command mode。 |
+| `:runtime-pipe` | 项目声明的管道支持情况。 |
+| `:runtime-command-mode` | 项目声明的命令模式支持情况。编译器依据 TAF 块和参数选择模式。 |
 | `:container-image` | image。 |
 | `:dependencies` | 规范化依赖。 |
 | `:smoke` | 规范化 smoke 元数据 plist 或 nil。 |

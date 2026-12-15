@@ -53,6 +53,8 @@ Give every capture pipe a nonnegative integer budget. Use `:max-output-bytes` ac
 
 ## Choose the program, environment and pipes
 
+On x86-64 Linux, supervision and background launch share the embedded launcher. Neither needs to write files in the working directory, HOME or a temporary directory. Failure to load the module signals `child-process-error` with operation `:launcher` before the target runs. If a supervised program starts and exits 127, `result-state` is `:exited` and `result-code` is 127. A successful background launch returns only the PID. See [deployment requirements](../upgrade-0.5.md).
+
 Both launchers take a nonempty list. Supply an absolute executable path followed by separate string arguments. Spaces, empty arguments and special characters pass through literally. Han performs no PATH search or implicit shell expansion. `:directory` sets the child’s working directory alone.
 
 - `:environment-mode :inherit` is the default. Supplying a nonempty override list is an error.
@@ -78,6 +80,8 @@ A background launch creates a new session, connects all three standard descripto
         '("/usr/bin/true") :environment-mode :replace :environment nil))
 ;; => T
 ```
+
+On ECL, Han starts a single wait thread when it first has a pending wait to transfer. It can reap a short job while longer jobs are running. It sleeps when idle and stays available for the lifetime of the Lisp process.
 
 ## Handle errors
 

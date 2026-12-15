@@ -47,7 +47,12 @@ Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl` for tools a
 | `taf new` | The generated `template` identifies the wrapper and marks the entry inventory as unknown. Complete the description before publication. |
 | `taf check` | Checks the declared profile and project identity offline. A missing file or valid template passes. A malformed or unsupported description fails. Older draft2 through draft5 descriptions can still be checked under their original rules. |
 | `taf publish` | Requires `taffish:profile` set to `help-v1` and `taffish:status` set to `ready`, including for a dry run. The selected commit must contain the matching description. Declared gaps are allowed. A draft with status `ready` does not qualify. |
-| `taf update` and `taf install` | Update syncs the optional [catalog](hub-index-spec.md#optional-interface-catalog). Installation prefers the bundled file. Only a confirmed absence permits a local lookup for the exact release and source commit. Use `taf install APP VERSION --repair` for an installed version. |
+| `taf update` and `taf install` | Update syncs the optional [catalog](hub-index-spec.md#optional-interface-catalog). Installation prefers the bundled file. Only a confirmed absence permits a local lookup for the exact release and source commit. |
+
+For an installed version, use `taf install APP VERSION --repair`.
+Run `taf update` first if the local catalog needs refreshing.
+Keep the original installation scope. For system installations, add `--system` to both commands.
+To preview the repair, add `--dry-run` to the repair command only.
 
 Use a regular file of 1 to 33,554,432 bytes (32 MiB) in the project's own `docs/` directory. A searchable symlinked `docs/` directory with no description still counts as missing. A dangling link or linked description fails the check.
 
@@ -112,9 +117,13 @@ Required fields:
 
 | Field | Type | Constraint |
 | --- | --- | --- |
-| `url` | string | Currently must be a GitHub repository URL. |
+| `url` | string | Git repository URL for this project. |
 
-Accepted GitHub URL forms:
+`taf new` and `taf check` accept other Git hosts, including GitLab. They check the
+URL format locally (`https://`, `http://`, `ssh://` or `git@host:owner/repo`).
+They do not check remote availability.
+
+`taf publish` currently requires a GitHub URL in one of these forms.
 
 1. `https://github.com/<owner>/<repo>`
 2. `git@github.com:<owner>/<repo>`
@@ -149,7 +158,7 @@ Required fields:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `pipe` | boolean | Whether the tool is designed as a pipeline-style command. |
-| `command_mode` | boolean | Whether taf-app wrapping enables command mode. |
+| `command_mode` | boolean | Author's declaration of command mode support. The compiler ignores this flag. |
 
 `taf new --tool` currently defaults to:
 
@@ -166,6 +175,16 @@ command_mode = true
 pipe = false
 command_mode = false
 ```
+
+Both flags describe intended usage. To predict command mode, check the TAF
+block and the first context argument. A `<taf-app:...>` block enters command
+mode if that argument is nonblank and does not start with `-` after trimming
+spaces and tabs. It substitutes all arguments joined by spaces for the block body.
+
+| First argument of a `<taf-app:shell>` block | `command_mode = false` | `command_mode = true` |
+| --- | --- | --- |
+| A command such as `printf` | Enters command mode | Enters command mode |
+| An option such as `-v`, a blank argument or no argument | Uses the block body | Uses the block body |
 
 ## `[meta]`
 
@@ -330,7 +349,7 @@ Field rules:
 1. Keys must start with `taf-`.
 2. Values can be strings or string arrays.
 3. Empty arrays are invalid.
-4. Values are usually `latest` or `<version>-r<release>`.
+4. Values are usually `latest` or an exact version ID (`<version>-r<release>`). For `taf-demo-vv0.1.0-r1`, write `taf-demo = "v0.1.0-r1"`. Keep the version's own `v`.
 
 Example:
 
@@ -340,7 +359,11 @@ taf-fastqc = "0.12.1-r1"
 taf-samtools = ["1.20-r1", "latest"]
 ```
 
-`[[taf:...]]` dependency references in flows are synchronized back to `[dependencies]` during `taf build`. If the main TAF file references a dependency that TOML does not declare, `taf check` should report an error and suggest running `taf build` to synchronize it.
+When building a Flow command, `taf build` synchronizes `[[taf:...]]` references
+with `[dependencies]` in the project's `taffish.toml` before checking the build
+cache. This can rewrite the section, removing stale entries and comments even
+when the wrapper is up to date. If `taf check` reports an undeclared dependency,
+review the references, build the command and check again.
 
 ## Build Artifacts
 

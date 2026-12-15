@@ -54,19 +54,19 @@
     (let* ((fixture (%repair-test-fixture root))
            (home (getf fixture :home))
            (alias (han.path:join-path root "selected-home"))
-           (original (symbol-function 'han.os:run-program))
+           (original (symbol-function 'han.process:run-program-supervised))
            (calls 0))
       (%repair-test-link home alias)
       (unwind-protect
            (let ((entry (first (taf.core::%hub-uninstall-installed-entries
                                 (han.path:directory-pathname alias)))))
-             (setf (symbol-function 'han.os:run-program)
+             (setf (symbol-function 'han.process:run-program-supervised)
                    (lambda (&rest args) (incf calls) (apply original args)))
              (taf.core::%hub-call-with-diagnostic-batch
               (list entry)
               (lambda () (check-equal :verified (getf (taf.core::%hub-diagnose-entry entry) :state))))
-             (check-true (<= calls 3)))
-        (setf (symbol-function 'han.os:run-program) original)
+             (check-true (<= 1 calls 3)))
+        (setf (symbol-function 'han.process:run-program-supervised) original)
         (han.os:run-program (list (han.os:find-executable "unlink") (namestring alias)))))))
 
 (deftest test-taf-hub-old-alias-receipt-checks-managed-command ()

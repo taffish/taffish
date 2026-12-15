@@ -16,13 +16,11 @@
 
 ## 需求
 
-源码构建的最低需求：
+各平台都需要 Common Lisp 实现、POSIX shell 工具和 Git。
 
-```text
-Common Lisp 实现
-POSIX shell 工具
-Git
-```
+**在 x86-64 Linux 上构建。** SBCL、LispWorks、Unicode ECL 和 64 位 CCL 都需要名为 `cc` 的 C11 编译器、系统开发头文件、可写的缓存和临时目录，并须能调用 `getrandom`。开发或测试时从源码加载 Han 也有这些要求。
+
+**在 x86-64 Linux 上运行。** 程序已内嵌 Han 启动模块，用户无需单独安装该模块的共享库或编译器。Han 面向 glibc 2.17 及以上版本。生成安全随机字节需要 `getrandom`。启动受监管的进程和后台进程需要支持封印的 `memfd_create`、可访问的 `/proc/self/fd` 和加载内嵌模块的权限。核对 glibc 版本时也要检查目标内核和宿主策略。部分文本进程调用仍需可写临时目录。详见 [Han 兼容性说明](../../../vendor/han/docs/upgrade-0.5.zh-CN.md)。
 
 各版本的维护者构建方式
 
@@ -35,9 +33,9 @@ Git
 
 ## 开发加载
 
-构建时自动加载 `vendor/han/` 中的 [Han Lisp 0.5.0](han/README.md)。仓库已包含离线构建所需的全部 Han 源码。
+构建时自动加载 `vendor/han/` 中的 [Han Lisp 0.5.1](han/README.md)。仓库已包含离线构建所需的全部 Han 源码。
 
-升级 Han 后，请用新的 Lisp 进程和独立的构建缓存加载开发系统。执行 `(asdf:system-source-file "han")`，确认它指向当前仓库的 `vendor/han/han.asd`，再一起重建三个命令。MCP 执行代码随 Lisp 程序构建，无需另装 Python 适配器。外部测试仍会用到 Python。
+升级 Han 后，开发加载和单元测试请分别使用新的 Lisp 进程和独立的空缓存。加载开发系统后执行 `(asdf:system-source-file "han")`，确认它指向当前仓库的 `vendor/han/han.asd`。确认 `(asdf:component-version (asdf:find-system "han"))` 返回 `0.5.1` 后，再一起重建三个命令。MCP 执行代码随 Lisp 程序构建，无需另装 Python 适配器。外部测试仍会用到 Python。
 
 加载开发 system：
 
@@ -61,6 +59,16 @@ sbcl --no-userinit --no-sysinit --disable-debugger --load load-taffish.dev.lisp 
   --eval '(multiple-value-bind (passed failed) (han.test:run-all-tests) (han.host:quit (if (and (plusp passed) (zerop failed)) 0 1)))'
 ```
 
+## 构建到 target/
+
+使用 SBCL、LispWorks、CCL 或 ECL 时，向 `load-taffish.lisp` 传入 `--compile` 即可在 `target/` 下生成三个命令。只构建其中一个时，使用 `--compile-taf`、`--compile-taffish` 或 `--compile-taffish-mcp`（别名 `--compile-mcp`）。构建只替换选中的程序。
+
+每次构建都会在 `target/.taffish-build/` 下创建独立的 ASDF 缓存，无需手动设置 `XDG_CACHE_HOME`。SBCL 和 LispWorks 依次启动子进程生成各个程序，复用本次编译的 Han 和 TAFFISH 代码。[构建脚本](../../../scripts/build-from-source.sh)和 [Lisp 适配器](../../../scripts/build-from-source.lisp)在内部处理 `--target`。
+
+`target/` 目录和选中的程序路径都不能是符号链接。若选中的程序已存在，必须是能用硬链接备份的普通文件。脚本先用 `--version` 逐个运行新程序，全部成功后才逐个替换选中的文件。
+
+**构建意外中断时。** 脚本通常会清理暂存目录。若目录仍在，新构建会停止。请先确认没有构建正在运行。断电或强制终止时，部分程序可能已经替换。先对照 `target/` 下的现有程序、`target/.taffish-build/prior/` 中的备份和 `target/.taffish-build/bin/` 中剩余的新程序，再移走暂存目录。若程序来自不同批次，用 `--compile` 重新构建全部三个命令。
+
 ## 用 ECL 或 Clozure CL 构建开发程序
 
 macOS 上的 CCL 开发程序仍有尚未解决的偶发原生异常。需要正式发行程序时，请使用官方 SBCL 平台包。
@@ -75,7 +83,7 @@ ccl --load ./load-taffish.lisp -- --compile
 ecl -shell ./load-taffish.lisp -- --compile
 ```
 
-两条命令都在 loader 旁生成 `target/taf`、`target/taffish` 和 `target/taffish-mcp`。只构建其中一个时，把 `--compile` 换成 `--compile-taf`、`--compile-taffish` 或 `--compile-taffish-mcp`。再次编译或更换实现时，会替换选中的同名程序。如果 PATH 中没有 `ccl` 命令，可使用 CCL 可执行文件的实际路径，例如 Apple Silicon 上的 `darm64cl`。
+如果 PATH 中没有 `ccl` 命令，可使用 CCL 可执行文件的实际路径，例如 Apple Silicon 上的 `darm64cl`。
 
 ECL 构建需要 Unicode ECL 及配套的 C 编译器、头文件和链接器，CCL 构建需要 64 位实现。项目在 macOS arm64 和 Linux x86-64 上使用 ECL 26.5.5 与 CCL 1.14。需要同时保留两种实现的产物时，可通过原有 shell 脚本为每次构建指定独立的输出目录。
 
@@ -137,12 +145,14 @@ target/taffish-mcp
 
 ## 二进制冒烟测试
 
-要对仓库内的签名平台包执行二进制冒烟测试，先准备当前平台的安装文件：
+请用**普通账户**验收签名平台包。脚本需要检查个人 Skill 链接，而 root 以个人范围安装时会跳过 Skill。Linux 上脚本会传入 `--accept-runtime-license`，请先阅读并同意 [LispWorks 运行时条款](../../../licenses/LISPWORKS-RUNTIME.txt)再运行。
+
+在仓库根目录校验两个平台包，将本机对应的包安装到临时目录，再运行冒烟测试。
 
 ```sh
-scratch=$(mktemp -d)
-bash test/ci-release-payloads.sh "$scratch/release"
-test/binary-smoke.sh --target-dir "$scratch/release/target"
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  test/binary-smoke.sh --target-dir "$scratch/release/target"
 ```
 
 如果测试的是不带后缀的本地构建输出，可以显式传入路径：
@@ -154,29 +164,27 @@ test/binary-smoke.sh \
   --taffish-mcp ./target/taffish-mcp
 ```
 
-这个测试会检查 `--version`，用 `taffish` 编译并运行一个最小 shell TAF，
-用 `taf` 创建/检查/编译一个最小 project，并验证 MCP JSON-RPC 的基础启动
-和 tool discovery。它还会检查容器 runtime 参数的编译路径，但不会拉取镜像或
-真正运行容器。
+冒烟测试检查 `--version`，用 `taffish` 编译并运行一个最小的 shell TAF 示例，
+用 `taf` 创建、检查和编译一个最小项目，并通过 JSON-RPC 验证 MCP 服务启动和工具发现。
+测试还会检查容器运行参数的编译结果，过程中不会拉取镜像或启动容器。
 
-如果要运行更完整的外部测试套件：
+完整外测沿用冒烟测试的程序路径。对于本地构建，向 `test/run-tests.sh` 显式传入上面的三个路径。对于前面安装的签名包，在同一个 shell 中运行下列命令。
 
 ```sh
 test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
-这个入口会包含 binary smoke test，并额外运行真实 `taffish` conformance case
-以及 project、Hub、system、i18n、MCP、publish 恢复和 installer conformance。
+完整外测包含二进制冒烟测试，还会对 `taffish`、项目管理、Hub、系统功能、
+国际化、MCP、发布恢复和安装器进行一致性测试。
 
-只运行 standalone installer 测试子集：
+若只对该签名包运行安装器测试，加上筛选条件。
 
 ```sh
 test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
 ```
 
-这个子集需要在 macOS 和 Linux 都运行。普通用户运行会验证 user scope 和未授权 system
-写入拒绝；管理员模式与 sticky shared-cache 的 root-only 分支只使用测试临时路径，可以
-通过以下命令选择：
+请在 macOS 和 Linux 上分别运行这组测试。普通账户用于验证个人安装和未授权的系统写入能否被拒绝。
+管理员权限和设置了粘滞位的共享缓存另有需要 root 权限的测试，仅使用临时路径。可用以下命令选取。
 
 ```sh
 sudo test/run-tests.sh \
@@ -184,18 +192,20 @@ sudo test/run-tests.sh \
   --filter installer/system-permissions
 ```
 
-修改 installer 时还必须运行 `install/generate-installers.sh --check`，以及
-[安装器手册](../../../install/README-CN.md)列出的语法和静态检查。
+修改安装器时还必须运行 `install/generate-installers.sh --check`，以及
+[安装器手册](../../../install/README-CN.md#测试安装器)列出的语法和静态检查。
 
 ## 用 LispWorks 构建二进制
 
-LispWorks 构建使用同一个 loader 入口：
+LispWorks 构建使用同一个加载器。
 
 ```sh
 lispworks -build load-taffish.lisp --compile
 ```
 
-loader 会在 `target/` 下创建三个不带后缀的入口：
+如果设置了 `LISPWORKS`，请确保它指向可用的可执行文件。取消设置后，加载器会自动查找当前运行的 LispWorks 映像。
+
+加载器会在 `target/` 下生成三个不带后缀的程序。
 
 ```text
 target/taf
@@ -209,7 +219,7 @@ target/taffish-mcp
 
 已发布的 0.11.0 标签提供六个裸程序和签名的 `SHA256SUMS`。0.13.0 的打包配置采用 macOS arm64 上关闭 core 压缩支持的 SBCL，以及 Linux amd64 上的 LispWorks。签名前在各自平台逐个执行 `--version`，核对运行时依赖。正式发布时同步源码与安装器模板的默认版本，重新生成两个安装器。
 
-将发布公钥 `TAFFISH-RELEASE-KEY.asc` 和六个程序放入 `target/`。程序文件名采用 `<程序>-<平台>-<版本>`，例如 `taf-darwin-arm64-0.13.0`。从仓库根目录运行统一的签名与打包入口：
+将发布公钥 `TAFFISH-RELEASE-KEY.asc` 和六个程序放入 `target/`。程序文件名采用 `<program>-<platform>-<version>`，例如 `taf-darwin-arm64-0.13.0`。从仓库根目录运行统一的签名与打包入口：
 
 ```sh
 cd target
@@ -228,6 +238,8 @@ macOS 包还会自动生成每片最多 8 MiB 的传输文件（`.part-aa`、`.p
 
 输出包括 macOS 的 `.tar.xz`、Linux 的 `.tar.gz`、包外清单 `ARCHIVE-SHA256SUMS`、发布公钥，以及用于签署压缩包的第二个 `make-sha-asc.sh`。每包收录本平台三个程序、共用的六程序清单及签名、公钥、补全、Vim 文件和许可证。macOS 包附带 `licenses/SBCL-NOTICES.txt`，Linux 包附带 `licenses/LISPWORKS-RUNTIME.txt`。内层共用清单或签名改变时，两个平台包都要重新生成，即使只替换了 macOS 程序。
 
+两个 0.13.0 平台包包含同一份 `skills/reproducible-bioinformatics/`。打包脚本和安装器生成器共用[文件与权限清单](../../../install/skill-files.txt)，脚本权限为 `0755`，其他文件为 `0644`。修改清单后须重新生成两份[安装器](../../../install/README-CN.md#文件)。本机绑定与发现链接在安装时创建。包外签名覆盖随包 Skill。
+
 签名时为 GPG 和 Pinentry 选择本机可用的 UTF-8 locale，校验和处理仍使用 C locale。打包机使用 `sh`、`tar`、`shasum`、`gpg` 和 `gpgv`。macOS 系统 tar 直接压缩两种格式；使用 GNU tar 的打包机还需 `xz` 和 `gzip`。
 
 脚本不会覆盖已有输出目录。再次制作同版本时，先将旧包另行归档为证据，或指定新的输出路径。签名失败时保留原内层清单和签名，不进入打包；签名成功而压缩失败时，保留有效的新内层签名，不发布半成品包目录。
@@ -245,7 +257,7 @@ macOS 包还会自动生成每片最多 8 MiB 的传输文件（`.part-aa`、`.p
 ./make-sha-asc.sh "$version" "$payload_dir" "$output_dir"
 ```
 
-自定义目录参数前须给出版本。显式输出目录必须位于源码和输入目录之外，父目录须已存在。`--sign-only` 可接受版本和输入目录，不接受输出目录。旧 `scripts/package-release.py` 接口转调 `--package-only`，不会签署程序。只更新随附声明时，可用 `--package-only` 复用已验证的程序和内层签名，再签署新包外清单。
+自定义目录参数前须给出版本。显式输出目录必须位于源码和输入目录之外，父目录须已存在。`--sign-only` 可接受版本和输入目录，不接受输出目录。旧 `scripts/package-release.py` 接口转调 `--package-only`，不会签署程序。仅更新 Skill 或随附声明时，可用 `./make-sha-asc.sh --package-only 0.13.0` 复用已验证的程序和内层签名。重新生成两份平台包与 macOS 分片，再签署新包外清单。
 
 进入输出目录，运行其中生成的签名脚本。它按 `ARCHIVE-SHA256SUMS` 核对两个压缩包，再用发布密钥生成 `ARCHIVE-SHA256SUMS.asc`。若该签名已存在，脚本会停止并保留原文件；旧包外签名仅对应其原始清单。
 
@@ -258,7 +270,9 @@ cd packages-0.13.0
 
 在该标签的 GitHub Release 中同时上传两个平台完整包、`ARCHIVE-SHA256SUMS`、`ARCHIVE-SHA256SUMS.asc` 和 `TAFFISH-RELEASE-KEY.asc`。逐件确认这五个附件可下载且与标签内文件逐字节一致。两端分别从 GitHub 默认来源用 `--verify gpg` 安装，确认日志显示 `GitHub Release`，包外、包内两份清单均通过验签。
 
-签名平台包就位后，在两个平台分别从仓库根目录运行以下命令。第一个脚本在新目录中校验并安装本机平台包，外部测试使用这次安装的程序。
+两份签名平台包就位后，按[冒烟测试的账户与许可要求](#二进制冒烟测试)，在两个平台分别以普通账户从仓库根目录执行以下命令。对于 0.13.0，脚本会核验两个完整包，用 Python 3 检查 macOS 分片的名称、顺序和摘要，并将每片与已验签的 macOS 整包中对应位置的内容逐字节比较。
+
+脚本会在临时目录中安装两次本机平台包。自定义前缀安装为外测提供程序。另一次按个人默认路径安装，核对 Skill 链接、文件内容、执行权限和 MCP 启动脚本。[Skill 测试说明](../../../test/README.md#bundled-skill)
 
 ```sh
 scratch=$(mktemp -d) &&

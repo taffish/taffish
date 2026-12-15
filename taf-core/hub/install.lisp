@@ -502,8 +502,7 @@ exec ~A \"$@\"
               (string-equal value "latest")
               (string= value "*")))
      nil)
-    ((stringp value)
-     (%hub-normalize-version-id value))
+    ((stringp value) value)
     (t
      (%hub-error "install-dependency-string" :value (%hub-repr value)))))
 
@@ -568,7 +567,7 @@ exec ~A \"$@\"
      force-p dry-run-p prompt-p verbose)
   (let* ((query (getf dependency :query))
          (version-id (getf dependency :version-id))
-         (resolved (%hub-resolve-info-target index query version-id "install"))
+         (resolved (%hub-resolve-info-target index query (%hub-version-selector version-id) "install"))
          (record (getf resolved :record))
          (package-name (%hub-install-safe-path-part
                         (getf resolved :package-name)
@@ -606,7 +605,7 @@ exec ~A \"$@\"
              :dry-run-p t))
       (t
        (hub-install :query query
-                    :version-id resolved-version-id
+                    :version-id (%hub-version-selector resolved-version-id)
                     :scope scope
                     :user-home user-home
                     :system-home system-home
@@ -668,8 +667,8 @@ exec ~A \"$@\"
          (resolved-version-id
            (%hub-install-safe-path-part
             (%hub-install-record-version-id record
-                                            (or version-id
-                                                (getf resolved :version-id)))
+                                            (or (getf resolved :version-id)
+                                                version-id))
             "version id"))
          (source-url (%hub-install-source-url record))
          (source-resolution

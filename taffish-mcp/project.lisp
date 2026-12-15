@@ -4,8 +4,6 @@
 ;;;; taffish-mcp / project.lisp
 ;;;; ============================================================
 
-(defparameter *mcp-max-project-help-bytes* 262144)
-(defparameter *mcp-max-project-release-bytes* 262144)
 (defparameter *mcp-max-project-source-bytes* 1048576)
 
 (defun %project-error (kind message &rest pairs)
@@ -44,10 +42,9 @@
                     nil)))))
       (scan start))))
 
-(defun %project-file-component (path label &key (include-p t) max-bytes)
-  (let* ((path-string (and path (han.path:->namestring path)))
-         (file (and path (han.path:file-exists-p path)))
-         (limit (or max-bytes *mcp-max-project-help-bytes*)))
+(defun %project-file-component (path label &key (include-p t) (max-bytes +default-document-bytes+))
+  (let ((path-string (and path (han.path:->namestring path)))
+        (file (and path (han.path:file-exists-p path))))
     (cond
       ((null path)
        (list :available nil
@@ -64,12 +61,8 @@
              :path (han.path:->namestring file)
              :omitted t))
       (t
-       (let* ((text (han.os:load-string file))
-              (bytes (length text))
-              (truncated (> bytes limit))
-              (result-text (if truncated
-                               (subseq text 0 limit)
-                               text)))
+       (multiple-value-bind (result-text bytes truncated)
+           (%capped-utf8-text (han.os:load-string file) max-bytes)
          (list :available t
                :path (han.path:->namestring file)
                :bytes bytes
@@ -83,12 +76,12 @@
        (list :available nil
              :path nil
              :error (%project-error "path-missing"
-                                    "src/main.taf path is unavailable.")))
+                                    "Project main file path is unavailable.")))
       ((null file)
        (list :available nil
              :path (han.path:->namestring path)
              :error (%project-error "file-not-found"
-                                    "src/main.taf does not exist.")))
+                                    "Project main file does not exist.")))
       (t
        (handler-case
            (let* ((source (%ensure-taf-source-size
@@ -205,10 +198,12 @@
           :smoke-source (if smoke "taffish.toml" :null)
           :smoke-executed-by-mcp nil
           :local-check-only t
-          :note "taf check validates smoke metadata and rejects TODO placeholders, but MCP does not run smoke tests or containers.")))
+          :note "taf check validates smoke metadata and rejects TODO placeholders. This inspection does not run smoke tests or start containers.")))
 
 (defun %project-inspect-result (arguments)
-  (let* ((start-dir (%json-string arguments "startDir"))
+  (let* ((help-max-bytes (%document-byte-limit arguments "helpMaxBytes"))
+         (release-max-bytes (%document-byte-limit arguments "releaseMaxBytes"))
+         (start-dir (%json-string arguments "startDir"))
          (root (%find-project-root-soft start-dir))
          (start (%project-start-directory start-dir)))
     (unless root
@@ -224,12 +219,6 @@
            (include-help (%json-bool arguments "includeHelp" t))
            (include-source (%json-bool arguments "includeSource" nil))
            (include-release (%json-bool arguments "includeRelease" t))
-           (help-max-bytes (%json-int arguments
-                                      "helpMaxBytes"
-                                      *mcp-max-project-help-bytes*))
-           (release-max-bytes (%json-int arguments
-                                         "releaseMaxBytes"
-                                         *mcp-max-project-release-bytes*))
            (toml-file (getf paths :toml-file))
            (main-file (getf paths :main-file))
            (help-file (getf paths :help-file))
@@ -246,7 +235,7 @@
                                            *mcp-max-project-source-bytes*)
             :main (%project-main-component main-file)
             :source (%project-file-component main-file
-                                             "src/main.taf"
+                                             "Project main file"
                                              :include-p include-source
                                              :max-bytes
                                              *mcp-max-project-source-bytes*)
@@ -308,6 +297,7 @@
             :artifact-name artifact-name
             :recommended-command artifact-name
             :runtime (%project-runtime-summary project)
+            :main-analysis (%main-analysis main)
             :args args
             :required-args (%app-required-args args)
             :optional-args (%app-optional-args args)

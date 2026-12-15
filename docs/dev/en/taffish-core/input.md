@@ -13,17 +13,19 @@ A TAF program describes "what to do", but actual execution also needs informatio
 
 ## normalize-input-args
 
-`normalize-input-args` accepts a list such as:
+Pass the argument list without the launcher name. The normalizer calls
+`han.args:parse-args-input` with `'("taffish")` as its `add-cmd` prefix.
+Every element supplied by the caller stays in `raw-argv`.
 
 ```lisp
-("command" "--name" "alice")
+(let ((input (taffish.core:normalize-input-args '("--name" "alice"))))
+  (values (han.args:args-input-raw-cmd input)
+          (han.args:args-input-raw-argv input)))
 ```
 
-The first item is treated as command, and later items as argv. Internally the function calls:
-
-```lisp
-han.args:parse-args-input
-```
+The two values are `"taffish"` and `("--name" "alice")`. A leading positional
+argument also stays in `raw-argv`. The caller supplies `:cmd` and `:argv`
+separately in the context for [built-in variables](binder.md).
 
 If the input is not a list, it signals an ordinary `error`.
 

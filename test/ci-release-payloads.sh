@@ -58,6 +58,9 @@ awk -v mac="$mac_archive" -v linux="$linux_archive" '
 ' ARCHIVE-SHA256SUMS
 shasum -a 256 -c ARCHIVE-SHA256SUMS
 
+# Both runners check the actual Gitee transport files against the trusted full archive.
+python3 -I "$root/test/verify-release-parts.py" "$mac_archive"
+
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) platform=darwin-arm64; archive=$mac_archive ;;
   Linux/x86_64) platform=linux-amd64; archive=$linux_archive ;;
@@ -65,6 +68,8 @@ case "$(uname -s)/$(uname -m)" in
 esac
 
 mkdir "$work/home"
+unset TAFFISH_USER_HOME TAFFISH_SYSTEM_HOME TAFFISH_SYSTEM_BIN_DIR TAFFISH_MCP_BIN \
+  TAFFISH_INSTALL_HOME TAFFISH_INSTALL_PREFIX TAFFISH_INSTALL_BIN_DIR
 HOME="$work/home" "$root/install/install-taffish.sh" --user --prefix "$work/installed" \
   --local --accept-runtime-license --version "$version" --verify gpg --config-profile none --no-doctor
 receipt=$work/installed/share/taffish/install-receipt.toml
@@ -73,6 +78,27 @@ grep -Fx 'archive_verification = "gpg"' "$receipt"
 grep -Fx "archive_asset = \"$archive\"" "$receipt"
 grep -Fx "archive_sha256 = \"$(shasum -a 256 "$archive" | awk '{print $1}')\"" "$receipt"
 grep -Fx "version = \"$version\"" "$receipt"
+
+# A prefix-only test would miss both default discovery and launcher binding.
+if [[ $version == 0.13.0 ]]; then
+  [[ ! -e $work/home/.agents && ! -e $work/home/.claude ]]
+  personal="$work/personal home"
+  mkdir "$personal"
+  HOME="$personal" "$root/install/install-taffish.gitee.sh" --user --local \
+    --accept-runtime-license --version "$version" --verify gpg --config-profile none --no-doctor
+  skill=reproducible-bioinformatics
+  managed="$personal/.local/share/taffish/share/skills/$skill"
+  for client in .agents .claude; do
+    entry="$personal/$client/skills/$skill"
+    [[ -L $entry && $entry -ef $managed ]]
+    python3 -I "$root/test/skill/mcp.py" --installed "$entry"
+  done
+  python3 -I "$root/test/skill/helpers.py" --installed "$personal/.agents/skills/$skill"
+  while read -r mode relative; do
+    cmp "$root/skills/$skill/$relative" "$managed/$relative"
+    if [[ $mode == 0755 ]]; then [[ -x $managed/$relative ]]; else [[ ! -x $managed/$relative ]]; fi
+  done < "$root/install/skill-files.txt"
+fi
 
 license_dir=$work/installed/share/taffish/share/licenses
 cmp "$root/LICENSE" "$license_dir/TAFFISH-LICENSE.txt"

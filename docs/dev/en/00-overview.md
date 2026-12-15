@@ -17,7 +17,9 @@ The current repository has two main command entry points and one AI protocol ent
 | `taf` | `taf.cli` | General users, taf-app authors, Hub users | Create projects, check projects, build, run, publish, install, search, and diagnose. |
 | `taffish-mcp` | `taffish.mcp` | MCP-compatible AI clients | Inspect installed App interfaces and Flow steps, validate and compile TAF, preview invocations and review run results. |
 
-MCP execution is off by default. With a [configured runner](taffish-mcp/usage.md), each eligible plan requires separate human approval before it can run in an isolated container.
+The bundled [Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md) guides agents through public Hub lookups and local checks. An agent can use an existing MCP connection or, with permission to use the local shell, start `taffish-mcp` through the Skill. [Check the mode of each connection](taffish-mcp/usage.md) separately.
+
+The default `classic` mode exposes management tools and disables execution. An agent needs permission to make changes. In `execute` mode with a configured runner, each eligible plan requires separate human approval before it can run in an isolated container.
 
 ## Core Path
 
@@ -86,6 +88,8 @@ taffish-mcp
 | --- | --- |
 | `taffish.asd` | Main TAFFISH ASDF system definition; determines load order and module boundaries. |
 | `load-taffish.dev.lisp` | Development load entry point. |
+| [`load-taffish.lisp`](../../../load-taffish.lisp) | Run commands from source or [build executables in `target/`](build-from-source.md#building-into-target). |
+| [`scripts/build-from-source.sh`](../../../scripts/build-from-source.sh) and [`scripts/build-from-source.lisp`](../../../scripts/build-from-source.lisp) | The shell script stages and checks the executables. The Lisp adapter loads the local systems and builds each program. |
 | `vendor/han/` | Built-in base library for cross-platform and common parsing capabilities. |
 | `taffish-i18n/` | Shared human CLI language selection, catalogs, and safe fallback. |
 | `taffish-core/` | TAF language core. |
@@ -93,7 +97,8 @@ taffish-mcp
 | `taf-core/` | Project, Hub, and system capabilities for `taf`. |
 | `taf-cli/` | `taf` command entry point. |
 | `taffish-mcp/` | MCP stdio server for AI clients. |
-| `install/` | Installation scripts for binary distribution. |
+| `skills/reproducible-bioinformatics/` | Agent instructions, references, a handoff template and helper scripts. |
+| `install/` | Platform installers and the [Skill file manifest](../../../install/skill-files.txt) shared by the packager and installer generator. |
 | `completion/` | Shell completion. |
 | `vim-highlight/` | TAF syntax highlighting. |
 

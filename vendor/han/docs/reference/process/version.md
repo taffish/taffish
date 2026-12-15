@@ -22,7 +22,7 @@ Read the version silently.
 
 ```lisp
 (han.process:version nil)
-;; => "0.5.0"
+;; => "0.5.1"
 ```
 
 Check the printed name.

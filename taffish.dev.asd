@@ -3,7 +3,7 @@
   :author "Kaiyuan Han"
   :license "Apache-2.0"
   :version "0.13.0"
-  :depends-on ((:version "han" "0.5.0"))
+  :depends-on ((:version "han" "0.5.1"))
   :serial t
   :components
   (;; -------------------------

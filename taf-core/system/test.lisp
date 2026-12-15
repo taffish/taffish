@@ -991,6 +991,24 @@ url = \"file:///index.json\"
         (check-equal (getf clear-result :cleared-p) t)
         (check-equal (probe-file file) nil)))))
 
+(deftest test-taf-system-history-id-matches-top-level-json-string ()
+  (with-taf-system-temp-dir (user-home)
+    (let* ((compact "{\"id\":\"B\"}")
+           (spaced "{\"meta\":{\"id\":\"A\"}, \"id\" : \"\\u0042\"}")
+           (lines (list compact "{\"id\":\"B\"" spaced
+                        "{\"meta\":{\"id\":\"B\"}}" "{\"id\":7}" "null")))
+      (%taf-system-write-string (taf.core::%history-file :user-home user-home)
+                                (format nil "~{~A~%~}" lines))
+      (flet ((query (id &optional (last 20))
+               (getf (taf.core:system-history :user-home user-home :id id
+                                              :last last :verbose nil)
+                     :lines)))
+        (check-equal lines (query nil))
+        (check-equal (list compact spaced) (query "B"))
+        (check-equal (list spaced) (query "B" 1))
+        (check-equal nil (query "A"))
+        (check-equal nil (query "7"))))))
+
 (deftest test-taf-system-history-human-output-localized-json-invariant ()
   (with-taf-system-temp-dir (user-home)
     (taf.core:system-record-history-event

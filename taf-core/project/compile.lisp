@@ -29,17 +29,41 @@
       (when (and n (> n 0))
         n))))
 
-(defun %first-line (lines)
-  (and (listp lines)
-       (car lines)))
+(defun %probe-command-output (argv limit timeout &key environment allow-stderr)
+  ;; Private fixed CPU and path probes only. The synchronous adapter can
+  ;; stage even empty stdin on disk. Never accept a partial response.
+  (handler-case
+      (let ((r (han.process:run-program-supervised
+                argv :environment-mode (if environment :replace :inherit)
+                :environment environment :input :null :output :pipe :error-output :pipe
+                :max-stdout-bytes limit :max-stderr-bytes 4096 :timeout timeout)))
+        (when (and (eq :completed (han.process:result-reason r))
+                   (eq :exited (han.process:result-state r))
+                   (eql 0 (han.process:result-code r))
+                   (han.process:result-reaped-p r)
+                   (eq :complete (han.process:result-stdout-status r))
+                   (eq :complete (han.process:result-stderr-status r))
+                   (or allow-stderr (zerop (length (han.process:result-stderr r))))
+                   (not (han.process:result-cleanup-error r))
+                   (not (han.process:result-close-error r)))
+          (decode-utf8-octets (han.process:result-stdout r))))
+    (han.host:child-process-error () nil)
+    (han.process:supervision-error (e)
+      ;; A failed wait transfer may leave the caller as the sole owner.
+      (let* ((failure (han.process:result-close-error (han.process:supervision-error-result e)))
+             (token (and (typep failure 'han.host:child-process-error)
+                         (han.host:child-error-token failure))))
+        (when token (han.host:close-child token :defer-on-error t)))
+      nil)
+    (%interface-problem () nil)))
 
 (defun %try-get-cpus-by-command (command)
-  (multiple-value-bind (out err exit-code)
-      (han.os:run-shell-command command :wait t :lines t)
-    (declare (ignore err))
-    (when (and (integerp exit-code)
-               (= exit-code 0))
-      (%parse-positive-integer-or-nil (%first-line out)))))
+  ;; Keep the same shell and PATH lookup as the standalone compiler.
+  ;; Only the three literal commands below are passed to the shell.
+  (let ((out (%probe-command-output (han.host:shell-command-argv command)
+                                    256 5 :allow-stderr t)))
+    (when out
+      (%parse-positive-integer-or-nil (subseq out 0 (position #\Newline out))))))
 
 (defun %get-cpus ()
   (or (%try-get-cpus-by-command "getconf _NPROCESSORS_ONLN")

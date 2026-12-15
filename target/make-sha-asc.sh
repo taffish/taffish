@@ -180,6 +180,26 @@ for file in $resources licenses/SBCL-NOTICES.txt licenses/LISPWORKS-RUNTIME.txt 
         fail "missing or invalid release resource: $file"
     fi
 done
+
+# Stage an exact, shared Skill tree before any signing. Never walk the source
+# directory: an independent installation may contain private local files.
+skill_resources=
+if [ "$version" = 0.13.0 ]; then
+    skill=skills/reproducible-bioinformatics
+    generator=$repo/install/generate-installers.sh
+    [ -f "$generator" ] && [ ! -L "$generator" ] || fail "invalid installer generator"
+    sh "$generator" --print-skill-files > "$work/skill-files"
+    [ -s "$work/skill-files" ] || fail "empty Skill file list"
+    for dir in skills "$skill" "$skill/agents" "$skill/assets" "$skill/references" "$skill/scripts"; do
+        [ -d "$repo/$dir" ] && [ ! -L "$repo/$dir" ] || fail "invalid Skill directory: $dir"
+    done
+    while IFS=' ' read -r permissions relative; do
+        file=$skill/$relative
+        [ -s "$repo/$file" ] || fail "missing or empty Skill file: $file"
+        copy_file "$repo/$file" "$file" "$permissions"
+        skill_resources="$skill_resources $file"
+    done < "$work/skill-files"
+fi
 copy_file "$inputs/$key" "target/$key" 0644
 
 # Pin the same primary key as the installer and authenticate the staged manifest.
@@ -238,7 +258,7 @@ make_archive() (
     set --
     for program in $programs; do set -- "$@" "target/$program-$platform-$version"; done
     set -- "$@" target/SHA256SUMS target/SHA256SUMS.asc "target/$key"
-    for file in $resources; do set -- "$@" "$file"; done
+    for file in $resources $skill_resources; do set -- "$@" "$file"; done
     case "$platform" in
         darwin-arm64) set -- "$@" licenses/SBCL-NOTICES.txt ;;
         linux-amd64)  set -- "$@" licenses/LISPWORKS-RUNTIME.txt ;;

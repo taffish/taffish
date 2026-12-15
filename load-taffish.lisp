@@ -151,11 +151,27 @@ Examples:
   (%print-load-taffish-help)
   (%load-taffish-quit 0))
 
-#+(or ccl ecl)
 (defparameter *taffish-source-builder*
   (merge-pathnames "scripts/build-from-source.sh" *load-truename*))
 
-#+(or ccl ecl)
+#+lispworks
+(defun %lispworks-program-for-compile ()
+  ;; Resolve the running image before loading Han or any application code.
+  (or (uiop:getenvp "LISPWORKS")
+      (loop for path in (list (first *load-taffish-argv*)
+                              (ignore-errors (lispworks:lisp-image-name)))
+            for file = (and path (ignore-errors (uiop:file-exists-p path)))
+            when file return (uiop:native-namestring file))
+      "lispworks"))
+
+(defun %source-compiler ()
+  #+sbcl (or (and sb-ext:*runtime-pathname*
+                  (uiop:native-namestring sb-ext:*runtime-pathname*))
+             "sbcl")
+  #+lispworks (%lispworks-program-for-compile)
+  #+ccl (first ccl:*command-line-argument-list*)
+  #+ecl (ext:argv 0))
+
 (defun %dispatch-source-build (option)
   (let ((program (cdr (assoc option '(("--compile" . "all")
                                       ("--compile-taf" . "taf")
@@ -167,15 +183,14 @@ Examples:
       (multiple-value-bind (out err status)
           (uiop:run-program
            (list "/bin/sh" (uiop:native-namestring *taffish-source-builder*)
-                 #+ccl "ccl" #+ecl "ecl" "--target" program
-                 #+ccl (first ccl:*command-line-argument-list*) #+ecl (ext:argv 0))
+                 #+sbcl "sbcl" #+lispworks "lispworks" #+ccl "ccl" #+ecl "ecl"
+                 "--target" program (%source-compiler))
            :output :interactive :error-output :interactive :ignore-error-status t)
         (declare (ignore out err))
         (%load-taffish-quit status)))))
 
 ;; The adapter owns the build's ASDF cache. Dispatch before loading TAFFISH
 ;; into this launcher so the sources are only compiled by the selected builder.
-#+(or ccl ecl)
 (%dispatch-source-build *load-taffish-dispatch-option*)
 
 (%load-taffish-system
@@ -183,202 +198,15 @@ Examples:
                  '("--taffish" "--taf" "--taffish-mcp" "--mcp")
                  :test #'string-equal))
 
-#+lispworks
-(defun %lispworks-taffish-delivery-main ()
-  (han.host:prepare-runtime-io)
-  (taffish.cli:main))
-
-#+lispworks
-(defun %lispworks-taf-delivery-main ()
-  (han.host:prepare-runtime-io)
-  (taf.cli::%standalone-main))
-
-#+lispworks
-(defun %lispworks-taffish-mcp-delivery-main ()
-  (han.host:prepare-runtime-io)
-  (taffish.mcp:main))
-
-(defun %make-taffish-bin ()
-  (let ((file (han.path:join-path
-               (han.path:parent-directory-pathname *load-truename*)
-               "target" "taffish")))
-    (ensure-directories-exist file)
-    #+sbcl
-    (progn
-      (format t "[SBCL] Compiling TAFFISH -> ~A~%" file)
-      (save-lisp-and-die file :save-runtime-options "--end-toplevel-options"
-                              :executable t :purify t
-                              :toplevel #'taffish.cli:main))
-    #+lispworks
-    (progn
-      (format t "[LispWorks] Delivering TAFFISH -> ~A~%" file)
-      (compile '%lispworks-taffish-delivery-main)
-      (deliver '%lispworks-taffish-delivery-main
-               (han.path:->namestring file) 5))
-    #-(or sbcl lispworks)
-    (error "[TAFFISH] <COMPILE ERROR> Now only support SBCL and LispWorks!")))
-
-(defun %make-taf-bin ()
-  (let ((file (han.path:join-path
-               (han.path:parent-directory-pathname *load-truename*)
-               "target" "taf")))
-    (ensure-directories-exist file)
-    #+sbcl
-    (progn
-      (format t "[SBCL] Compiling TAF -> ~A~%" file)
-      (save-lisp-and-die file :save-runtime-options "--end-toplevel-options"
-                              :executable t :purify t
-                              :toplevel #'taf.cli::%standalone-main))
-    #+lispworks
-    (progn
-      (format t "[LispWorks] Delivering TAF -> ~A~%" file)
-      (compile '%lispworks-taf-delivery-main)
-      (deliver '%lispworks-taf-delivery-main
-               (han.path:->namestring file) 5))
-    #-(or sbcl lispworks)
-    (error "[TAFFISH] <COMPILE ERROR> Now only support SBCL and LispWorks!")))
-
-(defun %make-taffish-mcp-bin ()
-  (let ((file (han.path:join-path
-               (han.path:parent-directory-pathname *load-truename*)
-               "target" "taffish-mcp")))
-    (ensure-directories-exist file)
-    #+sbcl
-    (progn
-      (format t "[SBCL] Compiling TAFFISH-MCP -> ~A~%" file)
-      (save-lisp-and-die file :save-runtime-options "--end-toplevel-options"
-                              :executable t :purify t
-                              :toplevel #'taffish.mcp:main))
-    #+lispworks
-    (progn
-      (format t "[LispWorks] Delivering TAFFISH-MCP -> ~A~%" file)
-      (compile '%lispworks-taffish-mcp-delivery-main)
-      (deliver '%lispworks-taffish-mcp-delivery-main
-               (han.path:->namestring file) 5))
-    #-(or sbcl lispworks)
-    (error "[TAFFISH] <COMPILE ERROR> Now only support SBCL and LispWorks!")))
-
-#+sbcl
-(defun %sbcl-program-for-compile ()
-  (or (ignore-errors
-        (and sb-ext:*runtime-pathname*
-             (namestring sb-ext:*runtime-pathname*)))
-      (han.os:find-executable "sbcl")
-      (error "[TAFFISH] can't find SBCL executable for multi-binary compile.")))
-
-#+sbcl
-(defun %run-sbcl-single-compile (option)
-  (let ((sbcl (%sbcl-program-for-compile))
-        (loader (han.path:->namestring *load-truename*)))
-    (format t "[SBCL] Starting child compiler: ~A~%" option)
-    (finish-output)
-    (multiple-value-bind (out err code)
-        (han.host:run-program-sync
-         (list sbcl
-               "--noinform"
-               "--disable-debugger"
-               "--non-interactive"
-               "--load" loader
-               option)
-         :output t
-         :error-output t
-         :ignore-error-status t)
-      (declare (ignore out err))
-      (unless (and (integerp code) (= code 0))
-        (error "[TAFFISH] child compiler failed for ~A with exit code ~A."
-               option code)))))
-
-#+lispworks
-(defun %normalize-executable-candidate (candidate)
-  (when (and candidate
-             (stringp candidate)
-             (> (length candidate) 0))
-    (or (ignore-errors
-          (let ((found (han.host:file-exists-p candidate)))
-            (when found
-              (namestring found))))
-        (han.os:find-executable candidate))))
-
-#+lispworks
-(defun %lispworks-program-from-argv ()
-  (let ((argv0 (first *load-taffish-argv*)))
-    (%normalize-executable-candidate argv0)))
-
-#+lispworks
-(defun %lispworks-program-from-image ()
-  (let ((image (ignore-errors (lispworks:lisp-image-name))))
-    (%normalize-executable-candidate image)))
-
-#+lispworks
-(defun %lispworks-program-for-compile ()
-  (or (%normalize-executable-candidate (han.host:getenv "LISPWORKS"))
-      (%lispworks-program-from-argv)
-      (%lispworks-program-from-image)
-      (han.os:find-executable "lispworks")
-      (error "[TAFFISH] can't find LispWorks executable for multi-binary compile. Set LISPWORKS=/path/to/lispworks.")))
-
-#+lispworks
-(defun %run-lispworks-single-compile (option)
-  (let ((lispworks (%lispworks-program-for-compile))
-        (loader (han.path:->namestring *load-truename*)))
-    (format t "[LispWorks] Starting child delivery: ~A~%" option)
-    (finish-output)
-    (multiple-value-bind (out err code)
-        (han.host:run-program-sync
-         (list lispworks
-               "-build" loader
-               option)
-         :output t
-         :error-output t
-         :ignore-error-status t)
-      (declare (ignore out err))
-      (unless (and (integerp code) (= code 0))
-        (error "[TAFFISH] child delivery failed for ~A with exit code ~A."
-               option code)))))
-
-(defun %make-taffish-bins ()
-  #+sbcl
-  (progn
-    ;; SBCL's SAVE-LISP-AND-DIE exits the current image, so compile each
-    ;; executable in a fresh child process.
-    (%run-sbcl-single-compile "--compile-taffish")
-    (%run-sbcl-single-compile "--compile-taf")
-    (%run-sbcl-single-compile "--compile-taffish-mcp")
-    (format t "[SBCL] Built target/taffish, target/taf and target/taffish-mcp.~%"))
-  #+lispworks
-  (progn
-    ;; LispWorks DELIVER may terminate the current image, so compile each
-    ;; executable in a fresh child process, mirroring the SBCL strategy.
-    (%run-lispworks-single-compile "--compile-taffish")
-    (%run-lispworks-single-compile "--compile-taf")
-    (%run-lispworks-single-compile "--compile-taffish-mcp")
-    (format t "[LispWorks] Delivered target/taffish, target/taf and target/taffish-mcp.~%"))
-  #-(or sbcl lispworks)
-  (error "[TAFFISH] <COMPILE ERROR> Now only support SBCL and LispWorks!"))
-
 (defun main (&optional (argv *load-taffish-argv*))
   (multiple-value-bind (dispatch-option dispatch-args)
       (%split-at-load-taffish-dispatch-option argv)
-    #+(or ccl ecl)
     (%dispatch-source-build dispatch-option)
     (cond
       ((null dispatch-option)
        nil)
       ((%load-taffish-help-option-p dispatch-option)
        (%print-load-taffish-help)
-       (han.host:quit 0))
-      ((string-equal dispatch-option "--compile")
-       (%make-taffish-bins)
-       (han.host:quit 0))
-      ((string-equal dispatch-option "--compile-taffish")
-       (%make-taffish-bin)
-       (han.host:quit 0))
-      ((string-equal dispatch-option "--compile-taf")
-       (%make-taf-bin)
-       (han.host:quit 0))
-      ((or (string-equal dispatch-option "--compile-taffish-mcp")
-           (string-equal dispatch-option "--compile-mcp"))
-       (%make-taffish-mcp-bin)
        (han.host:quit 0))
       ((string-equal dispatch-option "--taffish")
        ;; taffish.cli keeps argv[0] as command name for $0-like context.

@@ -1,0 +1,40 @@
+# Inspect an installed App
+
+Use [MCP](mcp.md) for structured lookups. With CLI access alone, use the [installed snapshot and release help](local.md), stating which checks remain unavailable.
+
+## Keep evidence with its release
+
+For a combined question, use one line per exact package version and scope. Report only the requested facts. Cite the returned field or file for each one.
+
+| Question | Evidence | Limit |
+| --- | --- | --- |
+| Does this snapshot describe the options? | Exact Hub version's `status`, `lookup` or matching guide | `missing` concerns this description. Check publication separately. |
+| Is it installed here? | `taffish_locate_app` or `taf which` with matching `version_id` and launcher evidence | A generic error leaves installation unknown. An explicit not-installed result applies only to that pin and scope. |
+| Can I query the installed options? | `taffish_get_app_interface` for the same pin and scope | `unavailable` with `reason=missing` means the local interface is missing. The launcher may still be installed. |
+
+For both MCP lookups prefer the returned `artifact_name` or `appRef` as `target` and omit `version`. Otherwise pass the package and a selector such as `{"target":"pkg","version":"1.2.3-r1","scope":"user"}`. The selector strips one leading lowercase `v`. For ID `v1.2.3-r1` send `vv1.2.3-r1`. Sending `v1.2.3-r1` selects `1.2.3-r1`. Preserve uppercase `V`.
+
+Check the returned `version_id` or `app.version` against the original ID. On conflict check the machine, scope and selector. Never substitute another version. Do not repeat a completed lookup or invent absent fields such as `ok`.
+
+## Resolve the exact interface
+
+1. Call `taffish_get_app_interface` with `target` and the same scope. Resolve multiple matches using the project or receipt. Confirm the returned App and keep the same selectors on follow-ups.
+2. When coming from the [Hub](hub.md), compare the installed origin and launcher where available. Match local `commit` to `source_commit`, then `profile`, `revision` and local `interfaceSha256` to the public `sha256`. Even the same source commit can have another description. Report missing or conflicting evidence. Keep local facts separate and drop public assumptions before planning.
+3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256`. Never construct local identifiers, digests or approval state from web pages.
+4. Check `reason`. For `inspection-failed`, report which check is blocked and preserve any independent launcher evidence. Ask for a permitted check on the intended host. Never infer absence or damage from a probe failure. For missing descriptions try `taffish_summarize_app_usage` or pinned public help, checking truncation and version. Stop on unresolved identity. Do not refresh or repair during lookup.
+
+## Limit and continue
+
+Start with the overview. On follow-ups prefer a focused `query`, entry or parameter over a large listing. The default list limit is 10, maximum 30. For a small list, a fresh query with a larger limit may suffice.
+
+For `help-v1` pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Return `nextOffset` as `offset`, `nextCursor` as `cursor`, and the matching `interfaceSha256` and `queryId`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
+
+After EOF, an expired cursor or changed evidence, discard `queryId`, `cursor` and `offset`. Start a fresh, narrower query. If the host cannot keep the connection or verify a split response, use matching release help and report the limitation. Never claim full coverage from a partial page.
+
+## Check an invocation
+
+Use `taffish_plan_invocation` with `kind=app`, the returned `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by declared input IDs. Omit unspecified inputs, retain types including `0` and `false`, and separate files from stdin and stdout from file writes. Examples are not defaults. Preserve argument boundaries.
+
+Inspect the outer status, diagnostics and assessment for missing resources, conditions and overwrite risks. A hypothetical `context`, even empty, limits a call to preview. Omit it when making no assumptions. Stop on unresolved inputs or a rejected plan.
+
+Never prequote typed `values`. For an explicit [wrapper preview](workflows.md#wrapper-arguments-and-mounts), `taffish_compile_app_invocation` needs an indexed App and installed source. Supply `target` and the actual post-shell string array as `args`. Keep literal characters. Omit terminal syntax quotes and launcher controls such as `--compile`. Compilation checks TAF binding only. Upstream option validity remains unknown. Never bypass a failed plan.

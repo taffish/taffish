@@ -1,6 +1,29 @@
 # Use AI to inspect, author and run TAFFISH
 
+## Use the bundled Skill without client setup
+
+The [Reproducible Bioinformatics Skill](../../../../skills/reproducible-bioinformatics/SKILL.md) helps a compatible assistant choose tools, compare results and [record what others need to repeat the work](../../../../skills/reproducible-bioinformatics/assets/handoff.md). Once the assistant has the Skill, it can use public documentation or records you supply without a local TAFFISH installation or MCP registration.
+
+- **Public documentation.** “Use only the Hub. How do I specify the output directory for FastQC 0.12.1-r1? Cite the source for that release.”
+- **Local installation.** “Check my personal and shared installations for that version. Report where you found it without running FastQC.”
+
+**Find the Skill.** Standard 0.13.0 installations create [personal or shared links](../../../../install/README.md#agent-skill) by default. On the machine where your assistant runs, refresh the Skill list or restart the client. Check the path it selects, especially if more than one copy appears. The installer leaves the client's native MCP settings unchanged.
+
+For a standalone copy, use your client's Skill import process with the [complete `reproducible-bioinformatics` directory](../../../../skills/reproducible-bioinformatics/). Keep the scripts and reference files alongside `SKILL.md`. The TAFFISH installer leaves independent copies unchanged.
+
+**Check local evidence.** With permission, the assistant can query an existing MCP connection or the [local CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations). With shell access it can also use [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) to start `taffish-mcp` over stdio without registration. The script takes no arguments and passes messages through unchanged.
+
+**Check each connection.** The Skill launcher inherits `TAFFISH_MCP_MODE` from its environment. A separately registered service may use a different mode. The 0.13.0 default, `classic`, allows management changes and disables execution. An assistant can use that connection for queries alone. It needs permission before making changes and must never switch modes or approve a plan on your behalf.
+
+[Check the server](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection) with `taffish_get_version` and `tools/list` before use and after any rollback. If you require a **read-only connection**, confirm `mode=readonly`, `execution_enabled=false` and a matching tool list. Older servers such as 0.12.0 may omit the mode and still expose management tools. If you cannot confirm the requested mode, stop using that connection.
+
+The launcher uses a trusted absolute `TAFFISH_MCP_BIN` override first, then the installed binding in `<TAFFISH_HOME>/share/skills/.taffish-local`. A standalone copy searches absolute `PATH` entries. If an override or binding is invalid, fix it before retrying.
+
+Even on a shared installation the server runs as the caller. App lookups default to `scope: "user"`. Check `scope: "system"` separately for shared Apps. A Hub listing alone cannot confirm a local installation.
+
 ## Connect in read-only mode first
+
+To require a read-only connection through the Skill, set `TAFFISH_MCP_MODE=readonly` in the environment that launches the script. The example below configures a separate native client connection.
 
 Choose a client that supports local MCP over stdio. Use the absolute path to your installed `taffish-mcp` executable with no arguments. Start it in the project directory. Here is an example for clients that use `mcpServers`. Replace the path and reconnect.
 
@@ -16,7 +39,7 @@ Choose a client that supports local MCP over stdio. Use the absolute path to you
 }
 ```
 
-Ask the client to call `taffish_get_version`, `taffish_check_environment` and `taffish_get_config_paths` to check the actual mode, installation scope and backend. Keep credentials out of parameters. Read-only tools can still read local information. Use an appropriate OS account. See [installation, upgrades and runtime terms](../../../../install/README.md).
+On this connection, use `taffish_get_version` and `tools/list` to [verify read-only access](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection). Then call `taffish_check_environment` and `taffish_get_config_paths` to check the backend and installation scope. Keep credentials out of parameters. Read-only tools can still read local information. Use an appropriate OS account. See [installation, upgrades and runtime terms](../../../../install/README.md).
 
 | Mode | Permissions |
 | --- | --- |
@@ -34,13 +57,29 @@ The launch environment selects the mode. Unknown values fall back to read-only. 
    | --- | --- |
    | Find options, defaults and constraints | Call `taffish_get_app_interface` with `target`. Confirm `scope` and the full version including `-rN`. Keep `target` on follow-ups. Select the returned `entry` ID, then a `scenario` key or `parameter` ID. |
    | Check a combination | Use `taffish_plan_invocation` with `kind=app`, `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by input ID. Preserve JSON types, including `0` and `false`. Omit unspecified inputs. |
-   | Read wrapper help when the interface is missing | Try `taffish_summarize_app_usage`. Report missing evidence. Never invent an ID, digest or flag. |
+   | Read wrapper help when the interface is missing | Try `taffish_summarize_app_usage` with `target`. It needs a matching local Index entry. Report any gaps. Never invent an ID, digest or flag. |
    | Preview the wrapper for exact arguments | Pass `target` and the original string array as `args` to `taffish_compile_app_invocation`. This needs a local Index entry and installed source. Compilation checks TAF binding. Whether the underlying tool accepts those options remains unknown. |
+
+   The installed interface lookup works without writable temporary storage.
+   A result of `not-installed` applies to the requested version and scope.
+   If the lookup reports `inspection-failed`, keep any independent launcher evidence,
+   check scope and read access, and confirm that the host permits local probes.
+   Resolve the inspection problem before deciding whether to install or repair the App.
+
+   Use the same `scope` and version for location, interface, summary and wrapper preview.
+   Prefer the exact `artifact_name` returned by `taffish_locate_app` as `target` and omit
+   `version`. With a package name, include the packaging revision in `version`.
+   For ID `v1.2.3-r1` use the [full tag](../../../standards/en/mcp-interface-spec.md#reading-app-and-project-summaries)
+   `vv1.2.3-r1`. Verify the returned `version_id` or `app.version` before continuing.
+
+   Check `trust.source_commit_verified` before citing a source commit for that installation.
+   If `main_analysis.status` is not `complete`, read its message. An empty argument list
+   then tells you nothing about required inputs.
 
    Follow [pagination rules](README.md#installed-app-interfaces) for long descriptions. Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
 
 2. **One-off script**. Open the `reference` topic with `taffish_get_help`. Look up `language`, `arguments` or `shell` as needed. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
-3. **Reusable Flow**. Start with `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Use the project directory as `startDir` to check, build the command and check again. Pin dependencies and complete help and interface files. Use a separate `execute` session to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
+3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` session to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
 
 ```text
 <taffish>
@@ -51,7 +90,18 @@ cat 'demo reads.txt' > summary.txt
 {"kind":"file","path":"demo.taf","inputs":["demo reads.txt"],"outputs":["summary.txt"]}
 ```
 
-File and project `args` take an array of strings. Set `stdin` to a file in `inputs` or omit it for EOF. Protocol input is never passed through. If an older installation lacks a description, obtain authorization for `taf update` and `taf install APP VERSION --repair`. In `classic` mode, `taffish_update_index` updates only the index by default. Opt into catalog sync with `syncInterfaceCatalog: true` and inspect `interface_catalog.status` separately. Repair and publication stay in the CLI.
+File and project `args` take an array of strings. Set `stdin` to a file in `inputs` or omit it for EOF. Protocol input is never passed through.
+
+## Missing App descriptions
+
+Confirm the installed version (including `-rN`) and scope. If the lookup reports `inspection-failed`, check access and retry. A `missing` description on an installed App is a separate case. With permission, use the same scope for the update and repair below. Add `--dry-run` to the repair command to preview the changes.
+
+| Installation | Update | Repair the installed version |
+| --- | --- | --- |
+| User | `taf update` | `taf install APP VERSION --repair` |
+| System | `taf update --system` | `taf install --system APP VERSION --repair` |
+
+In `classic` mode, `taffish_update_index` updates only the Index by default. To sync the catalog too, set `syncInterfaceCatalog: true` with the matching `scope` and inspect `interface_catalog.status` separately. Repair and publication stay in the CLI.
 
 ## Inspect a Flow without running it
 
@@ -71,6 +121,11 @@ The runner ships inside `taffish-mcp`. Set `TAFFISH_MCP_RUNNER` to the absolute 
 Verify the executable with `test -x "$TAFFISH_MCP_RUNNER"`. Check that the default engine is local. Docker must use a local Unix socket. Leave `DOCKER_HOST`, `DOCKER_CONTEXT`, `CONTAINER_HOST` and `CONTAINER_CONNECTION` unset or empty in the MCP process, even for local overrides.
 
 Create a new private state directory outside the workspace. Set the following variables in the client launch environment. Replace the example paths, use a canonical absolute state path and supply the full local image ID. The image must provide `/bin/sh`, `ln`, `wc` and `cat`. Use an operator-controlled image, engine and PATH.
+
+The runner rejects images with nonempty `Config.Volumes`. If the plan declares
+an image reference, it must resolve locally to the ID in `TAFFISH_MCP_IMAGE`,
+and `Config.Entrypoint` must be empty or unset. Without a reference, the runner
+selects the configured ID directly. In both cases it starts `/bin/sh`.
 
 ```sh
 export TAFFISH_MCP_MODE=execute
@@ -95,4 +150,4 @@ Only `help-v1` App entries with `dispatch=program` can proceed to execution revi
 
 Each state directory permits one active run. Execution uses a fresh `/work` with a single image or simple shell body, networking disabled, no pull, no host project or home mount and read-only input copies. Limits are 60 seconds, 1 CPU, 512 MiB RAM, 64 processes and a 64 MiB working directory. Declare up to 32 flat, non-hidden ASCII filenames, unique ignoring case. Each input may use 8 MiB, all inputs 32 MiB, and returned output and diagnostics share 8 MiB including framing. Directory trees, arbitrary mounts, nested containers, dynamic multi-file collection and Apptainer execution remain outside this runner. Existing CLI semantics are unchanged.
 
-See the [interface contract](../../../standards/en/mcp-interface-spec.md), [developer notes](README.md) and [optional agent guide](../../../../skills/taffish/SKILL.md).
+See the [interface contract](../../../standards/en/mcp-interface-spec.md), [developer notes](README.md) and the optional [Reproducible Bioinformatics skill](../../../../skills/reproducible-bioinformatics/SKILL.md) by TAFFISH.

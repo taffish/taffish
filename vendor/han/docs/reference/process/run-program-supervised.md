@@ -23,6 +23,8 @@ TIMEOUT in seconds starts after launch. Its default `nil` has no running deadlin
 
 On a partial result, also inspect [`result-close-error`](result-close-error.md). A later failed handoff can carry the only token for completing the wait.
 
+On x86-64 Linux, failure to prepare the embedded launcher signals a child error with operation `:launcher`. A missing executable or directory reports `:spawn`. A successfully started program that exits 127 returns a result with `result-code` 127. [Runtime requirements](../../upgrade-0.5.md)
+
 ## Examples
 
 Read a bounded binary result.

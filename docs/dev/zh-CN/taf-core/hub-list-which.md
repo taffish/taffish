@@ -1,77 +1,67 @@
 # hub/list、which
 
-`hub/list.lisp` 负责列出本地已安装 app 或 index 中的 app。`hub/which.lisp` 负责定位某个本地安装的具体文件。
+`hub/list.lisp` 列出本地已安装的 App 或缓存索引中的 App。`hub/which.lisp` 定位某次安装对应的文件。
 
 ## hub/list
 
-`hub-list` 有两种 mode：
+`hub-list` 支持两种模式。
 
-| mode | 含义 |
+| 模式 | 含义 |
 | --- | --- |
-| `:local` / `:installed` | 列出本地已安装 app。 |
-| `:online` / `:index` | 列出本地 index 中的 app。 |
+| `:local` / `:installed` | 列出本地已安装的 App。 |
+| `:online` / `:index` | 列出缓存索引中的 App。 |
 
-它支持 scope、limit、JSON 输出。
+命令行默认使用 `taf list --local --user`。两种模式都支持 `--system`、
+`--limit` 和 `--json`。
 
 ## local list
 
-local list 通过扫描：
+`taf list --local` 扫描所选 home 下的 `apps/*/*/install.json`。结果按包名排序，
+同一个包的较新版本排在前面。JSON 输出中的每条记录包含以下字段。
 
-```text
-apps/*/*/install.json
-```
-
-读取 install metadata，输出：
-
-1. package name。
-2. version id。
-3. artifact name。
-4. command name。
-5. launcher file。
-6. bin dir。
-7. command file。
-8. install root。
-9. source dir。
-10. metadata file。
-11. repository/source/ref/commit。
-12. origin kind/value/display。
-13. installed_at。
-14. 文件存在状态。
-
-local items 按 package name 排序，同一 package 下新版本优先。
+| 分组 | 字段 |
+| --- | --- |
+| 标识 | `name`、`version_id`、`kind`、`artifact_name`、`command_name` |
+| 路径 | `launcher_file`、`bin_dir`、`command_file`、`install_root`、`source_dir`、`metadata_file` |
+| 来源 | `repository_url`、`source_ref`、`source_commit`、`origin_kind`、`origin`、`origin_display` |
+| 安装情况 | `installed_at`、`launcher_exists`、`install_root_exists`、`metadata_exists` |
 
 ## online list
 
-online list 读取 `index/current.json` 的 packages，并展示每个 package 的 latest record：
+`taf list --online --json` 读取所选 home 下的本地索引缓存 `index/current.json`。
+如需刷新，在同一范围运行 `taf update`。每个包对应一条记录，按 `name` 排序。
 
-1. name。
-2. latest version id。
-3. versions。
-4. kind。
-5. command name。
-6. repository URL。
-7. container image。
+- `versions` 按降序列出版本 ID。`latest_version_id` 来自索引的 `latest` 字段。
+  [索引推荐的版本](../../../standards/zh-CN/hub-index-spec.md#package-entry)
+  可以与列表首项不同。没有推荐版本时，该字段为 `null`。
+- `kind`、`command_name`、`repository_url` 和 `container_image` 优先取自推荐版本的记录。
+  找不到推荐记录时，若列表非空，就取首项的记录。命令和仓库 URL 也可以来自包级记录。
+
+上述回退仅用于展示。当 `latest_version_id` 为 `null` 时，按包名使用 `taf info`
+和 `taf install` 需要显式指定版本。从 `versions` 选取一个 ID，例如
+`taf info my-tool 0.1.0-r1` 和 `taf install --dry-run my-tool 0.1.0-r1`。
 
 ## JSON schema
 
-`hub-list` JSON 输出 schema：
+`hub-list` 的 JSON 输出使用以下模式标识。
 
 ```text
 taffish.list/v1
 ```
 
-这适合后续脚本、GUI 或 hub 管理工具消费。
+`total` 表示不受 `--limit` 限制的匹配总数，`shown` 表示 `items` 实际返回的记录数。
 
 ## hub/which
 
-`hub-which` 用于定位本地安装：
+`hub-which` 查找一条安装记录，读取源码和安装来源信息，并检查启动器、命令文件、
+安装根目录、源码目录和元数据文件是否存在。`bin_in_path` 表示 `bin_dir` 是否在
+`PATH` 中。可用 `command -v` 确认 shell 选中了哪个启动器。
 
-1. 找到匹配的 install entry。
-2. 读取 command file、repository、source ref、source commit 和 origin。
-3. 检查 launcher、command、install root、source dir、metadata 是否存在。
-4. 检查 bin 是否在 PATH。
+首次查找未命中时，`taf which` 会用与 App 参数描述查询相同的只读检查复核安装记录。
+只有检查完成后，才能确认所选范围内未安装该版本。若提示安装记录异常，请检查安装收据。
+若提示 `inspection-failed`，请核对安装范围和读取权限后重试。不能仅凭检查未完成就启动修复。
 
-JSON 输出 schema：
+查询成功时，JSON 输出使用以下模式标识。
 
 ```text
 taffish.which/v1
@@ -79,19 +69,18 @@ taffish.which/v1
 
 ## which 匹配规则
 
-`which` 复用 uninstall 的匹配逻辑，可以按：
+`taf which` 和 `taf uninstall` 都可以按包名、带版本的产物名或不带版本的命令名匹配。
+有多个版本匹配时，可指定版本 ID，例如 `taf which --json my-tool 0.1.0-r1`，
+也可以直接使用完整产物名，例如 `taf which --json taf-my-tool-v0.1.0-r1`。
 
-1. package name。
-2. artifact name。
-3. command base。
-
-如果多版本匹配，需要指定 version-id。
+版本作为单独参数传入时，CLI 会将开头的一个小写 `v` 视为标签前缀并去掉。
+若版本 ID 本身是 `v0.1.0-r1`，应传入 `vv0.1.0-r1`，以保留版本 ID 的首字母。
 
 ## 修改指南
 
-修改 list/which 时要检查：
+修改 list/which 时应核对以下事项。
 
-1. install metadata 字段是否变化。
+1. 安装元数据字段是否变化。
 2. JSON schema 是否需要升级。
-3. 多版本排序是否和 install alias 逻辑一致。
-4. PATH 检查是否和 system/home 中的 bin 规则一致。
+3. 多版本排序是否和安装时选择别名的逻辑一致。
+4. PATH 检查是否和 system/home 中的命令目录规则一致。

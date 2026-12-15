@@ -4,13 +4,17 @@ This page defines the persistent format of TAFFISH history and the wrapper write
 
 ## File Location
 
-The history file is located under user home:
+By default, native `taf` events and events from generated command wrappers
+go to the same file under the active user home, even for system-installed Apps.
 
 ```text
 <user-home>/logs/history.jsonl
 ```
 
-History currently always writes to user home, not system home. Environment variables or wrapper internals may adjust the concrete file path.
+Set `TAF_HISTORY_FILE` to a nonempty file path to redirect wrapper events.
+Native `taf` events and `taf history` still use the default file. In particular,
+`taf history --path` prints the default path and `taf history --clear` only
+clears that file.
 
 ## File Format
 
@@ -28,6 +32,10 @@ that lock. `taf history --clear` uses the same lock and leaves the lock file in 
 The lock covers only history I/O. Commands can run concurrently. After five seconds of
 contention the writer skips its event and the tool keeps its own exit code. Configure processes
 sharing history to use the same history path on a filesystem that supports advisory locks.
+
+Before [upgrading](../../../install/README.md#upgrade-and-removal), stop all writers
+sharing each file, including background writers. Check each actual path and its adjacent
+lock file. For example, `/data/team.jsonl` uses `/data/team.jsonl.lock`.
 
 ## Time And ID
 
@@ -110,7 +118,7 @@ The wrapper recognizes:
 | --- | --- |
 | `TAF_HISTORY_MODE` | `async`, `sync`, `off`, or `0`. Defaults to `async`. |
 | `TAFFISH_USER_HOME` | Default history home. |
-| `TAF_HISTORY_FILE` | Overrides the concrete history file path. |
+| `TAF_HISTORY_FILE` | Overrides the wrapper's output path. An empty value selects the default. |
 
 In `async` mode, the background writer detaches from the caller's standard streams.
 Even while the writer waits for the history lock, a caller capturing stdout and stderr
@@ -123,11 +131,13 @@ the wrapper exits. Use `sync` to wait for the write attempt before exit.
 
 1. Printing the history file path.
 2. Reading the last N lines.
-3. Filtering by id.
+3. Matching the top-level JSON string `id` before applying `--last`. Invalid lines are skipped during filtering, and `--json` preserves each matching line.
 4. Outputting raw JSONL.
 5. Clearing the history file.
 
-The current reader extracts summary fields with lightweight string logic, so the history format should remain simple. If future implementations switch to strict JSON parsing, they should remain compatible with existing JSONL.
+The human-readable summary still uses simple string matching. For reformatted records,
+use `--json` to inspect the original lines. The `--id` filter parses JSON and handles
+whitespace and escaped characters in IDs.
 
 ## Compatibility Requirements
 

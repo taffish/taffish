@@ -9,7 +9,7 @@ This directory records APIs that can be called relatively stably by other TAFFIS
 | Stable | Recommended for current use and should remain compatible in the short term. |
 | Semi-stable | Exported or used in multiple places, but may change as the architecture evolves. |
 | Reserved | Exported or reserved, but not currently recommended for use. |
-| Internal | `%`-prefixed or unexported functions; not an API commitment. |
+| Internal | Private implementation and adapters exported for coordination between TAFFISH modules. No external compatibility guarantee. |
 
 ## Important Rules
 

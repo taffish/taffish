@@ -20,7 +20,7 @@ Returns this package’s version as a string. When `stream` is non-nil it also w
 
 ```lisp
 (han.source:version nil)
-;; => "0.5.0"
+;; => "0.5.1"
 ```
 
 **Capture the formatted version line as well as the bare value**

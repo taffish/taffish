@@ -9,10 +9,11 @@ MODE='write'
 usage() {
     cat <<'EOF'
 Usage:
-  generate-installers.sh [--check]
+  generate-installers.sh [--check | --print-skill-files]
 
 Render the standalone GitHub and Gitee TAFFISH installers from the canonical
 template. --check exits nonzero when tracked installers are out of date.
+--print-skill-files validates and prints the package builder's resource list.
 EOF
 }
 
@@ -20,6 +21,28 @@ die() {
     printf '%s\n' "[TAFFISH-INSTALL-GENERATOR-ERROR] $*" >&2
     exit 1
 }
+
+# Embed only simple relative names. The release builder uses this same parser.
+skill_files() {
+    list=$SCRIPT_DIR/skill-files.txt
+    [ -f "$list" ] && [ ! -L "$list" ] || die "expected a regular file: $list"
+    LC_ALL=C awk '
+        !/^0644 (SKILL[.]md|agents\/openai[.]yaml|(assets|references)\/[a-z0-9-]+[.]md)$/ &&
+        !/^0755 scripts\/[a-z0-9-]+[.]sh$/ {bad=1; exit}
+        seen[$2]++ {bad=1; exit}
+        {rows[NR]=$0}
+        END {
+            if (bad || !seen["SKILL.md"] || !seen["agents/openai.yaml"] ||
+                !seen["scripts/mcp.sh"]) exit 1
+            for (i=1; i<=NR; i++) print rows[i]
+        }
+    ' "$list" || die "invalid Skill file list: $list"
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = --print-skill-files ]; then
+    skill_files
+    exit 0
+fi
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -49,6 +72,14 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
+skill_files > "$TMP_ROOT/skill-files"
+awk '
+    FILENAME == ARGV[1] {files=files $0 "\n"; next}
+    /^@SKILL_FILES@$/ {printf "%s", files; markers++; next}
+    {print}
+    END {if (markers!=1) exit 1}
+' "$TMP_ROOT/skill-files" "$TEMPLATE" > "$TMP_ROOT/template" || die "expected one Skill file list placeholder"
+
 render() {
     _taf_output=$1
     _taf_name=$2
@@ -65,7 +96,7 @@ render() {
         -e "s|@CONFIG_PROFILE_LABEL@|$_taf_profile_label|g" \
         -e "s|@DEFAULT_REPO@|$_taf_repo|g" \
         -e "s|@PROVIDER_LABEL@|$_taf_provider_label|g" \
-        "$TEMPLATE" >"$_taf_output"
+        "$TMP_ROOT/template" >"$_taf_output"
 
     if grep '@[A-Z][A-Z_]*@' "$_taf_output" >/dev/null 2>&1; then
         die "unresolved template placeholder in $_taf_output"

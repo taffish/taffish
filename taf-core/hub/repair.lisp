@@ -141,14 +141,14 @@
              (artifact (%hub-install-artifact-name index-record version)))
         (unless (and (member query (list name command artifact) :test #'equal)
                      (or (null version-id)
-                         (equal (%hub-normalize-version-id version-id) version)))
+                         (equal version-id version)))
           (return-from %hub-repair-resolve nil))
         (list :query query :query-kind (cond ((equal query name) :package)
                                             ((equal query command) :command)
                                             (t :artifact))
               :package-name name :version-id version :record index-record))
       (%hub-resolve-info-target (%hub-load-index home "install --repair")
-                                query version-id "install --repair")))
+                                query (%hub-version-selector version-id) "install --repair")))
 
 (defun %hub-repair-plan-one (&key query version-id (scope :user)
                                 user-home system-home system-bin-dir index-record

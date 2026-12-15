@@ -6,9 +6,9 @@
 
 (defun normalize-input-args (input-args)
   "Normalize INPUT-ARGS into han.args:args-input.
-INPUT-ARGS should be a list like:
-  (\"command\" \"--name\" \"alice\")
-The first element is treated as command name, and the rest as argv."
+Pass INPUT-ARGS without the command name, for example '(\"--name\" \"alice\").
+The command name is \"taffish\". All arguments, including a leading
+positional argument, are preserved in RAW-ARGV."
   (unless (listp input-args)
     (error "INPUT-ARGS must be a list, but got: ~A."
            (type-of input-args)))

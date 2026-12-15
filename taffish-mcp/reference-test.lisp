@@ -1,5 +1,21 @@
 (in-package :taffish.mcp)
 
+(han.test:deftest test-mcp-project-guidance ()
+  (let* ((tools (%json-get (%classic-tools-list) "tools"))
+         (create (find "taffish_create_project" tools
+                       :key (lambda (tool) (%json-get tool "name")) :test #'equal))
+         (properties (%json-get (%json-get create "inputSchema") "properties"))
+         (repo (%json-get (%json-get properties "repo") "description"))
+         (url "https://gitlab.example.org/group/demo"))
+    (han.test:check-true (search "GitLab" repo))
+    (han.test:check-true (search "taf publish" repo))
+    (han.test:check-equal (list "--repo" url) (%project-new-argv (%json-object (cons "repo" url))))
+    (dolist (path '("help" "tool-groups" "safety"))
+      (let* ((resource (read-resource (concatenate 'string "taffish://mcp/" path)))
+             (text (%json-get (aref (%json-get resource "contents") 0) "text")))
+        (han.test:check-true (search "taffish.toml" text))
+        (han.test:check-true (search "[dependencies]" text))))))
+
 (han.test:deftest test-mcp-offline-reference-pages ()
   (dolist (record *reference-records*)
     (destructuring-bind (topic uri contents) record

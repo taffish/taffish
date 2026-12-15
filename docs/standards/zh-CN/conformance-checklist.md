@@ -66,7 +66,7 @@ notes:
 - `[package].version` 非空，且不包含空格或 tab。
 - `[package].release` 是正整数。
 - `[package].main` 是项目内相对路径，指向 `.taf` 文件。
-- `[repository].url` 是 canonical GitHub 仓库 URL。
+- `[repository].url` 是 Git 仓库 URL。本地检查允许其他托管服务，`taf publish` 要求使用规范的 GitHub 地址。
 - `[command].name` 以 `taf-` 开头。
 - `[runtime].pipe` 和 `[runtime].command_mode` 是布尔值。
 - `docs/help.md` 存在。
@@ -81,13 +81,12 @@ notes:
 - `[smoke].timeout` 若存在，必须是正整数。
 - `[smoke].exist` 和 `[smoke].test` 若存在，必须是字符串数组，且至少一个非空。
 - `[smoke].exist` 和 `[smoke].test` 不包含默认 `TODO` 占位。
-- 如果是 flow，主 `.taf` 中的 `[[taf:...]]` 依赖必须在 `[dependencies]` 中声明或可由 `taf build` 同步。
+- Flow 须在 `[dependencies]` 声明 `[[taf:...]]` 引用的命令及显式指定的版本。用 `taf build` 同步后，核对改动并重新运行 `taf check`。
+- `taf publish` 要求 `LICENSE` 存在、非空且不含占位内容。传入 `--release` 时，`release.md` 首行须为非空的实际发布摘要。
 
 ### 应该项
 
 - `README.md` 应说明 app 的用途。
-- `LICENSE` 应存在且不是 placeholder。
-- `release.md` 在发布前应存在，第一行是清楚的发布摘要。
 - tool 项目通常应设置 `pipe = true` 和 `command_mode = true`。
 - flow 项目通常应设置 `pipe = false` 和 `command_mode = false`。
 - 容器化工具应同时给出 Dockerfile 和明确 image。
@@ -101,7 +100,7 @@ notes:
 - `[dependencies]` 使用 `latest` 或 `*`。
 - repository URL 与实际镜像来源混用。
 - 公开 Hub 候选 app 缺少 `[meta]`，或第三方 tool wrapper 缺少 `[upstream]`。
-- `release.md` 仍保留默认发布占位符，或 README 中仍包含未完成的 TODO 类占位内容。
+- `README.md` 中仍包含未完成的 TODO 类占位内容。
 
 ## hub index 检查
 
@@ -113,11 +112,11 @@ notes:
 - 顶层存在 object 字段 `commands`。
 - 每个 package entry 是 object。
 - 每个 package entry 的 `versions` 是 object。
-- 每个 package entry 的 `latest` 指向存在的 version id。
+- 每个包的 `latest` 指向 `versions` 中已有的版本，无默认推荐时为 `null`。推荐版本可以低于排序最高的版本。
 - 每个用于安装的 version record 包含 `version` 和 `release`。
 - 每个用于安装的 version record 包含 `command.name`。
 - 每个用于安装的 version record 能解析出 source URL。
-- 每个 command entry 的 `package` 指向存在的 package。
+- 每个命令条目的 `package` 指向已有的包。`version` 非空时必须指向该包 `versions` 中已有的版本。
 - exact artifact 名称符合 `<command>-v<version>-r<release>`。
 
 ### 应该项
@@ -136,7 +135,6 @@ notes:
 
 - source 只给出 `local_path`，除非这是开发或测试 index。
 - dependency value 使用 `latest`、`*` 或 `null`。
-- package `latest` 不是语义上最新的 version id。
 - index 同时混入 canonical GitHub URL 和镜像 URL。
 
 ## install metadata 检查
@@ -152,7 +150,7 @@ notes:
 - `install_root` 存在。
 - `source_dir` 存在。
 - versioned launcher 执行目标是 `command_file`。
-- 如果存在 command alias，它必须指向当前 command 的最新已安装版本。
+- 如果存在命令别名，它必须指向同一作用域和命令目录内该命令已安装的最高版本，不受索引推荐版本影响。
 
 ### 应该项
 
@@ -166,7 +164,7 @@ notes:
 ### 警告项
 
 - `command_file` 不存在，但 metadata 仍存在。
-- `command_launcher_file` 存在但不包含当前 command file。
+- 记录中的共享别名 `command_launcher_file` 缺失或无法识别。即使安装了多个版本，也按命令名和命令目录分组，每组只检查一次别名。
 - `source_commit` 缺失，导致复现只能依赖 tag 或 branch。
 - `source_commit` 存在但未 verified，导致安装源码路径不能完整审计。
 
@@ -272,10 +270,11 @@ notes:
 发布 taf-app 前，至少应通过：
 
 1. `.taf` 文件检查。
-2. taf-app 项目检查。 工具和 Flow 的待发布提交均须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`、状态为 `ready`，与项目的包名、命令、仓库及含 `-rN` 的完整版本匹配。允许部分覆盖。[App 参数描述](taffish-project-spec.md#app-参数描述)
+2. taf-app 项目检查。工具和 Flow 的待发布提交均须包含有效的 `docs/interface.cwl`，profile 为 `help-v1`、状态为 `ready`，与项目的包名、命令、仓库及含 `-rN` 的完整版本匹配。允许部分覆盖。[App 参数描述](taffish-project-spec.md#app-参数描述)
 3. 如果有容器，runtime/container 检查。
-4. 如果要进入 hub，hub index 记录检查。
-5. 如果要验证安装，install metadata 检查。
+4. 准备 GitHub Release 时，用 `taf publish --release --dry-run` 核对发布计划。
+
+索引收录后，按含 `-rN` 的完整版本核对[用户安装与运行路径](../../architecture/zh-CN/app-release-lifecycle.md)。检查索引记录，按该记录安装并核对安装元数据。再用带版本的命令运行最小示例，单独检查退出状态和输出。
 
 发布 TAFFISH 自身前，至少应通过：
 

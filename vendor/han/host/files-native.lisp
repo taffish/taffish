@@ -9,6 +9,13 @@
   (make-array (max 1 length) :element-type '(unsigned-byte 8)
               #+lispworks :allocation #+lispworks :pinnable))
 
+;; On Linux x86-64, use the kernel's blocking getrandom operation via the
+;; longstanding libc syscall entry. Neither getentropy nor its getrandom
+;; wrapper is available in glibc before 2.25. Never use this number on
+;; another ABI. Other targets retain getentropy's all-or-error contract.
+#+(and linux (or x86-64 x86_64))
+(defconstant +fo-sys-getrandom+ 318)
+
 (defun standard-output-terminal-p ()
   "Whether the process stdout descriptor (1) refers to a terminal."
   #+sbcl (= 1 (sb-unix:unix-isatty 1))
@@ -73,6 +80,11 @@
   (sb-alien:define-alien-routine ("chmod" %fo-chmod-raw) sb-alien:int
     (path sb-alien:c-string) (mode sb-alien:int))
   (sb-alien:define-alien-routine ("rmdir" %fo-rmdir-raw) sb-alien:int (path sb-alien:c-string))
+  #+(and linux (or x86-64 x86_64))
+  (sb-alien:define-alien-routine ("syscall" %fo-getrandom) sb-alien:long
+    (number sb-alien:long) (buffer sb-alien:system-area-pointer)
+    (length sb-alien:unsigned-long) (flags sb-alien:unsigned-long))
+  #-(and linux (or x86-64 x86_64))
   (sb-alien:define-alien-routine ("getentropy" %fo-entropy-raw) sb-alien:int
     (buffer sb-alien:system-area-pointer) (length sb-alien:unsigned-long))
 
@@ -113,7 +125,11 @@
         (ecase op
           (:read (%fo-sb-call (sb-unix:unix-read fd ptr count)))
           (:write (%fo-sb-call (sb-unix:unix-write fd buffer 0 count)))
-          (:entropy (%fo-sb-call (%fo-entropy-raw ptr count))))))))
+          (:entropy
+           #+(and linux (or x86-64 x86_64))
+           (%fo-sb-call (%fo-getrandom +fo-sys-getrandom+ ptr count 0))
+           #-(and linux (or x86-64 x86_64))
+           (%fo-sb-call (%fo-entropy-raw ptr count))))))))
 
 #+(and lispworks (or darwin macosx linux))
 (progn
@@ -140,6 +156,11 @@
       ((fd :int) (buffer :lisp-simple-1d-array) (size :size-t)) :result-type :ssize-t)
   (fli:define-foreign-function (%fo-write-raw "write")
       ((fd :int) (buffer :lisp-simple-1d-array) (size :size-t)) :result-type :ssize-t)
+  #+(and linux (or x86-64 x86_64))
+  (fli:define-foreign-function (%fo-getrandom "syscall")
+      ((number :long) (buffer :lisp-simple-1d-array) (size :size-t) (flags :unsigned-long))
+      :result-type :long)
+  #-(and linux (or x86-64 x86_64))
   (fli:define-foreign-function (%fo-entropy-raw "getentropy")
       ((buffer :lisp-simple-1d-array) (size :size-t)) :result-type :int)
 
@@ -177,12 +198,17 @@
      (ecase op
        (:read (%fo-read-raw fd buffer count))
        (:write (%fo-write-raw fd buffer count))
-       (:entropy (%fo-entropy-raw buffer count))))))
+       (:entropy
+        #+(and linux (or x86-64 x86_64))
+        (%fo-getrandom +fo-sys-getrandom+ buffer count 0)
+        #-(and linux (or x86-64 x86_64))
+        (%fo-entropy-raw buffer count))))))
 
 #+(and ecl unicode (or darwin linux))
 (progn
   (ffi:clines "#include <errno.h>" "#include <fcntl.h>" "#include <sys/stat.h>"
-              "#include <sys/random.h>" "#include <unistd.h>"
+              "#include <unistd.h>"
+              #-(and linux (or x86-64 x86_64)) "#include <sys/random.h>"
               "#ifdef __APPLE__"
               "#define HAN_MTIME(st) (st).st_mtimespec"
               "#define HAN_CTIME(st) (st).st_ctimespec"
@@ -229,8 +255,15 @@
          @(return) = rc < 0 ? -errno : rc; }"))
 
   (defun %fo-io (op fd buffer count)
-    (ffi:c-inline ((ecase op (:read 0) (:write 1) (:entropy 2)) fd buffer count)
-                  (:int :int :object :int) :int
+    (ffi:c-inline ((ecase op (:read 0) (:write 1) (:entropy 2)) fd buffer count
+                   #+(and linux (or x86-64 x86_64)) +fo-sys-getrandom+)
+                  (:int :int :object :int #+(and linux (or x86-64 x86_64)) :long) :int
+      #+(and linux (or x86-64 x86_64))
+      "{ void *buf = #2->vector.self.b8;
+         ssize_t rc = #0 == 0 ? read(#1, buf, #3) :
+                      (#0 == 1 ? write(#1, buf, #3) : syscall(#4, buf, (size_t)#3, 0UL));
+         @(return) = rc < 0 ? -errno : (int)rc; }"
+      #-(and linux (or x86-64 x86_64))
       "{ void *buf = #2->vector.self.b8;
          ssize_t rc = #0 == 0 ? read(#1, buf, #3) :
                       (#0 == 1 ? write(#1, buf, #3) : getentropy(buf, #3));
@@ -291,7 +324,13 @@
        (ecase op
          (:read (ccl:external-call "read" :int fd :address ptr :unsigned-doubleword count :signed-doubleword))
          (:write (ccl:external-call "write" :int fd :address ptr :unsigned-doubleword count :signed-doubleword))
-         (:entropy (ccl:external-call "getentropy" :address ptr :unsigned-doubleword count :int)))))))
+         (:entropy
+          #+(and linux (or x86-64 x86_64))
+          (ccl:external-call "syscall" :signed-doubleword +fo-sys-getrandom+
+                             :address ptr :unsigned-doubleword count :unsigned-doubleword 0
+                             :signed-doubleword)
+          #-(and linux (or x86-64 x86_64))
+          (ccl:external-call "getentropy" :address ptr :unsigned-doubleword count :int)))))))
 
 #-(and (or sbcl lispworks (and ecl unicode) (and ccl 64-bit-target))
        (or darwin macosx linux))
@@ -305,3 +344,11 @@
   (defun %fo-path-call (&rest args) (declare (ignore args)) (%fo-unavailable))
   (defun %fo-fd-call (&rest args) (declare (ignore args)) (%fo-unavailable))
   (defun %fo-io (&rest args) (declare (ignore args)) (%fo-unavailable)))
+
+
+(defun %fo-entropy-read (op fd buffer count)
+  ;; Report a byte count for both APIs. A zero from getrandom must never
+  ;; be mistaken for a successful getentropy call.
+  (let ((rc (%fo-io op fd buffer count)))
+    #+(and linux (or x86-64 x86_64)) rc
+    #-(and linux (or x86-64 x86_64)) (if (zerop rc) count rc)))

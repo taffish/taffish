@@ -1,8 +1,9 @@
-"""Read real local installations through the candidate MCP, with no Index or ZIP."""
+"""Read installed interfaces and version-matched wrapper previews offline."""
 
 import importlib
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import sys
@@ -25,6 +26,7 @@ def tool_calls(f, name, *calls):
                     for i, args in enumerate(calls, 1))
     result = f.command([os.environ["TAFFISH_MCP_BIN"]], cwd=f.root,
                        request="".join(json.dumps(r) + "\n" for r in requests))
+    assert not result.stderr, result.stderr
     replies = [json.loads(row) for row in result.stdout.splitlines()]
     assert [r["id"] for r in replies] == list(range(len(calls) + 1)), replies
     assert before == f.state() and not f.trap.exists()
@@ -59,6 +61,22 @@ def check_preview(f, view):
 def check_source(source):
     bundled = fixture.catalog.CWL.read_bytes() if source == "bundled" else None
     f = fixture.Installation("mcp-" + source, bundled=bundled)
+    if source == "bundled":
+        normal = f.env
+        f.env = dict(normal, TMPDIR=str(f.root / "no scratch"))
+        missing, = query(f, {})
+        assert missing["structuredContent"]["reason"] == "not-installed", missing
+        # An unsafe root must not turn into an absence or an offer to reinstall.
+        apps = f.home / "apps"
+        apps.symlink_to(f.sentinel, target_is_directory=True)
+        try:
+            for row in query(f, {}, {"target": "custom-command"}):
+                data = row["structuredContent"]
+                assert row["isError"] and data["status"] == "unavailable", row
+                assert data["reason"] == "inspection-failed" and "read access" in data["next"]
+        finally:
+            apps.unlink()
+            f.env = normal
     if not bundled:
         f.sync()
     f.install(APP, VERSION)
@@ -66,6 +84,9 @@ def check_source(source):
     f.index_path.unlink()
     if not bundled:
         f.cache.rename(f.root / "hidden-cache")
+    # Missing TMPDIR also fails for privileged test runners. The installation,
+    # catalog and network are all out of bounds for scratch storage.
+    f.env["TMPDIR"] = str(f.root / "no scratch")
     digest = fixture.catalog.digest(bundled or f.raw)
     rows = query(f, {}, {"target": "taf-" + APP, "entry": "main", "scenario": "count"},
                  {"version": VERSION, "entry": "#main", "parameter": "quiet"},
@@ -89,15 +110,98 @@ def check_source(source):
     assert data[5]["reason"] == "interface-changed"
     assert data[6]["reason"] == data[9]["reason"] == "not-installed"
     check_preview(f, data[1])
+    assert not Path(f.env["TMPDIR"]).exists()
+    if os.geteuid() != 0:
+        pointer = f.copies / "current.json"
+        mode = pointer.stat().st_mode
+        before = f.state()
+        try:
+            pointer.chmod(0)
+            # The fixture cannot fingerprint an unreadable file either.
+            # Compare the installation before and after restoring its mode.
+            if not os.access(pointer, os.R_OK):
+                request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "taffish_get_app_interface", "arguments": {"target": APP}}}
+                result = f.command([os.environ["TAFFISH_MCP_BIN"]], cwd=f.root,
+                                   request=json.dumps(request) + "\n")
+                data = json.loads(result.stdout)["result"]["structuredContent"]
+                assert (data["status"], data["reason"]) == ("unavailable", "inspection-failed"), data
+        finally:
+            pointer.chmod(mode)
+        assert f.state() == before and not f.trap.exists()
     path = generation / "interface.cwl"
     path.write_bytes(path.read_bytes() + b" ")
     rejected, = query(f, {})
     assert rejected["isError"] and rejected["structuredContent"]["reason"] == "damaged", rejected
 
 
+def check_install_evidence():
+    f = fixture.Installation("mcp-receipt", bundled=fixture.catalog.CWL.read_bytes())
+    alias = "taf-custom"
+    for name in ("taffish.toml", "docs/interface.cwl"):
+        path = f.repo / name
+        path.write_text(path.read_text().replace("taf-" + APP, alias))
+    f.cli("install", "--from", str(f.repo))
+    f.index_path.unlink()
+    f.env["TMPDIR"] = str(f.root / "no scratch")
+    receipt = f.app / "install.json"
+    original, mode = receipt.read_bytes(), receipt.stat().st_mode
+    names = [{"target": APP, "version": VERSION}, {"target": alias},
+             {"target": alias + "-v" + VERSION}]
+
+    def lookup(expected, *, readable=True):
+        calls = names.copy()
+        if readable:
+            calls.extend([{"target": "unrelated"}, {"target": APP, "version": "9.9.9-r1"}])
+        for tool in ("taffish_get_app_interface", "taffish_locate_app"):
+            for i, row in enumerate(tool_calls(f, tool, *calls)):
+                reason = expected if i < len(names) else "not-installed"
+                data = row["structuredContent"]
+                assert row["isError"] == bool(reason), row
+                if not reason:
+                    assert data.get("appRef", data.get("artifact_name")) == names[2]["target"], row
+                elif tool == "taffish_get_app_interface":
+                    assert data["reason"] == reason, row
+                else:
+                    assert data["error"]["kind"] == "business-error", row
+                    message = data["error"]["message"]
+                    marker = {"not-installed": "not installed", "installation": "invalid installation"}
+                    assert marker.get(reason, reason) in message, row
+
+    lookup(None)
+    receipt.write_bytes(b"{")
+    lookup("installation")
+    receipt.unlink()
+    lookup("installation")
+    receipt.write_bytes(original)
+    state = f.state
+    before = state()
+    try:
+        receipt.chmod(0)
+        if not os.access(receipt, os.R_OK):
+            f.state = lambda: None  # Compare after restoring the read permission.
+            lookup("inspection-failed", readable=False)
+    finally:
+        receipt.chmod(mode)
+        f.state = state
+    assert before == state()
+    lookup(None)
+
+
 def check_private():
     f = fixture.Installation("mcp-private", bundled=fixture.catalog.CWL.read_bytes())
     f.cli("install", "--from", str(f.repo))
+    # A same-name, same-version public entry is not a receipt for a private copy.
+    record = f.record(APP, VERSION)
+    record["repository_url"] = f.index["packages"][APP]["repository_url"] = "https://example.invalid/other/" + APP
+    record["source"] = {"commit": "a" * 40}
+    f.save()
+    for tool in ("taffish_inspect_app", "taffish_summarize_app_usage"):
+        result, = tool_calls(f, tool, {"target": APP})
+        assert not result["isError"] and result["structuredContent"]["help"]["text"], result
+        trust = result["structuredContent"]["trust"]
+        assert trust["source_commit"] is None, trust
+        assert trust["origin_kind"] == "local-project" and trust["source_commit_verified"] is False, trust
     f.index_path.unlink()
     ok, = query(f, {})
     assert not ok["isError"] and ok["structuredContent"]["commit"] is None, ok
@@ -120,12 +224,152 @@ def check_unavailable():
             f.cli("install", "--from", str(folder / APP))
         else:
             f.install(APP, VERSION)
+        f.env["TMPDIR"] = str(f.root / "no scratch")
         result, = query(f, {})
         assert result["isError"] and result["structuredContent"]["reason"] == reason, result
         hint = result["structuredContent"]["next"]
         assert "No typed plan" in hint and "taffish_compile_app_invocation" in hint
         assert hint in result["content"][0]["text"]
         assert ("repair" in hint) == (reason == "missing")
+        if reason == "missing":
+            assert "scope" in hint and "--system" in hint and "--dry-run" in hint
+            # Private staging is not a published generation. A lost pointer
+            # with real remnants is still damage, even with no temp storage.
+            generations = f.copies / "generations"
+            (generations / "taf-update-12345678").mkdir(parents=True)
+            staged, = query(f, {})
+            assert staged["structuredContent"]["reason"] == "missing", staged
+            (generations / "orphan").mkdir()
+            orphan, = query(f, {})
+            assert orphan["structuredContent"]["reason"] == "damaged", orphan
+            for name in ("taffish_inspect_app", "taffish_summarize_app_usage"):
+                full, zero, bad = tool_calls(f, name, {"target": APP}, {"target": APP, "helpMaxBytes": 0},
+                                             {"target": APP, "helpMaxBytes": -1})
+                size = len(full["structuredContent"]["help"]["text"].encode())
+                assert size > 0
+                help_data = zero["structuredContent"]["help"]
+                assert (help_data["text"], help_data["bytes"], help_data["truncated_p"]) == ("", size, True)
+                assert bad["isError"] and "helpMaxBytes" in bad["structuredContent"]["error"]["message"]
+
+
+def check_wrapper_versions():
+    f = fixture.Installation("mcp-versions")
+    name, old, latest = "preview-demo", "1.0.0-r1", "2.0.0-r1"
+    alias = "taf-" + name
+    artifact = alias + "-v" + old
+    f.source_text = lambda app, version: f"<shell>\necho {version} ::*CMD*::\n"
+    f.add(name, (old, latest))
+    f.index["commands"][alias] = dict(package=name, version=latest)
+    f.save()
+    f.cli("install", name, old)  # Install only. Never execute the launcher.
+    source = f.install_root(name, old) / "source"
+    commit = f.record(name, old)["source"]["commit"]
+    bare, pinned = dict(target=name), dict(target=name, version=old)
+    newer = dict(target=name, version=latest)
+
+    def success(reply):
+        assert not reply["isError"], reply
+        return reply["structuredContent"]
+
+    resolved, = tool_calls(f, "taffish_resolve_app", bare)
+    inspected, = tool_calls(f, "taffish_inspect_app", dict(bare, includeSource=True))
+    details = success(inspected)
+    for descriptor in (success(resolved), details["resolve"]):
+        assert descriptor["index"]["version_id"] == descriptor["install"]["which"]["version_id"] == old
+        assert descriptor["index"]["artifact_name"] == artifact
+    assert details["source"]["text"].splitlines() == f.source_text(name, old).splitlines()
+    assert details["trust"]["source_commit"] == commit
+    summary, other = tool_calls(f, "taffish_summarize_app_usage", bare, newer)
+    usage = success(summary)
+    assert usage["installed_p"] and usage["version_id"] == old and usage["recommended_command"] == artifact
+    assert usage["trust"]["source_commit"] == commit and usage["trust"]["source_commit_verified"]
+    assert usage["help"]["text"] == details["help"]["text"]
+    assert usage["help"]["text"].splitlines() == (source / "docs/help.md").read_text(encoding="utf-8").splitlines()
+    assert not success(other)["installed_p"] and success(other)["version_id"] == latest
+    assert success(other)["main_analysis"]["status"] == "unavailable"
+    assert not success(other)["trust"]["source_commit_verified"]
+
+    def check_old(reply):
+        preview = success(reply)
+        assert preview["command_name"] == artifact and preview["executed"] is False, preview
+        assert Path(preview["path"]).resolve() == source / "src/main.taf", preview
+        assert f"echo {old} {artifact}" in preview["shell"], preview
+
+    compile_tool = "taffish_compile_app_invocation"
+    by_name, by_alias, absent = tool_calls(f, compile_tool, bare, dict(target=alias), newer)
+    check_old(by_name)
+    check_old(by_alias)
+    assert absent["isError"] and "shell" not in absent["structuredContent"], absent
+
+    # Even an exact version cannot borrow an unrelated commit's trust record.
+    f.record(name, old)["source"]["commit"] = "0" * len(commit)
+    f.save()
+    conflict, = tool_calls(f, compile_tool, pinned)
+    assert conflict["isError"] and "conflict" in conflict["structuredContent"]["error"]["message"], conflict
+    f.record(name, old)["source"]["commit"] = commit
+    f.save()
+    f.cli("install", name, latest)
+    for tool in ("taffish_resolve_app", "taffish_inspect_app", "taffish_summarize_app_usage", compile_tool):
+        result, = tool_calls(f, tool, bare)
+        assert result["isError"], (tool, result)
+        message = result["structuredContent"]["error"]["message"].lower()
+        assert any(word in message for word in ("multiple", "ambiguous", "version")), message
+    explicit, exact, current = tool_calls(f, compile_tool, pinned, dict(target=artifact), dict(target=alias))
+    check_old(explicit)
+    check_old(exact)
+    assert success(current)["command_name"] == alias + "-v" + latest, current
+
+    # Here the leading v belongs to the version itself, not to a user-supplied tag.
+    name, version = "prefixed-demo", "v1.2.3-r1"
+    alias = "taf-" + name
+    artifact = alias + "-v" + version
+    f.add(name, (version,))
+    f.index["commands"][alias] = dict(package=name, version=version)
+    f.save()
+    f.cli("install", name)
+    for row in tool_calls(f, compile_tool, *({"target": target} for target in (name, alias, artifact))):
+        preview = success(row)
+        assert preview["command_name"] == artifact and preview["executed"] is False
+        assert f"echo {version} {artifact}" in preview["shell"]
+
+
+def check_installed_main():
+    f = fixture.Installation("mcp-main")
+    project = shutil.copytree(f.repo, f.root / "custom-main", ignore=shutil.ignore_patterns(".git"))
+    config = project / "taffish.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace("src/main.taf", "src/custom.taf"),
+                      encoding="utf-8")
+    # Keep the default file present so success alone cannot hide a wrong entry.
+    main = project / "src/custom.taf"
+    main.write_text("<shell>\necho CUSTOM=::*CPUS*::\n", encoding="utf-8")
+    record = f.record(APP, VERSION)
+    del record["paths"]
+    record["source"] = {"local_path": str(project)}
+    f.save()
+    f.cli("install", APP)
+    expected = f.command([os.environ["TAFFISH_BIN"], str(main)], cwd=project).stdout.splitlines()[-1]
+    assert expected.startswith("echo CUSTOM=") and int(expected.split("=")[1]) > 0
+    request = {"target": APP}
+    inspected, = tool_calls(f, "taffish_inspect_app", dict(request, includeSource=True))
+    assert not inspected["isError"], inspected
+    assert "CUSTOM=" in inspected["structuredContent"]["source"]["text"], inspected["structuredContent"]["source"]
+    tool = "taffish_compile_app_invocation"
+    compiled, = tool_calls(f, tool, request)
+    assert not compiled["isError"], compiled
+    preview = compiled["structuredContent"]
+    assert expected in preview["shell"].splitlines() and preview["executed"] is False
+    assert Path(preview["path"]).name == "custom.taf"
+    record["paths"] = {"main": "src/main.taf"}
+    f.save()
+    conflict, = tool_calls(f, tool, request)
+    assert conflict["isError"] and "shell" not in conflict["structuredContent"], conflict
+
+    # The Index cannot justify switching a previously frozen entry point.
+    installed = f.install_root(APP, VERSION) / "source/taffish.toml"
+    installed.write_text(installed.read_text(encoding="utf-8").replace("src/custom.taf", "src/main.taf"),
+                         encoding="utf-8")
+    drift, = tool_calls(f, tool, request)
+    assert drift["isError"] and "snapshot" in drift["structuredContent"]["error"]["message"], drift
 
 
 def check_rejected():
@@ -203,6 +447,7 @@ def check_frozen():
     f = fixture.Installation("mcp-frozen", bundled=raw)
     f.install(APP, VERSION)
     f.check(source="bundled", raw=raw)
+    f.env["TMPDIR"] = str(f.root / "no scratch")
     meta, use = query(f, {}, {"entry": "main", "scenario": "count"})
     head = meta["structuredContent"]
     assert head["app"]["appName"] == APP and head["profile"] == "help-v1"
@@ -285,12 +530,15 @@ def check_frozen():
 
 
 if __name__ == "__main__":
+    check_wrapper_versions()
+    check_installed_main()
     check_custom_scope()
     check_unmapped_risk()
     check_frozen()
     check_rejected()
     check_source("bundled")
     check_source("catalog")
+    check_install_evidence()
     check_private()
     check_unavailable()
     print("MCP installed interface: bundled, catalog, private, unavailable, tamper and preview checks passed")

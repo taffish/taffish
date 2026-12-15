@@ -11,32 +11,35 @@
 ```text
 taffish-core
   -> taf-core
-  -> taf-cli
+  -> taf-cli / taffish-mcp
 ```
 
-`taf-core` 可以调用 `taffish-core`，但 `taffish-core` 不应该反向依赖 `taf-core`。
+`taf-core` 调用 `taffish-core` 完成编译，供 `taf-cli` 和 `taffish-mcp` 使用。
+语言核心不依赖本地安装状态。
 
 ## 子系统
 
 | 子系统 | 路径 | 作用 |
 | --- | --- | --- |
-| project | `project/` | taf-app 项目创建、检查、编译、构建、运行、发布。 |
-| hub | `hub/` | index 更新、查询、搜索、安装、维护、卸载、定位。 |
+| project | `project/` | 创建、检查、编译、构建、运行和发布 App，校验参数描述并规划调用参数。 |
+| hub | `hub/` | 更新 Index 和参数库，查询和管理本地安装，读取经核验的 App 参数描述。 |
 | system | `system/` | home 目录、配置、历史、诊断。 |
 
 ## 公开 API
 
 慢操作内部共用[命令状态提示](command-progress.md)，不新增公开 API，也不改变机器结果。
 
-`taf-core/package.lisp` 导出的 API 覆盖三类能力：
+按用途划分，`taf-core/package.lisp` 的主要导出如下。
 
 | 类别 | 示例 |
 | --- | --- |
 | 项目能力 | `project-new`、`project-check`、`project-compile`、`project-build`、`project-run`、`project-publish` |
 | hub 能力 | `hub-update`、`hub-info`、`hub-search`、`hub-install`、`hub-install-all`、`hub-outdated`、`hub-upgrade`、`hub-prune`、`hub-uninstall`、`hub-list`、`hub-which` |
+| [App 接口与 Flow 帮助](../api/taf-core-api.md#interface-api) | `installed-interface-view`、`evaluate-interface-invocation`、`plan-interface-invocation`、`flow-step-help`、`flow-slot-help` |
 | 系统能力 | `system-config`、`system-config-path`、`system-config-init`、`system-doctor`、`system-history`、`system-record-history-event` |
 
-具体导出以 `taf-core/package.lisp` 为准。
+完整导出以 `taf-core/package.lisp` 为准。`decode-utf8-octets` 和 `compile-isolated-invocation`
+等内部适配接口供模块间调用。后者为 MCP 计划编译本地源码，不执行程序。
 
 ## 设计边界
 

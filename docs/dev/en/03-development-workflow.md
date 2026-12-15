@@ -53,6 +53,8 @@ Then enter the relevant subsystem, such as `project/check.lisp` or `hub/info.lis
 
 Keep `vendor/han` at a single [verified revision](han/README.md). Check the minimum version in both ASDF systems and rebuild in a fresh image. Run [Han’s own tests](build-from-source.md) separately from TAFFISH. For 0.5, include paths containing brackets and backslashes. Check the actual file selected in CLI, project and MCP compilation, plus history append, lock contention and callback errors. A successful exit alone can hide a different file being selected.
 
+For Han 0.5.1 on x86-64 Linux, check the [build requirements](build-from-source.md#requirements) and the [target host's runtime capabilities](../../../install/README.md#linux-runtime-requirements) separately. Exercise process startup, an installed App lookup and an invocation preview. Check the result of each query, including the distinction between `not-installed` and `inspection-failed`.
+
 When testing an upgrade or rollback, stop older writers first and use a separate home. Verify the existing history and lock names before resuming writes. [Upgrade checklist](../../../install/README.md#upgrade-and-removal)
 
 ## Self-Check After Changes
@@ -80,10 +82,22 @@ sbcl --load load-taffish.dev.lisp \
 For changes to CLI behavior, generated shell, project or Hub workflows, processes, or delivered programs, build the three commands from the repository root and test those executables explicitly.
 
 ```sh
+work=$(mktemp -d) &&
+sh test/ci-build.sh "$work/bin" &&
 ./test/run-tests.sh \
-  --taf ./target/taf \
-  --taffish ./target/taffish \
-  --taffish-mcp ./target/taffish-mcp
+  --taf "$work/bin/taf" \
+  --taffish "$work/bin/taffish" \
+  --taffish-mcp "$work/bin/taffish-mcp"
+```
+
+`test/ci-build.sh` uses a separate SBCL build path. For changes to `load-taffish.lisp` or its build scripts, also run the [loader tests](../../../test/loader-build.py) for the implementation on each host. They build in a temporary source copy and check cache reuse, single-command rebuilds and preservation of existing executables after a compiler error.
+
+```sh
+# macOS with SBCL
+python3 -I test/loader-build.py sbcl
+
+# Linux with LispWorks
+python3 -I test/loader-build.py lispworks
 ```
 
 Verify host, process, path and stream changes on macOS/SBCL and Linux/LispWorks. Public CI also builds and tests the three CCL commands on Apple Silicon macOS. Maintainers validate the proprietary LispWorks build on Linux separately.
@@ -98,11 +112,15 @@ or a broken pipe, not assume that closing stdout/stderr guarantees failure.
 
 ## Release Evidence
 
-For 0.13.0, follow the [build guide](build-from-source.md) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the same-prefix upgrade from 0.12.0 on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
+For 0.13.0, follow the [build guide](build-from-source.md#binary-smoke-test) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the same-prefix upgrade from 0.12.0 on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
+
+For the [bundled Skill](../../../test/README.md#bundled-skill), check both the custom prefix and a standard personal installation. Verify which copy each link points to and check the service mode through the launcher. On shared systems, confirm access from an ordinary user account.
 
 Distribute executable and archive checksums with their respective signed manifests. Keep the public Release body focused on user-visible changes and upgrade notes. Verify CI on the candidate commit before tagging. After publication, test installation from the actual GitHub and Gitee tags.
 
 ## Documentation Sync
+
+The five English specifications listed in [taffish.asd](../../../taffish.asd) are build inputs for [MCP reference resources](../../../taffish-mcp/reference.lisp). When one changes, check its translation, rebuild `taffish-mcp` and add `--filter taf-system/mcp-reference` to the external test command above. Test the newly built executable against the same source tree.
 
 When adding files or changing module responsibilities, update:
 

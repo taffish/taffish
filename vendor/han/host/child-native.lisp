@@ -3,7 +3,7 @@
 ;; Private LP64 POSIX bindings. No native Lisp process object is registered
 ;; for these children: only the holder of the child token calls waitpid.
 ;; Addresses are machine words only at this boundary. No Lisp heap address
-;; survives a foreign call. libc owns the opaque spawn objects.
+;; survives a foreign call. The Darwin spawn objects are opaque.
 #+ecl
 (ffi:clines "#include <stdlib.h>" "#include <string.h>" "#include <errno.h>" "#include <stdint.h>"
             "#include <sys/wait.h>" "#include <sys/ioctl.h>" "#include <unistd.h>"
@@ -11,10 +11,13 @@
             "#include <fcntl.h>" "#include <signal.h>" "#include <dlfcn.h>"
             "#ifdef __APPLE__" "#include <crt_externs.h>" "#else"
             "extern int pipe2(int *, int);"
+            "#if !defined(__x86_64__)"
             "extern int posix_spawn_file_actions_addclosefrom_np(posix_spawn_file_actions_t *, int);"
             "#endif"
+            "#endif"
+            "#if defined(__APPLE__) || !defined(__x86_64__)"
             "extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);"
-            "_Static_assert(sizeof(posix_spawnattr_t)<=512 && sizeof(posix_spawn_file_actions_t)<=512,\"spawn ABI\");")
+            "_Static_assert(sizeof(posix_spawnattr_t)<=512 && sizeof(posix_spawn_file_actions_t)<=512,\"spawn ABI\");" "#endif")
 
 (defmacro %p-binding (name c-name return &rest types)
   (let ((args (loop repeat (length types) collect (gensym "ARG"))))
@@ -61,18 +64,20 @@
 (%p-binding %p-read "read" :long :int :ptr :long)
 (%p-binding %p-poll "poll" :int :ptr :int :int)
 (%p-binding %p-clock "clock_gettime" :int :int :ptr)
-(%p-binding %p-actions "posix_spawn_file_actions_init" :int :ptr)
-(%p-binding %p-end-actions "posix_spawn_file_actions_destroy" :int :ptr)
-(%p-binding %p-attributes "posix_spawnattr_init" :int :ptr)
-(%p-binding %p-end-attributes "posix_spawnattr_destroy" :int :ptr)
-(%p-binding %p-flags "posix_spawnattr_setflags" :int :ptr :short)
-(%p-binding %p-mask "posix_spawnattr_setsigmask" :int :ptr :ptr)
-(%p-binding %p-default "posix_spawnattr_setsigdefault" :int :ptr :ptr)
-(%p-binding %p-add-dup "posix_spawn_file_actions_adddup2" :int :ptr :int :int)
-(%p-binding %p-add-open "posix_spawn_file_actions_addopen" :int :ptr :int :ptr :int :int)
-(%p-binding %p-chdir "posix_spawn_file_actions_addchdir_np" :int :ptr :ptr)
-#+linux (%p-binding %p-closefrom "posix_spawn_file_actions_addclosefrom_np" :int :ptr :int)
-(%p-binding %p-spawn "posix_spawn" :int :ptr :ptr :ptr :ptr :ptr :ptr)
+#-(and linux (or x86-64 x86_64))
+(progn
+  (%p-binding %p-actions "posix_spawn_file_actions_init" :int :ptr)
+  (%p-binding %p-end-actions "posix_spawn_file_actions_destroy" :int :ptr)
+  (%p-binding %p-attributes "posix_spawnattr_init" :int :ptr)
+  (%p-binding %p-end-attributes "posix_spawnattr_destroy" :int :ptr)
+  (%p-binding %p-flags "posix_spawnattr_setflags" :int :ptr :short)
+  (%p-binding %p-mask "posix_spawnattr_setsigmask" :int :ptr :ptr)
+  (%p-binding %p-default "posix_spawnattr_setsigdefault" :int :ptr :ptr)
+  (%p-binding %p-add-dup "posix_spawn_file_actions_adddup2" :int :ptr :int :int)
+  (%p-binding %p-add-open "posix_spawn_file_actions_addopen" :int :ptr :int :ptr :int :int)
+  (%p-binding %p-chdir "posix_spawn_file_actions_addchdir_np" :int :ptr :ptr)
+  #+linux (%p-binding %p-closefrom "posix_spawn_file_actions_addclosefrom_np" :int :ptr :int)
+  (%p-binding %p-spawn "posix_spawn" :int :ptr :ptr :ptr :ptr :ptr :ptr))
 #+linux (%p-binding %p-dlsym "dlsym" :ptr :ptr :ptr)
 #-linux (%p-binding %p-environ "_NSGetEnviron" :ptr)
 #+lispworks (%p-binding %p-memcpy "memcpy" :ptr :ptr :ptr :long)
@@ -132,11 +137,44 @@
       (%p-memcpy (fli:pointer-address dest) address count))
     bytes))
 
-#-lispworks
+#+ecl
+(progn
+  ;; ECL 26.5.5 snapshots active Lisp threads at shutdown and then tries
+  ;; to interrupt them. A short-lived wait thread can disappear in between.
+  ;; Start one persistent waiter on demand. Acknowledge its startup before
+  ;; handing over ownership. No Lisp thread is needed per child.
+  (defvar *ecl-wait-lock* (mp:make-lock :name "Han child waits"))
+  (defvar *ecl-wake* (mp:make-semaphore))
+  (defvar *ecl-waiter* nil)
+  (defvar *ecl-polls* nil)
+
+  (defun %ecl-wait-loop (ready)
+    (mp:signal-semaphore ready)
+    (loop
+      (mp:wait-on-semaphore *ecl-wake*)
+      ;; Poll all outstanding PIDs without waiting for any one to exit.
+      (loop while (mp:with-lock (*ecl-wait-lock*)
+                    (setf *ecl-polls* (delete-if-not #'funcall *ecl-polls*)))
+            do (sleep 1/20))))
+
+  (defun %p-start-reaper (poll)
+    (mp:with-lock (*ecl-wait-lock*)
+      (unless (and *ecl-waiter* (mp:process-active-p *ecl-waiter*))
+        (let ((ready (mp:make-semaphore)))
+          (setf *ecl-waiter* (mp:process-run-function "Han child wait" #'%ecl-wait-loop ready))
+          (unless *ecl-waiter* (return-from %p-start-reaper nil))
+          (mp:wait-on-semaphore ready)
+          (when *ecl-polls* (mp:signal-semaphore *ecl-wake*))))
+      ;; Queue and wake under the same lock so an idle transition cannot
+      ;; lose a newly transferred wait.
+      (unless *ecl-polls* (mp:signal-semaphore *ecl-wake*))
+      (push poll *ecl-polls*)
+      t)))
+
+#-(or lispworks ecl)
 (defun %p-start-reaper (function)
   #+sbcl (sb-thread:make-thread function :name "Han child wait")
-  #+ccl (ccl:process-run-function "Han child wait" function)
-  #+ecl (mp:process-run-function "Han child wait" function))
+  #+ccl (ccl:process-run-function "Han child wait" function))
 
 ;; A per-operation arena. All allocations and pipe ends have a single
 ;; cleanup path, including partial setup or failed exec.
@@ -218,36 +256,47 @@
   #+linux (%p-own-fd (%p-fcntl fd 1030 3)) ; F_DUPFD_CLOEXEC
   #-linux (loop for copy = (%p-own-fd (%p-dup fd)) until (> copy 2) finally (return copy)))
 
-(defun %p-redirect (actions number kind)
-  (ecase kind
-    (:null
-     (%p-checked (%p-add-open actions number (%p-utf8 "/dev/null")
-                              (if (zerop number) 0 1) 0) :null-device)
-     nil)
-    (:inherit
-     (when (minusp (%p-valid-fd number 1)) (%child-error :inherit (%p-errno))) ; F_GETFD
-     (%p-checked #+linux (%p-add-dup actions (%p-source-fd number) number)
-                 #-linux (%p-inherit actions number) :inherit)
-     nil)
-    (:pipe
-     (let ((pair (%p-allocate 8)))
-       (%p-checked (%p-pipe pair #+linux #o2000000) :pipe)
-       (let ((read (%p-u32 pair)) (write (%p-u32 (+ 4 pair))))
-         (push read *p-fds*) (push write *p-fds*)
-         #-linux
-         (dolist (fd (list read write))
-           (%p-checked (%p-ioctl fd #x20006601) :close-on-exec))
-         (%p-checked (%p-add-dup actions (if (> write 2) write (%p-source-fd write))
-                                 number) :redirect)
-         (if (> read 2) read (%p-source-fd read)))))))
+(defun %p-redirections (channels redirect)
+  ;; Snapshot inherited descriptors before allocating any pipe, including
+  ;; when one of the three standard descriptors was closed in the parent.
+  (loop for kind in channels for target from 0
+        when (eq kind :inherit)
+          do (when (minusp (%p-valid-fd target 1)) (%child-error :inherit (%p-errno)))
+             (funcall redirect target #+linux (%p-source-fd target) #-linux target))
+  (loop for kind in channels for target from 0
+        collect
+        (ecase kind
+          (:inherit nil)
+          (:null (funcall redirect target nil) nil)
+          (:pipe
+           (let ((pair (%p-allocate 8)))
+             (%p-checked (%p-pipe pair #+linux #o2000000) :pipe)
+             (let ((read (%p-u32 pair)) (write (%p-u32 (+ 4 pair))))
+               (push read *p-fds*) (push write *p-fds*)
+               #-linux
+               (dolist (fd (list read write))
+                 (%p-checked (%p-ioctl fd #x20006601) :close-on-exec))
+               (funcall redirect target (if (> write 2) write (%p-source-fd write)))
+               (if (> read 2) read (%p-source-fd read))))))))
 
+(defun %p-register (child pid pipes)
+  ;; LispWorks collects even unregistered child exits. Use its own wait
+  ;; cell also in non-MP delivered images. Transfer only parent read ends.
+  #+lispworks
+  (sys::record-child-info (setf (%child-info child) (list pid)))
+  (setf (%child-pid child) pid
+        (%child-out child) (second pipes)
+        (%child-err child) (third pipes)
+        *p-fds* (delete (second pipes) (delete (third pipes) *p-fds*)))
+  child)
+
+#-(and linux (or x86-64 x86_64))
 (defun %p-launch (child arguments directory mode environment channels session)
   (when (< most-positive-fixnum #x100000000)
     (error 'unsupported-host-function :function-name 'start-child
            :implementation (lisp-implementation-type)))
   (%p-with-arena
-    ;; Darwin uses pointers, glibc x86-64 uses structures. Reserve aligned
-    ;; storage for either ABI (see the compile-time ECL size check above).
+    ;; Reserve aligned storage for the platform's opaque spawn objects.
     (let ((actions (%p-allocate 512)) (attrs (%p-allocate 512))
           (mask (%p-allocate 128)) (defaults (%p-allocate 128))
           (pid (%p-allocate 4)) (argv (%p-vector (mapcar #'%p-utf8 arguments)))
@@ -257,7 +306,7 @@
            (progn
              (%p-checked (%p-attributes attrs) :attributes)
              (unwind-protect
-                  (let ((out nil) (err nil))
+                  (let (pipes)
                     (when directory (%p-checked (%p-chdir actions (%p-utf8 directory)) :directory))
                     (%p-checked (%p-mask attrs mask) :signal-mask)
                     ;; Restore default INT, PIPE and TERM handling in the child.
@@ -266,26 +315,19 @@
                     (%p-checked (%p-flags attrs (logior 12 #-linux #x4000
                                                         (if session #+linux #x80 #-linux #x400 0)))
                                 :session)
-                    ;; Validate inherited standard descriptors before creating
-                    ;; any pipe, even when one standard descriptor is closed.
-                    (loop for kind in channels for target from 0
-                          when (eq kind :inherit) do (%p-redirect actions target kind))
-                    (loop for kind in channels for target from 0
-                          unless (eq kind :inherit)
-                            do (let ((fd (%p-redirect actions target kind)))
-                                 (case target (1 (setf out fd)) (2 (setf err fd)))))
+                    (setf pipes
+                          (%p-redirections
+                           channels
+                           (lambda (number fd)
+                             (cond ((null fd)
+                                    (%p-checked (%p-add-open actions number (%p-utf8 "/dev/null")
+                                                             (if (zerop number) 0 1) 0) :null-device))
+                                   #-linux
+                                   ((= fd number) (%p-checked (%p-inherit actions number) :inherit))
+                                   (t (%p-checked (%p-add-dup actions fd number) :redirect))))))
                     #+linux (%p-checked (%p-closefrom actions 3) :close-from)
                     (%p-checked (%p-spawn pid (%p-u64 argv) actions attrs argv env) :spawn)
-                    ;; LispWorks collects even unregistered child exits.
-                    ;; Register the same (pid . wait-status) cell that its
-                    ;; pipe API uses, including in non-MP delivered images.
-                    #+lispworks
-                    (sys::record-child-info
-                     (setf (%child-info child) (list (%p-u32 pid))))
-                    (setf (%child-pid child) (%p-u32 pid)
-                          (%child-out child) out (%child-err child) err)
-                    (setf *p-fds* (delete out (delete err *p-fds*)))
-                    child)
+                    (%p-register child (%p-u32 pid) pipes))
                (%p-end-attributes attrs)))
         (%p-end-actions actions)))))
 

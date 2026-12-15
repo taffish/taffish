@@ -16,6 +16,8 @@ Return the operation keyword from a `child-process-error`. Validation can fail b
 
 [Process supervision](../../user/process.md)
 
+On x86-64 Linux, `:launcher` means that the embedded launcher could not be prepared. The target has not run. A missing program or directory reports `:spawn`. [Runtime requirements](../../upgrade-0.5.md)
+
 ## Examples
 
 Check a relative path.

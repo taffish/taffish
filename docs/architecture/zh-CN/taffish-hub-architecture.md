@@ -1,8 +1,8 @@
 # taffish-hub 架构
 
-本页记录 `taffish-hub` 作为 TAFFISH 生态本地工厂的结构和职责。它解释 `taffish-hub` 如何组织 app 工作树、公开仓库源码、index、Web Hub、文档、官网、upstream 更新队列和归档快照。
-
-`taffish-hub` 不是用户本地 TAFFISH home，也不是独立后端服务器。它是维护者侧工作区：先在本地把所有 GitHub-facing 仓库和 app 版本整理到可复现状态，再发布到 `taffish` GitHub organization，并最终被 `taffish-index` 和用户侧 `taf` 消费。
+`taffish-hub` 是维护者准备和审查 App 版本、维护公开仓库和跟踪发布进度的本地工作区。
+这里既有独立仓库，也保存本地队列和归档。用户通过 `taf` 使用已发布的索引和源码仓库安装 App，
+无需复制维护者工作区。
 
 ## 与其他文档的关系
 
@@ -16,29 +16,18 @@
 
 ## 核心定位
 
-`taffish-hub` 的核心定位是：
-
-```text
-local factory for TAFFISH GitHub repositories
-```
-
-这句话有三层含义：
-
-1. `repos/<name>/` 下的目录应能成为独立 GitHub 仓库根目录。
-2. `repos/apps/` 下的 app 工作树最终应发布为 `taffish/<app>` 仓库。
-3. `update/`、`apps-archive/`、`hubctl/` 等目录是维护者侧控制面，不直接成为用户安装来源。
-
-因此，`taffish-hub` 不是一个需要用户安装的 Hub 后端。它的输出物才是用户看到的东西：GitHub app 仓库、`taffish-index` 静态 JSON、`taffish.github.io` 网页、`taffish-docs` 文档和可选的 `taffish.com` 官网。
+1. 各公开仓库有独立的 Git 历史和发布流程。
+2. `repos/apps/` 下的项目可发布为 `taffish/<app>`。
+3. 维护者在本地使用 `update/`、`apps-archive/` 和 `hubctl/`，这些目录不参与 App 分发。
 
 ## 当前工作区布局
 
-当前 `taffish-hub` 工作区大致是：
+下图列出了本页涉及的主要目录。
 
 ```text
 taffish-hub/
   taffish-hub.toml
   README.md
-  docs/
   repos/
     README.md
     .github/
@@ -92,7 +81,6 @@ update = "update"
 | `repos/taffish.github.io/` | Web Hub 源码 | 发布为 `taffish/taffish.github.io`。 |
 | `repos/.github/` | GitHub organization profile | 发布为 `taffish/.github`。 |
 | `repos/taffish-docs/` | 公开文档仓库源码 | 发布为 `taffish/taffish-docs`。 |
-| `docs/` | Hub 工作区维护者文档 | 保存本地工厂规则和运维说明；公开指南位于 `taffish-docs`。 |
 | `taffish.com/` | 官方主页工作区 | `public/` 可部署到 `taffish.com`。 |
 | `apps-archive/` | 已发布 app 快照归档 | 不直接发布，维护者记录。 |
 | `update/` | upstream 更新队列 | 不直接发布，维护者记录。 |
@@ -111,7 +99,7 @@ repos/.github             -> github.com/taffish/.github
 repos/taffish-docs        -> github.com/taffish/taffish-docs
 ```
 
-规则：
+代表公开仓库的目录遵循以下约定。
 
 1. 目录名应尽量等于目标 GitHub repository name。
 2. 每个子目录应能作为独立 repository root 使用。
@@ -146,7 +134,7 @@ github.com/taffish/<app>
 github.com/taffish/bio/tools/<app>
 ```
 
-每个 app 工作树应保持普通 TAFFISH app 项目结构：
+带容器镜像和本地发布草稿的 App 工作树通常包含以下文件。
 
 ```text
 <app>/
@@ -163,16 +151,16 @@ github.com/taffish/bio/tools/<app>
   .github/workflows/build-image.yml
 ```
 
-维护者在这里完成：
+`release.md` 是供 `taf publish --release` 使用的本地草稿。请勿将它纳入发布的源码树。
+
+维护者在此完成以下工作。
 
 1. `taf new` 或迁移旧 app。
 2. 更新源码、元数据、帮助和发布说明。按完整包装版本核对英文 `help-v1` 描述，确认后标记为 `ready`。
 3. `taf check`、`taf run`、`taf build`、必要的科学 smoke test。
-4. 运行 `taf publish --release --dry-run`。交接前确认 Hub 工作树的 `target/` 下只留 `.gitkeep`。
+4. 运行 `taf publish --release --dry-run`。交接前确认 App 工作树的 `target/` 下只留 `target/.gitkeep`。
 5. `taf publish --release --yes`。
-6. 发布后复制快照到 `apps-archive/`。
-
-`hubctl check --all` 会递归扫描这个目录下的 `taffish.toml`。
+6. 核对已发布的版本，将源码快照保存到 `apps-archive/`。
 
 ## apps-archive：发布快照归档
 
@@ -201,52 +189,28 @@ apps-archive/
 
 ## update：维护队列
 
-`update/` 保存 `hubctl` 生成的 upstream 检测报告。
+`update/updates.md` 是记录上游检查结果的审查队列。没有阻塞项时，全量检查
+`hubctl check --all` 可以追加一批扫描结果。请结合队列视图和对应版本的说明判断
+哪些条目仍然阻塞。每批原始统计只反映当次扫描的情况。
 
-核心文件：
+审查队列时，应分别判断以下三件事。
 
-```text
-update/updates.md
-```
-
-`hubctl check --all` 会追加 dated scan batch。开放事项用 `[?]` 标记。维护者完成迁移、测试、发布和归档后，再把事项标记为 `[x]`。
-
-当前语义：
-
-1. `updates.md` 是人工 review 队列，不是自动发布指令。
-2. 未完成的 `[?]` 存在时，`hubctl` 不应继续追加新 batch。
-3. `update/archive/` 可以用于放旧报告或迁移后的历史记录。
-
-这个设计避免 upstream 检测把维护者淹没在重复报告里。TAFFISH app 的升级仍然需要人工判断：上游版本是否可靠、许可证是否变化、参数是否兼容、镜像是否可构建、科学结果是否合理。
+1. 队列分别记录可用更新、已延期的目标和检测错误。发生检测错误时，上游版本状态仍然未知。
+2. 对未登记的条目，`check --finish` 可记录复查通过。仅凭条目已关闭（`[x]`），无法确认 App 已经发布。
+3. 对已登记的候选，按对应版本的流程核对发布。候选就绪、提交已推送、发布已确认是不同状态。遇到网络错误时，本次核对无法确认发布。
 
 ## hubctl：维护者控制工具
 
-`hubctl/` 是 TAFFISH Hub 的维护者侧自动化工具。
+`hubctl` 通过 `taffish-hub.toml` 识别 Hub 根目录，结合 App 元数据和本地监测规则检查上游来源。
+部分版本在全量检查时还会同步已登记候选的发布证据，即使有阻塞项导致无法追加新批次，也可能更新已有记录。
+维护者可另用专门命令预览或显式更新 GitHub 仓库的 About 和 Topics。
 
-它当前刻意只做一件事：
+从 **Hub 工作区根目录** 使用本地构建的程序时，相对路径为 `hubctl/target/hubctl`。
+进入 App 目录后，应使用 `PATH` 上的命令或可执行文件的绝对路径。
+参见[单个 App 的预览示例](automation-pipelines.md#维护者自动化hubctl)，
+以及所在工作区相应版本的 `hubctl/README.md` 和 `update/README.md`。
 
-```sh
-hubctl/target/hubctl check --all
-```
-
-它会：
-
-1. 通过 `taffish-hub.toml` 找到 Hub 根目录。
-2. 扫描 `repos/apps/` 下的 app。
-3. 读取每个 app 的 `[package]` 和 `[upstream]`。
-4. 用 `git ls-remote` 检查 upstream GitHub tags。
-5. 把结果写入或展示为 `update/updates.md`。
-
-它不做这些事：
-
-1. 不编辑 app。
-2. 不构建 Docker 镜像。
-3. 不发布 GitHub 仓库。
-4. 不创建 GitHub Release。
-5. 不归档 app snapshot。
-6. 不同步 Gitee mirror。
-
-这个边界非常重要。`hubctl` 是提醒和队列工具，不是自动迁移系统。未来可以扩展半自动化能力，但每一步都应保留 review gate。
+App 修改、镜像构建、发布、归档和镜像仓库同步仍需分别完成。
 
 ## taffish-index：静态索引仓库
 
@@ -257,7 +221,7 @@ hubctl/target/hubctl check --all
 ```text
 repos/taffish-index/
   .github/workflows/build-index.yml
-  scripts/build-index.lisp
+  scripts/index-phase.lisp
   src/
   index/
     index.json
@@ -265,19 +229,12 @@ repos/taffish-index/
     commands/
 ```
 
-它的工作方式：
+[索引工作流](automation-pipelines.md#自动化二index-扫描与生成)支持定时检查和手动触发。
+定时任务每 4 小时检查一次，距上次发布报告不足 20 小时则跳过更新。
+正式索引采用 GitHub 上的不可变发行标签。可以使用本地 App 工作树进行测试，无需将其加入公开索引。
 
-1. GitHub Actions 手动或每日定时运行。
-2. 安装 SBCL。
-3. 执行 `scripts/build-index.lisp`。
-4. 扫描 `taffish` GitHub organization。
-5. 校验 app 元数据和 release tag。
-6. 写入 `index/`。
-7. 如果生成文件变化，则 commit 并 push。
-
-本地测试可以用 `--local-repo` 扫描 staging app，但正式 index 应以 GitHub organization 和 release tag 为来源。
-
-`taffish-index` 不负责构建容器镜像。它只读取 app 声明的 container metadata，并写入 index。
+`plan`、`inspect` 和 `smoke` 阶段收集发行元数据、镜像身份及各后端检查结果。
+只有 `aggregate` 能发布 `index/` 下的改动。容器镜像由各 App 仓库自己的工作流构建。
 
 ## taffish.github.io：Web Hub
 
@@ -297,21 +254,20 @@ https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
 6. install 命令复制。
 7. index warnings 展示。
 
-它是展示层，不是 CLI 的必要运行条件。即使网页出问题，只要 `taffish-index` 可用，用户仍可以通过 `taf update` 和 `taf install` 使用 app。
+CLI 可独立于网页读取索引。如果没有明确指向已收录版本的 `latest`，仍可用完整版本 ID 选择网页上显示的版本。
+展示顺序不会决定默认安装版本。
 
 ## taffish-docs：公开文档仓库
 
 `repos/taffish-docs/` 是面向公开用户、app 作者和 Hub 维护者的文档仓库。
 
-它和 TAFFISH 主项目源码文档 `docs/` 的区别是：
-
-| 位置 | 面向对象 | 内容边界 |
+| 资料 | 面向对象 | 内容 |
 | --- | --- | --- |
-| `taffish/docs/` | TAFFISH 实现维护者和贡献者 | 源码树开发文档、规范草案、架构记忆。 |
-| `taffish-hub/repos/taffish-docs/` | 公开用户和 app 作者 | 快速开始、语言教程、app 开发指南、公开规范、故障排查。 |
-| `taffish-hub/docs/` | Hub 工作区维护者文档 | 本地工厂和运维说明，不重复承担公开指南职责。 |
+| `taffish/docs/` | 核心项目维护者和贡献者 | 实现、对应版本的规范及架构说明。 |
+| `taffish-hub/repos/taffish-docs/` | 用户和 App 作者 | 教程、开发指南和故障排查。 |
+| Hub 本地维护手册 | Hub 维护者 | 工作区操作流程和维护规则。 |
 
-长期看，公开可读的用户和 app 作者文档应以 `taffish-docs` 为准；TAFFISH 主仓库 docs 应把实现、架构和治理记忆保留在源码附近。
+使用教程前，请核对其适用版本是否与本地安装一致。
 
 ## .github：组织首页
 
@@ -339,7 +295,7 @@ https://github.com/taffish
 2. 安装入口。
 3. Hub 和文档入口。
 4. `taffish-index` 和 app 生态入口。
-5. 当前状态说明。
+5. 提问和交流可前往主仓库 Discussions，可复现的缺陷请提交到相应仓库的 Issues。
 
 组织首页不应承载过多教程细节。教程应放在 `taffish-docs`，app 浏览应放在 `taffish.github.io`。
 
@@ -372,7 +328,7 @@ taffish.com/
 
 ```mermaid
 flowchart TD
-    A["repos/apps<br/>app staging"] --> B["taf check / taf build / taf publish"]
+    A["repos/apps<br/>app staging"] --> B["taf check / taf build / taf publish --yes"]
     B --> C["taffish/&lt;app&gt;<br/>GitHub app repo"]
     C --> D["GHCR image<br/>app workflow"]
     C --> E["taffish-index<br/>scan organization"]
@@ -395,10 +351,10 @@ flowchart TD
 | 能力 | 当前形式 |
 | --- | --- |
 | app 项目骨架 | 由 TAFFISH 主项目 `taf new` 生成。 |
-| app 发布 | 由 `taf publish` 调用 git/gh 完成。 |
+| App 发布 | `taf publish` 默认预演，传入 `--yes` 后通过 Git 和 GitHub CLI 执行。 |
 | app 镜像构建 | 由每个 app 仓库自己的 GitHub Actions 完成。 |
 | index 生成 | 由 `taffish-index` GitHub Actions 完成。 |
-| upstream 检测 | 由本地 `hubctl check --all` 完成。 |
+| 更新审查 | `hubctl` 检查上游来源并协助维护本地队列。 |
 | Web Hub 展示 | 由 `taffish.github.io` 读取静态 index 完成。 |
 
 仍然是人工维护者工作的部分：
@@ -412,16 +368,14 @@ flowchart TD
 7. Gitee mirror 同步。
 8. upstream 更新是否应该接受。
 
-这是合理的。早期 TAFFISH Hub 的重点不是把所有生信维护工作无人化，而是把可机械化的部分固定成可靠轨道，把需要判断的部分留给维护者。
-
 ## 与用户侧 taf 的边界
 
 用户侧 `taf` 不读取 `taffish-hub/` 工作区。用户只关心：
 
-1. `taf update` 读取索引，对其中声明的参数库先校验再在本地启用。同步失败时保留上一次通过校验的参数库。
+1. `taf update` 读取索引，对其中声明的参数库先校验再在本地启用。索引更新成功但参数库同步失败时，CLI 发出警告并以 0 退出。原参数库指针和已安装的副本保留。新安装和修复只能采用与当前索引[来源类别](../../standards/zh-CN/hub-index-spec.md#index-更新)一致的缓存。官方和本地来源互换后，先从选定来源同步参数库。
 2. `taf search` / `taf info` 能查询本地 index。
 3. `taf install` 获取指定版本的源码，优先采用有效的随包 `docs/interface.cwl`。新描述采用英文 [`help-v1`](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)。遇到模板、无效文件或未知 profile 时给出诊断，不自动替换。缺少文件时，若本地参数库中的仓库、App 名称、命令、完整包装版本及来源提交匹配，即可在安装时补齐。已安装版本通过 `taf install --repair` 使用同一查找方式。[修复已安装的 App](../../dev/zh-CN/taf-core/hub-maintenance.md#显式修复)
-4. 安装后的 command 能构建并运行。
+4. 安装时在本地构建命令。另行运行带版本的命令验证实际行为。
 5. 容器化 app 的 image 能被本机 runtime 拉取。
 
 因此，`taffish-hub` 里的 staging、archive、update queue 和 hubctl 都不应泄漏成用户必须理解的概念。它们服务维护者，而不是用户。
@@ -433,10 +387,10 @@ flowchart TD
 1. 每新增一个 publishable repo，就放到 `repos/<repo-name>/`，并确保它能独立发布。
 2. 每新增或更新一个 app，都先放到 `repos/apps/<domain>/<kind>/<app>/`，但 `taffish.toml` 的 repository URL 仍指向 `https://github.com/taffish/<app>`。
 3. app 发布后，把快照复制到 `apps-archive/<app>/versions/<version>/r<release>/`。
-4. 每次 upstream 检测只生成 queue，不直接修改 app。
+4. 先审查上游检测结果，再决定是否修改 App 源码。
 5. `taffish-index` 只索引 canonical GitHub 状态，不索引 staging 工作树作为正式来源。
 6. `taffish.github.io` 只展示 index，不维护自己的 app 列表。
-7. 公开指南保留在 `taffish-docs`，工作区专用维护规则保留在 `docs/`，避免形成两套竞争的事实来源。
+7. 公开指南保留在 `taffish-docs`，工作区操作流程由 Hub 本地维护手册统一说明。
 8. `taffish.com` 保持为官网入口，不承担 app registry 职责。
 
 ## 维护检查清单

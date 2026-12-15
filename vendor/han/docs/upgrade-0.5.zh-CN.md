@@ -6,6 +6,16 @@
 
 跨版本时请在全新的 Lisp 进程里重建应用和参数声明，参数规格结构的内部布局已有变化。两个加载脚本只会临时选中自己的源码目录。若 ASDF 未登记这份源码，开发时请显式加载 `load-han.dev.lisp`。
 
+## 从 0.5.0 升级到 0.5.1
+
+现有调用方式不变。若应用依赖本次兼容修复，可在 ASDF 依赖中声明 `(:version "han" "0.5.1")`。替换完整源码，保留 [C 源文件](../host/child-linux.c)，并在新 Lisp 进程里重建应用。macOS 沿用原来的启动机制。
+
+x86-64 Linux 上的四种 Lisp 在构建时都需要 C11 编译器 `cc`、系统开发头文件、可写的缓存和临时目录。构建时要用 `getrandom` 为私有目录生成名称。每次执行 `load-han.lisp` 或 `load-han.dev.lisp` 都会强制重建，普通的 `asdf:load-system` 可以复用仍有效的编译缓存。应用交付时无需额外的启动器、共享库文件或运行时编译器。
+
+Linux 目标为 x86-64 和 glibc 2.17 及以上。另需内核支持 `getrandom` 和带封印的 `memfd_create`（上游 Linux 3.17 起，发行版可能回移）。受控启动需要挂载并可访问 `/proc/self/fd`，且系统允许加载内嵌模块。能力受限时，捕获 [子进程错误](reference/host/child-process-error.zh-CN.md)或操作为 `:entropy` 的文件错误。不能仅凭 glibc 版本判断兼容性。
+
+同一份 LispWorks 8.1.2 交付程序在若干 glibc 2.17 至 2.39 环境中通过检查。在独立虚拟机中使用相同的 UBI 7.9 运行库（glibc 2.17）时，CentOS 7.9 内核 `3.10.0-1160.el7.x86_64` 和 Ubuntu 内核 `4.4.0-21-generic` 均通过，Ubuntu 内核 `3.13.0-24-generic` 缺少所需调用。部署时请核对实际发行内核和运行权限。系统刚启动时可能需要等待随机源初始化。其他 Lisp 运行库和应用自身也可能有更高的依赖要求。旧版文本进程接口另有限制，见 [run-program](reference/host/run-program.zh-CN.md)。
+
 ## 选择新的进程与文件接口
 
 - 已有文本命令可以继续调用 [`han.os:run-program`](reference/os/run-program.zh-CN.md)。需要原始字节、输出限额或取消时，改用 [`han.process:run-program-supervised`](reference/process/run-program-supervised.zh-CN.md)。传入绝对程序路径和逐项参数，为捕获通道设置字节限额。它返回一个结果对象，调用方须分别核对结束原因、真实退出状态和数据完整性。

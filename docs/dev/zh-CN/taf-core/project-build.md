@@ -55,7 +55,8 @@ target/.<artifact-name>/
 command-wrapper build 会对 `taffish.toml`、`src/` 与 `docs/` 计算稳定的 SHA-256
 身份，其中包括目录结构和二进制文件内容；wrapper 本身也有精确 digest。只有 wrapper、
 snapshot、可执行权限和 `.taf-build.json` 全部匹配时，第二次构建才报告 `up-to-date`，
-且不重写 wrapper 或 snapshot。
+且不重写 wrapper 或 snapshot。构建 Flow 时会在计算摘要前同步项目 `taffish.toml`
+中的 `[dependencies]`，即使报告 `up-to-date` 也可能已写入该文件。
 
 manifest 缺失或损坏、source 改变、产物缺失、snapshot 多出文件或目录，都会触发一次
 精确重建。`help2.md`、`docs2/`、`src2/` 等异常残留没有特殊语义；重建后的 snapshot
@@ -90,7 +91,7 @@ wrapper 会记录运行历史到 JSONL，默认异步写入。可通过环境变
 | --- | --- |
 | `TAFFISH` | 指定配套的 `taffish` 可执行程序路径，供编译和运行历史写入使用。 |
 | `TAF_HISTORY_MODE` | `async`（默认）、`sync` 或 `off`。设为 `0` 也会关闭记录。 |
-| `TAF_HISTORY_FILE` | 指定 history 文件。 |
+| `TAF_HISTORY_FILE` | 指定命令封装写入历史记录的文件。`taf history` 仍读取默认文件。 |
 | `TAFFISH_USER_HOME` | 默认 history home。 |
 
 异步分支先重定向后台子 shell 的标准流，再调用记录函数。这样，即使记录器正在等锁，
@@ -112,9 +113,9 @@ wrapper 会记录运行历史到 JSONL，默认异步写入。可通过环境变
 2. 系统中可用的 Docker。
 3. 系统中可用的 Podman。
 
-构建命令大致是：
+下面以 Docker 为例展示参数顺序，尖括号内为占位符。
 
-```sh
+```text
 docker build -t <image> -f <dockerfile> <root>
 ```
 
@@ -133,7 +134,8 @@ docker build -t <image> -f <dockerfile> <root>
 3. snapshot 是否包含运行所需全部文件。
 4. flow dependency 同步是否和 `project-check` 规则一致。
 5. 容器 image tag 是否仍和 `[package].version/release` 一致。
-6. 重复 command build 是否仍保持零写入，替换失败时是否保留最后有效产物。
+6. 同步 Flow 依赖后，报告 `up-to-date` 的命令构建是否保持 wrapper 和 snapshot
+   不变，替换失败时是否保留最后一对有效产物。
 
 ## 操作状态提示
 

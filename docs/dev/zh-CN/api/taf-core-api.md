@@ -129,7 +129,8 @@
 
 command-wrapper 产物通过私有 build manifest 建立内容身份。未变化且有效的
 wrapper/snapshot 会直接返回，不重写两项产物；重建替换通过 staging 完成，失败时恢复
-最后一个有效产物对。
+最后一个有效产物对。即使命令构建返回 `:up-to-date`，Flow 依赖同步也可能已在检查前
+改写 `taffish.toml`。
 
 返回：
 
@@ -190,6 +191,9 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 
 ## Interface API
 
+安装视图、参数规划与 Flow 帮助属于半稳定接口，隔离编译和字节解码供内部适配使用。
+这些 Lisp 接口可独立于 [MCP 契约](../../../standards/zh-CN/mcp-interface-spec.md)演进。
+
 ```lisp
 (taf.core:installed-interface-view target &key version (scope :user) user-home system-home)
 (taf.core:evaluate-interface-invocation document entry scenario values &optional context)
@@ -201,6 +205,67 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 3. 用规划器获取封装命令参数。检查返回 plist 中的 `:status`、`:diagnostics`、`:assessment` 及可能存在的 `:collection-restriction`。参数计划就绪不授予执行权限，规划过程不运行命令。
 
 数值的原始写法影响判断时，在 `taf.core:with-interface-number-tokens` 中读取描述、输入并完成判定。用 `taf.core:parse-unique-json` 读取输入对象。`taf.core:interface-number-lexemes` 和 `taf.core:interface-default-lexemes` 可取回本次读取记录的数值原文。不能根据已舍入的数值反推原文。
+
+### `taf.core:flow-step-help`
+
+```lisp
+(taf.core:flow-step-help step &key (scope :user) entry scenario)
+```
+
+从 [`analyze-taf-flow`](taffish-core-api.md#taffishcoreanalyze-taf-flow) 的结果中取一个
+步骤的 plist，指定本地安装范围（`:user` 或 `:system`），可选传子 App 的入口 ID
+和用法键。根据返回 plist 的 `:status` 判断下一步。
+
+| 状态 | 含义 |
+| --- | --- |
+| `"dynamic"` | 没有可按字面查询的 App 命令。 |
+| `"unavailable"` | 本地没有可核实的 `help-v1` 描述，查看 `:reason`。 |
+| `"select-entry"` | 未选定唯一入口，查看 `:candidates`，候选列表可能为空。 |
+| `"observations"` | 查看 `:help-query`、`:inputs` 和 `:unresolved-from`，判断能静态匹配哪些选项。 |
+
+入口匹配后，未知用法会引发错误。此查询无法验证 shell 运行时会解析到哪个命令，
+也不能确认 App 会接受这些参数。
+
+### `taf.core:flow-slot-help`
+
+```lisp
+(taf.core:flow-slot-help view process scenario key &optional (trail #()))
+```
+
+传入已就绪的父 App 安装视图、其中选定的 `help-v1` 入口对象、用法键和槽位键。
+可选的祖先向量 `trail` 不含当前父 App。槽位不属于该用法时会报错。返回的 JSON
+对象在 `trail` 末尾加入当前父 App。`helpResolved` 为真时可用 `helpQuery` 查询子 App。
+否则查看 `reason`，区分目标缺失、身份或输入不匹配、循环引用和深度超限等情况。
+仅凭父 App 的 `provided` 声明无法确认是否发生参数覆盖。
+
+这两个帮助接口每次最多读取同一安装范围内的一个子 App，不查询 Index，不安装或
+修复 App，不转发参数，也不执行步骤。
+
+### `taf.core:compile-isolated-invocation`
+
+```lisp
+(taf.core:compile-isolated-invocation kind path args &key command base-command)
+```
+
+这个内部适配接口为隔离的 `/work` 环境编译程序。`args` 为不含启动命令名的参数列表。
+`:file` 和 `:project` 分别接收工作目录内的 TAF 文件和项目目录。使用 `:app` 时，
+调用方须将已核验安装视图中冻结的 `:main-file` 传给 `path`，带版本的 `:artifact` 传给
+`:command`，再传入该安装版本绑定计划中的 `:base-command` 向量。
+
+该接口读取本地文件。路径无效、TAF 源码超过 1 MiB、UTF-8 无效、绑定失败、含嵌套
+`[[taf:` 标记或容器布局不受支持时会报错。返回的 plist 包含 `:program`、`:file`、
+`:image`、`:backend`、`:source-sha256`、`:manifest-sha256` 和 `:program-sha256`。
+编译不暂存文件或运行程序。执行资格检查与用户独立审批仍须按
+[MCP 流程](../taffish-mcp/usage.md)分别进行。
+
+### `taf.core:decode-utf8-octets`
+
+```lisp
+(taf.core:decode-utf8-octets bytes)
+```
+
+这个内部辅助函数在内存中将字节向量解码为字符串。UTF-8 格式错误或序列被截断时，
+报错并指出字节偏移量。它不插入替换字符，也不读写文件。
 
 ## Hub API
 
@@ -257,6 +322,18 @@ opt-in 返回 `taffish.repair-plan/v1`，普通调用的返回结果不变。暂
 repair 参数或执行入口。
 
 安全说明：source URL 会通过 system config 的 rewrite 规则解析。安装会运行 git 和 build 逻辑。
+
+### `taf.core:hub-install-from-project`
+
+```lisp
+(taf.core:hub-install-from-project &key (start-dir (han.os:current-directory))
+  (scope :user) user-home system-home system-bin-dir force-p dry-run-p prompt-p (verbose t))
+```
+
+这个半稳定接口用于[安装本地项目](../taf-core/hub-install-uninstall.md)。它检查项目，
+从 `taffish.toml` 构造记录，并返回 `hub-install` 的结果。项目元数据无效时会报错。
+这条路径不查 Index，不自动安装依赖，只能采用随包提供的参数描述。
+用 `:dry-run-p t` 预览。默认安装时可能复制和构建项目，并在选定范围内写入启动器及安装记录。
 
 ### `taf.core:hub-install-all`
 
@@ -471,10 +548,11 @@ scope init 需要 root。它不修改 shell/editor 配置或权限，不启动�
 | --- | --- |
 | `project-new` | 创建项目文件。 |
 | `project-run` | 执行生成 shell。 |
-| `project-build` | 写 target，可能 build image。 |
+| `project-build` | 可能改写 Flow 依赖、替换 target 产物或构建镜像。 |
 | `project-publish` | git/gh 发布操作。 |
 | `hub-update` | 写入索引，可能访问网络。启用 `:sync-interface-catalog` 时还可更新参数库缓存。 |
 | `hub-install` | clone/copy/build/write launcher。 |
+| `hub-install-from-project` | 复制和构建本地项目，写入安装记录和启动器。 |
 | `hub-install-all` | `yes-p` 为真时可能批量 clone/copy/build/write launcher。 |
 | `hub-upgrade` | `yes-p` 为真时可能安装新版本 app。 |
 | `hub-prune` | `yes-p` 为真时删除旧本地安装目录和 launcher。 |

@@ -20,6 +20,8 @@ Supply an alist of string pairs for `:merge` (override) or `:replace` (exact, ev
 
 [Process supervision](../../user/process.md)
 
+On x86-64 Linux, `:launcher` indicates a failure preparing the embedded launcher before target execution. A missing executable or directory reports `:spawn` with an OS error number. A program that starts and exits 127 has an exit status. [Runtime requirements](../../upgrade-0.5.md)
+
 ## Examples
 
 Wait for a silent command.

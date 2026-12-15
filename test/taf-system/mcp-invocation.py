@@ -85,6 +85,109 @@ def snapshot(root):
             for p in root.rglob("*")}
 
 
+def check_compiler_argv(workspace):
+    source = "<shell>\necho ::$1::\n"
+    path = workspace / "positional.taf"
+    path.write_text(source, encoding="utf-8")
+    for options in ({}, {"args": []}):
+        inline, file = dict(options, source=source), dict(options, path=path.name)
+        _, rows = exchange(workspace, ("taffish_validate_source", inline),
+                           ("taffish_validate_file", file), ("taffish_compile_source", inline),
+                           ("taffish_compile_file", file), (PLAN, dict(file, kind="file")),
+                           mode="readonly")
+        # Validation reports a failed check. Compilation and planning reject the call.
+        for row in rows[:2]:
+            assert accepted(row)["ok"] is False, row
+        for row in rows[2:]:
+            assert row["isError"], row
+            assert row["structuredContent"]["error"]["kind"] == "business-error", row
+        for row in rows:
+            data = row["structuredContent"]
+            assert "$1" in data["error"]["message"] and "shell" not in data, row
+
+    context = "<shell>\necho cmd=::*CMD*:: argv=::*ARGV*::\n"
+    cases = [
+        ("source", dict(source=source, args=["file.txt"]), "echo file.txt"),
+        ("file", dict(path=path.name, args=[""]), "echo "),
+        ("source", dict(source=source, args=["taffish"]), "echo taffish"),
+        ("source", dict(source=context), "echo cmd=taffish argv="),
+        ("source", dict(source=context, args=["--name", "Ada"]), "echo cmd=taffish argv=--name Ada"),
+        ("source", dict(source="<taf-app:shell>\necho original\n", args=[]), "echo original"),
+    ]
+    calls = [("taffish_compile_" + kind, args) for kind, args, _ in cases]
+    _, rows = exchange(workspace, *calls, mode="readonly")
+    for row, (_, _, expected) in zip(rows, cases):
+        assert expected in accepted(row)["shell"].splitlines(), row
+
+    mixed = {"source": "<shell>\necho ::$1:: ::$2:: ::*CMD*::\n"}
+    _, (summary, compiled) = exchange(workspace, ("taffish_summarize_source", mixed),
+                                      ("taffish_compile_source", dict(mixed, args=["one", "two"])),
+                                      mode="readonly")
+    assert {1, 2} <= {arg["name"] for arg in accepted(summary)["args"]}
+    assert "echo one two taffish" in accepted(compiled)["shell"].splitlines()
+
+
+def check_utf8(workspace, project):
+    # Count the decoded text, independently of JSON escaping or the host locale.
+    folder = Path(project["startDir"])
+    (folder / "docs/help.md").write_text("中文", encoding="utf-8")
+    (folder / "release.md").write_text("Aé中B", encoding="utf-8")
+    text = "echo 中文"
+    path = workspace / "unicode.taf"
+    path.write_text(text, encoding="utf-8")
+    large = workspace / "large.taf"
+    large.write_text("#" + "中" * 349525 + "x", encoding="utf-8")
+    before = snapshot(workspace)
+    _, rows = exchange(workspace,
+                       ("taffish_inspect_project", dict(project, helpMaxBytes=2, releaseMaxBytes=5)),
+                       ("taffish_summarize_project_usage", dict(project, helpMaxBytes=3)),
+                       ("taffish_compile_source", {"source": text}),
+                       ("taffish_compile_file", {"path": path.name}),
+                       ("taffish_compile_project", dict(project, args=["--name", "中文"])),
+                       ("taffish_summarize_file", {"path": large.name}), mode="readonly")
+    info, usage, source, file, compiled = map(accepted, rows[:-1])
+    assert "This inspection" in info["trust"]["note"]
+    for field, prefix, size in ((info["help"], "", 6), (info["release"], "Aé", 7),
+                                (usage["help"], "中", 6)):
+        assert (field["text"], field["bytes"], field["truncated"]) == (prefix, size, True), field
+    for preview in (source, file, compiled):
+        assert "中文" in preview["shell"] and preview["bytes"] == len(preview["shell"].encode())
+    assert source["summary"]["bytes"] == file["summary"]["bytes"] == len(text.encode())
+    assert rows[-1]["isError"] and "1048577 bytes" in rows[-1]["structuredContent"]["error"]["message"]
+    inspect = "taffish_inspect_project"
+    limits = dict(project, helpMaxBytes=0, releaseMaxBytes=0)
+    invalid = [("helpMaxBytes", value) for value in (-1, "0", False, None, 1.5)]
+    invalid.append(("releaseMaxBytes", -1))
+    _, rows = exchange(workspace, (inspect, limits),
+                       (inspect, dict(limits, includeHelp=False, includeRelease=False)),
+                       *((inspect, dict(project, includeHelp=False, includeRelease=False, **{key: value}))
+                         for key, value in invalid), mode="readonly")
+    zero, omitted = map(accepted, rows[:2])
+    for name, size in (("help", 6), ("release", 7)):
+        field = zero[name]
+        assert (field["text"], field["bytes"], field["truncated"]) == ("", size, True), field
+        assert omitted[name]["omitted"] and "text" not in omitted[name]
+    for (key, value), row in zip(invalid, rows[2:]):
+        assert row["isError"], (key, value)
+        error = row["structuredContent"]["error"]
+        assert error["kind"] == "business-error" and key in error["message"], error
+        assert "non-negative integer" in error["message"], error
+    assert snapshot(workspace) == before
+
+
+def check_main_analysis(workspace, project):
+    main = Path(project["startDir"]) / "src/main.taf"
+    for body, expected in (("echo ok", "complete"), ("echo ::$1::\n#" + "x" * 1048576, "error")):
+        main.write_text("<shell>\n" + body + "\n", encoding="utf-8")
+        _, (row,) = exchange(workspace, ("taffish_summarize_project_usage", project), mode="readonly")
+        usage = accepted(row)
+        analysis = usage["main_analysis"]
+        assert not usage["args"] and analysis["status"] == expected, analysis
+        if expected == "error":
+            assert "too large" in analysis["message"] and "incomplete" in row["content"][0]["text"]
+            assert usage["help"]["text"]
+
+
 def exercise(root):
     workspace = root / "workspace"
     workspace.mkdir()
@@ -126,6 +229,9 @@ def exercise(root):
         assert preview(rows[0], "file", ARGS) != default_program
         preview(rows[1], "project", ARGS)
         assert snapshot(root) == before, mode
+    check_compiler_argv(workspace)
+    check_utf8(workspace, project)
+    check_main_analysis(workspace, project)
 
 
 with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as temporary:

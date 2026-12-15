@@ -31,6 +31,14 @@ RUNTIME_RESOURCES = {
     "darwin-arm64": "licenses/SBCL-NOTICES.txt",
     "linux-amd64": "licenses/LISPWORKS-RUNTIME.txt",
 }
+SKILL = "skills/reproducible-bioinformatics"
+SKILL_SCRIPTS = {f"{SKILL}/scripts/{name}.sh" for name in ("compare-rows", "hub-path", "mcp")}
+SKILL_FILES = {
+    f"{SKILL}/SKILL.md", f"{SKILL}/agents/openai.yaml", f"{SKILL}/assets/handoff.md",
+    *(f"{SKILL}/references/{name}.md" for name in (
+        "analysis", "apps", "environments", "hub", "local", "mcp", "reproducibility", "workflows")),
+    *SKILL_SCRIPTS,
+}
 
 
 class ReleasePackageTests(unittest.TestCase):
@@ -76,11 +84,14 @@ class ReleasePackageTests(unittest.TestCase):
         (self.repo / program_signer).chmod(0o755)
         (self.repo / template.parent).mkdir()
         (self.repo / template).write_text(template_text.replace(pins[0], self.fingerprint))
-        for name in (*RESOURCES, *RUNTIME_RESOURCES.values()):
+        for name in (*RESOURCES, *RUNTIME_RESOURCES.values(), *SKILL_FILES,
+                     "install/generate-installers.sh", "install/skill-files.txt"):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / name).read_bytes())
         (self.repo / "completion/other-local-file").write_text("private fixture")
+        (self.repo / SKILL / ".taffish-local").write_text("never package local paths")
+        (self.repo / SKILL / "references/scratch.md").write_text("private fixture")
         self.out = self.work / "release output"
         for platform, _ in PLATFORMS:
             for program in PROGRAMS:
@@ -121,10 +132,10 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
             with tarfile.open(path, f"r:{fmt}") as archive:
                 programs = [f"{p}-{platform}-{VERSION}" for p in PROGRAMS]
-                executable_paths = {"target/" + name for name in programs}
+                executable_paths = {"target/" + name for name in programs} | SKILL_SCRIPTS
                 targets = (*programs, MANIFEST, MANIFEST + ".asc", KEY)
                 files = [member for member in archive if not member.isdir()]
-                expected = [*RESOURCES, RUNTIME_RESOURCES[platform],
+                expected = [*RESOURCES, *SKILL_FILES, RUNTIME_RESOURCES[platform],
                             *("target/" + name for name in targets)]
                 self.assertCountEqual([f.name for f in files], expected)
                 for member in files:
@@ -143,7 +154,8 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertEqual(part_digest, hashlib.sha256(mac.read_bytes()).hexdigest())
         self.assertFalse(list(default.glob("*linux*.part*")))
         # Identical bytes with different source mtimes must give identical archives.
-        for path in [self.target / f"taf-linux-amd64-{VERSION}", self.repo / "LICENSE"]:
+        for path in [self.target / f"taf-linux-amd64-{VERSION}", self.repo / "LICENSE",
+                     self.repo / SKILL / "scripts/mcp.sh"]:
             os.utime(path, (946684800, 946684800))
         self.pack(self.target, self.out)
         self.assertEqual((self.out / "ARCHIVE-SHA256SUMS").read_bytes(),
@@ -151,8 +163,44 @@ class ReleasePackageTests(unittest.TestCase):
         self.pack(success=False)
         self.assertEqual((default / "ARCHIVE-SHA256SUMS").read_text().splitlines(), rows)
 
-    def test_license_inputs_must_be_nonempty_regular_files(self):
-        for name in ("LICENSE", "vendor/han/LICENSE", *RUNTIME_RESOURCES.values()):
+    def test_skill_list_rejects_invalid_entries_before_signing(self):
+        manifest = self.repo / "install/skill-files.txt"
+        original = manifest.read_text()
+        # An invalid package must never replace the inner signature.
+        before = (self.target / (MANIFEST + ".asc")).read_bytes()
+        for entry in ("0644 SKILL.md", "0644 ../LICENSE", "0644 /etc/test",
+                      "0644 scripts/mcp.sh", "0755 references/apps.md", "0644 .taffish-local",
+                      "0644 references/bad'name.md"):
+            with self.subTest(entry=entry):
+                manifest.write_text(original + entry + "\n")
+                self.pack(self.target, self.out, success=False)
+                self.assertFalse(self.out.exists())
+        manifest.write_text(original)
+        refs = self.repo / SKILL / "references"
+        refs.rename(self.work / "external")
+        refs.symlink_to(self.work / "external", target_is_directory=True)
+        self.pack(self.target, self.out, success=False)
+        self.assertFalse(self.out.exists())
+        self.assertEqual((self.target / (MANIFEST + ".asc")).read_bytes(), before)
+
+    def test_older_package_and_sign_only_do_not_require_skill_sources(self):
+        (self.repo / "install/skill-files.txt").unlink()
+        shutil.rmtree(self.repo / SKILL)
+        self.run_signer(directory=self.target)
+        self.pack(self.target, self.out, success=False)
+        old = "0.12.0"
+        for path in self.target.glob("*-" + VERSION):
+            path.rename(path.with_name(path.name.replace(VERSION, old)))
+        self.remove_inner_signature()
+        self.run_signer(old, directory=self.target, combined=True)
+        for platform, fmt in PLATFORMS:
+            archive = self.target / f"packages-{old}/taffish-{old}-{platform}.tar.{fmt}"
+            with tarfile.open(archive) as package:
+                self.assertFalse(any(name.startswith("skills/") for name in package.getnames()))
+
+    def test_license_and_skill_inputs_must_be_nonempty_regular_files(self):
+        for name in ("LICENSE", "vendor/han/LICENSE", *RUNTIME_RESOURCES.values(),
+                     SKILL + "/SKILL.md", SKILL + "/scripts/mcp.sh", "install/skill-files.txt"):
             path = self.repo / name
             original = path.read_bytes()
             for kind in ("missing", "empty", "symlink"):
@@ -445,7 +493,15 @@ class SplitArchiveTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
+    def verify(self, success=True):
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "test/verify-release-parts.py"),
+                                 self.archive.name], cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
+        if not success:
+            self.assertIn("release parts:", result.stderr)
+
     def assert_parts(self, content, count):
+        self.verify()
         manifest = Path(str(self.archive) + ".parts")
         rows = manifest.read_text().splitlines()
         self.assertEqual(len(rows), count)
@@ -484,6 +540,51 @@ class SplitArchiveTests(unittest.TestCase):
                 for path in self.work.glob(self.archive.name + ".part*"):
                     path.unlink()
 
+    def test_release_gate_rejects_noncanonical_manifest_and_extra_parts(self):
+        self.archive.write_bytes(b"x" * 8388608 + b"tail")
+        self.split()
+        manifest = Path(str(self.archive) + ".parts")
+        first, last = manifest.read_bytes().splitlines(keepends=True)
+        for label, rows in (
+            ("empty", b""), ("reordered", last + first), ("duplicate", first + first),
+            ("missing", first), ("truncated", first + last[:-1]), ("too many", first * 65),
+            ("wrong digest", b"0" * 64 + first[64:] + last),
+            ("wrong name", first + last.replace(b".part-ab", b".part-ac")),
+            ("bad separator", first.replace(b"  ", b"\t") + last),
+        ):
+            with self.subTest(label=label):
+                manifest.write_bytes(rows)
+                self.verify(success=False)
+        manifest.write_bytes(first + last)
+        extra = Path(str(self.archive) + ".part-extra")
+        extra.write_bytes(b"unlisted")
+        self.verify(success=False)
+        extra.unlink()
+        self.verify()
+
+    def test_release_gate_checks_actual_bytes_and_rejects_links(self):
+        self.archive.write_bytes(b"x" * 8388608 + b"tail")
+        self.split()
+        manifest = Path(str(self.archive) + ".parts")
+        first, last = (Path(str(self.archive) + ".part-" + suffix) for suffix in ("aa", "ab"))
+        for path in (self.archive, manifest, first, last):
+            with self.subTest(path=path.name):
+                backup = self.work / "original"
+                path.rename(backup)
+                self.verify(success=False)
+                path.symlink_to(backup)
+                self.verify(success=False)
+                path.unlink()
+                backup.rename(path)
+        # Even consistent part checksums must fail when the bytes or boundary differ.
+        for head, tail in ((8388607, b"xtail"), (8388608, b"tai"), (8388608, b"fail")):
+            with self.subTest(head=head, tail=tail):
+                first.write_bytes(b"x" * head)
+                last.write_bytes(tail)
+                manifest.write_text("".join(
+                    f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in (first, last)))
+                self.verify(success=False)
+
     def test_existing_outputs_and_other_producer_lock_are_preserved(self):
         self.archive.write_bytes(b"original")
         for name in (self.archive.name + ".parts", self.archive.name + ".part-aa"):
@@ -507,6 +608,7 @@ class SplitArchiveTests(unittest.TestCase):
         self.split(linux, success=False)
         self.archive.write_bytes(b"")
         self.split(success=False)
+        self.verify(success=False)
         self.archive.unlink()
         self.archive.symlink_to(linux)
         self.split(success=False)
@@ -515,6 +617,7 @@ class SplitArchiveTests(unittest.TestCase):
         with self.archive.open("wb") as stream:
             stream.truncate(536870913)  # Sparse, rejected before copying or hashing.
         self.split(success=False)
+        self.verify(success=False)
         self.assertCountEqual(self.work.iterdir(), [linux, self.archive])
 
     def test_publish_failure_removes_only_new_parts_and_allows_retry(self):

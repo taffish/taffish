@@ -1,77 +1,77 @@
 # hub/list, which
 
-`hub/list.lisp` lists locally installed apps or apps in the index. `hub/which.lisp` locates concrete files for a local installation.
+`hub/list.lisp` lists installed Apps or Apps in the cached index. `hub/which.lisp` locates the files for a specific installation.
 
 ## hub/list
 
-`hub-list` has two modes:
+`hub-list` supports two modes.
 
-| mode | Meaning |
+| Mode | Meaning |
 | --- | --- |
-| `:local` / `:installed` | List locally installed apps. |
-| `:online` / `:index` | List apps in the local index. |
+| `:local` / `:installed` | List locally installed Apps. |
+| `:online` / `:index` | List Apps in the cached index. |
 
-It supports scope, limit, and JSON output.
+The CLI defaults to `taf list --local --user`. Both modes accept `--system`,
+`--limit` and `--json`.
 
 ## local list
 
-Local list scans:
+`taf list --local` scans `apps/*/*/install.json` under the selected home.
+It sorts installations by package name, with newer versions first within each
+package. Each item in the JSON output includes the following fields.
 
-```text
-apps/*/*/install.json
-```
-
-It reads install metadata and outputs:
-
-1. package name.
-2. version id.
-3. artifact name.
-4. command name.
-5. launcher file.
-6. bin dir.
-7. command file.
-8. install root.
-9. source dir.
-10. metadata file.
-11. repository/source/ref/commit.
-12. origin kind/value/display.
-13. installed_at.
-14. file existence status.
-
-Local items are sorted by package name, with newer versions first within the same package.
+| Group | Fields |
+| --- | --- |
+| Identity | `name`, `version_id`, `kind`, `artifact_name`, `command_name` |
+| Paths | `launcher_file`, `bin_dir`, `command_file`, `install_root`, `source_dir`, `metadata_file` |
+| Source | `repository_url`, `source_ref`, `source_commit`, `origin_kind`, `origin`, `origin_display` |
+| Installation | `installed_at`, `launcher_exists`, `install_root_exists`, `metadata_exists` |
 
 ## online list
 
-Online list reads packages from `index/current.json` and shows the latest record for each package:
+`taf list --online --json` reads the selected home’s cached `index/current.json`.
+Run `taf update` in the same scope to refresh it. The list contains one item
+per package, sorted by `name`.
 
-1. name.
-2. latest version id.
-3. versions.
-4. kind.
-5. command name.
-6. repository URL.
-7. container image.
+- `versions` lists version IDs in descending order. `latest_version_id` is the
+  [index recommendation](../../../standards/en/hub-index-spec.md#package-entry)
+  from `latest`. It can differ from the first version or be `null`.
+- For `kind`, `command_name`, `repository_url` and `container_image`, the list
+  uses the recommended version’s record. If that record is unavailable, it
+  uses the first listed version when available. The package entry can also
+  supply the command and repository URL.
+
+This fallback only supplies display fields. When `latest_version_id` is `null`,
+`taf info` and `taf install` require an explicit version if you query by package
+name. Choose an ID from `versions`, for example `taf info my-tool 0.1.0-r1`
+and `taf install --dry-run my-tool 0.1.0-r1`.
 
 ## JSON Schema
 
-`hub-list` JSON output schema:
+The JSON output of `hub-list` uses this schema.
 
 ```text
 taffish.list/v1
 ```
 
-This is suitable for future scripts, GUIs, or Hub management tools.
+Use `total` for the number of matches before applying `--limit` and `shown`
+for the number of entries returned in `items`.
 
 ## hub/which
 
-`hub-which` locates a local installation:
+`hub-which` looks up one installation and reads its source and origin metadata.
+It checks whether the launcher, command file, install root, source directory
+and metadata file exist. The `bin_in_path` field indicates whether `bin_dir`
+is on `PATH`. Use `command -v` to check which launcher the shell selects.
 
-1. Find matching install entry.
-2. Read command file, repository, source ref, source commit, and origin.
-3. Check whether launcher, command, install root, source dir, and metadata exist.
-4. Check whether bin is in PATH.
+If the initial lookup finds no match, `taf which` checks the installation
+records again using the same read-only inspection as the App interface query.
+Only a completed check can establish that a version is absent in the selected
+scope. For an invalid installation record, check the receipt. If the message
+includes `inspection-failed`, check the scope and read permissions before
+retrying. An incomplete check alone does not justify a repair.
 
-JSON output schema:
+Successful JSON output uses this schema.
 
 ```text
 taffish.which/v1
@@ -79,13 +79,14 @@ taffish.which/v1
 
 ## which Matching Rules
 
-`which` reuses uninstall matching logic, by:
+`taf which` and `taf uninstall` match the package name, versioned artifact name
+or base command name. If several versions match, specify a version ID, as in
+`taf which --json my-tool 0.1.0-r1`, or use the exact artifact name,
+`taf which --json taf-my-tool-v0.1.0-r1`.
 
-1. package name.
-2. artifact name.
-3. command base.
-
-If multiple versions match, version-id is required.
+When passing a version as a separate argument, the CLI strips one leading
+lowercase `v` as the tag prefix. If the version ID itself is `v0.1.0-r1`,
+pass `vv0.1.0-r1` to preserve the first letter of the ID.
 
 ## Modification Guide
 

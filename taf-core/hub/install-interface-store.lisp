@@ -66,19 +66,17 @@
   ;; which generation was current from a directory name, timestamp or record.
   (let ((generations (han.path:join-path dir "generations/")))
     (when (%catalog-path-present-p generations "directory" t)
-      (multiple-value-bind (out err status)
-          (han.os:run-program
-           (list "/bin/sh" "-c"
-                 "test -r \"$1\" && test -x \"$1\" || exit 1
-                  for p in \"$1\"/*; do
-                    [ -e \"$p\" ] || [ -L \"$p\" ] || continue
-                    case \"${p##*/}\" in taf-update-????????) continue;; esac
-                    printf found; break
-                  done"
-                 "taf-interface-generations" (%catalog-native-name generations)))
-        (declare (ignore err))
-        (%catalog-ensure (eql 0 status) "damaged" "Could not inspect installed interface generations.")
-        (plusp (length out))))))
+      (let ((out (%hub-path-probe-output
+                  "test -r \"$1\" && test -x \"$1\" || exit 1
+                   for p in \"$1\"/*; do
+                     [ -e \"$p\" ] || [ -L \"$p\" ] || continue
+                     case \"${p##*/}\" in taf-update-????????) continue;; esac
+                     printf found; break
+                   done"
+                  "taf-interface-generations" (list (%catalog-native-name generations)) 5)))
+        (%catalog-ensure (member out '("" "found") :test #'equal)
+                         "inspection-failed" "Incomplete generation probe.")
+        (equal out "found")))))
 
 (defun %hub-interface-read (root &key with-provenance-digest)
   "Return the original bytes and provenance, NIL if absent, or :DAMAGED as

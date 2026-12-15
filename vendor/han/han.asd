@@ -2,7 +2,7 @@
   :description "Han foundational Common Lisp utilities"
   :author "Kaiyuan Han"
   :license "MIT"
-  :version "0.5.0"
+  :version "0.5.1"
   :serial t
   :components
   ((:module "test"
@@ -33,6 +33,10 @@
      (:file "child")
      #+(and (or darwin macosx linux) (or sbcl lispworks (and ecl unicode) (and ccl 64-bit-target)))
      (:file "child-native")
+     #+(and linux (or x86-64 x86_64) (or sbcl lispworks (and ecl unicode) (and ccl 64-bit-target)))
+     (:static-file "child-linux.c")
+     #+(and linux (or x86-64 x86_64) (or sbcl lispworks (and ecl unicode) (and ccl 64-bit-target)))
+     (:file "child-linux")
      #-(and (or darwin macosx linux) (or sbcl lispworks (and ecl unicode) (and ccl 64-bit-target)))
      (:file "child-unsupported")))
    (:module "process"

@@ -37,6 +37,8 @@ For a live child, supply an existing executable path and an argument list. Read 
 
 **Synchronous input and output.** With `input` omitted, the child sees EOF. A character stream supplies its remaining contents, and `t` selects `*standard-input*`. A filename can specify the input file. For each output channel, `:string` captures text. `t` or a character output stream replays the captured text after the command finishes and returns `nil` for that channel. Capture and replay use temporary files, so this mode needs a writable temporary directory.
 
+Omitting `:input` or passing `nil` supplies EOF through an empty temporary file. This requires a writable temporary directory even if both outputs go directly to files.
+
 On LispWorks, ECL and CCL, `"./worker"` is resolved in the supplied child directory. Use an absolute executable path if the same program should run in several directories. Explicit values for `PWD` and `OLDPWD` are passed to the child as environment data. When you supply `:directory` on Linux with LispWorks 8.1.2, the directory must be readable and searchable, and `/proc/self/fd` must be accessible. [Working directory and launch errors](../reference/host/run-program.md)
 
 **Live pipes.** A child can block when either output pipe fills. With `run-program`, drain both pipes concurrently and protect cleanup with `unwind-protect`. Use [han.process](process.md) for bounded concurrent byte capture and a deadline.
@@ -51,6 +53,8 @@ On LispWorks, ECL and CCL, `"./worker"` is resolved in the supplied child direct
 ## Drive a child from your own event loop
 
 [`start-child`](../reference/host/start-child.md) returns an owned token and a PID for diagnostics. Pass the token to every subsequent operation. Give the token a single driver. A `host-process`, a caller-constructed structure or a PID cannot substitute for this token.
+
+On x86-64 Linux, `start-child` and both higher-level launchers share one implementation. A directory change affects only the child. A missing executable or working directory signals a startup error with operation `:spawn`. If the system cannot load the embedded launcher the operation is `:launcher`. [Deployment requirements](../upgrade-0.5.md)
 
 Supply an absolute executable path and separate arguments. You can set the child’s working directory. The default environment is inherited. Use `:environment-mode :merge` for additions and overrides, or `:replace` to pass only the listed entries. Both take an association list of string pairs such as `:environment '(("LANG" . "C") ("TAG" . ""))`. With `:replace`, `nil` supplies an empty environment. By default stdin reads from the null device and each output goes to its own pipe.
 

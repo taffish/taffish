@@ -15,7 +15,7 @@ TAFFISH can be viewed as five ecosystem layers:
 
 | Layer | Representative objects | Main responsibility |
 | --- | --- | --- |
-| Core distribution layer | `taffish/taffish` | Distribute `taf`, `taffish`, `taffish-mcp`, install scripts, completions, editor files, and binary releases. |
+| Core distribution layer | `taffish/taffish` | Distribute platform packages containing `taf`, `taffish`, `taffish-mcp` and the [Reproducible Bioinformatics Skill](../../../install/README.md#agent-skill). Provide installers, shell completions and editor files. |
 | App source layer | `taffish/<app>` | Source, tags, releases, Actions, and container images for each taf-app. |
 | Index layer | `taffish/taffish-index` | Publish static JSON index files consumed by local `taf` commands. |
 | Presentation layer | `taffish.github.io` / `taffish/taffish.github.io` | Web Hub for browsing apps, versions, dependencies, and install commands. |

@@ -1,6 +1,8 @@
 # GitHub 组织架构
 
-本页记录 TAFFISH 的 GitHub 组织结构、仓库职责、发布链路和 Gitee 镜像关系。它描述的是生态拓扑，不替代 `taffish.toml`、hub index 或 install metadata 的字段规范。具体 GitHub Actions、index job、GHCR 发布和 Gitee 同步的分工，见 [自动化流水线架构](automation-pipelines.md)；单个 app 从创建到用户可安装的状态推进，见 [app 发布生命周期](app-release-lifecycle.md)；维护者本地工厂结构见 [taffish-hub 架构](taffish-hub-architecture.md)。
+本页说明 GitHub 上的 TAFFISH 仓库及其 Gitee 镜像之间的关系。各工作流的职责见[自动化流水线架构](automation-pipelines.md)。
+[App 发布生命周期](app-release-lifecycle.md)介绍单个 App 从创建到安装的过程。
+[Hub 架构](taffish-hub-architecture.md)介绍维护者使用的本地工作区。
 
 ## 核心原则
 
@@ -22,8 +24,8 @@ Gitee organization: taffish-org
 
 ```mermaid
 flowchart TD
-    A["taffish/taffish<br/>core CLI distribution"] --> B["taf new / taf publish"]
-    B --> C["taffish/<app><br/>one taf-app per repository"]
+    A["taffish/taffish<br/>core CLI distribution"] --> B["taf new / taf publish --yes"]
+    B --> C["taffish/&lt;app&gt;<br/>one taf-app per repository"]
     C --> D["Git tag<br/>v&lt;version&gt;-r&lt;release&gt;"]
     C --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
     C --> F["taffish/taffish-index<br/>static index.json"]
@@ -41,10 +43,10 @@ flowchart TD
 
 | 仓库 | 角色 | 说明 |
 | --- | --- | --- |
-| `taffish/taffish` | 核心源码与命令发布仓库 | 包含源码、`taf`、`taffish`、`taffish-mcp`、安装脚本、shell completion、Vim 文件、文档和二进制 release 载荷。 |
+| `taffish/taffish` | 核心源码与发布仓库 | 维护 `taf`、`taffish` 和 `taffish-mcp` 的源码、[Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md)、安装脚本、Shell 补全、Vim 文件、文档和平台包。 |
 | `taffish/.github` | 组织首页仓库 | GitHub organization profile 和项目总览。 |
 
-`taffish/taffish` 是源码仓库，也是本地 CLI 发行物入口。它应继续作为用户安装 `taf`、`taffish` 和 `taffish-mcp` 的核心入口。
+安装三个命令请从[主仓库](../../../README-CN.md#快速安装)开始。0.13.0 的两个平台包包含相同的 Skill 文件。[安装器](../../../install/README-CN.md#agent-skill)管理供本地客户端发现 Skill 的链接，保留客户端原有的 MCP 配置。
 
 ### 文档和展示仓库
 
@@ -59,7 +61,8 @@ flowchart TD
 
 | 仓库 | 角色 | 说明 |
 | --- | --- | --- |
-| `taffish/taffish-index` | 静态 app index | 发布 `index/index.json`，供 `taf update` 下载。 |
+| `taffish/taffish-index` | 静态 App 索引 | 发布 `index/index.json`，供 `taf update` 下载。 |
+| `taffish/interface-catalog` | 按版本保存的 App 参数描述 | 当索引声明参数库快照时，`taf update` 先校验，再供本地使用。 |
 
 默认 index URL：
 
@@ -67,7 +70,7 @@ flowchart TD
 https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
 ```
 
-index 是本地 `taf` 与远端 app 生态之间的目录层。用户的 `taf search`、`taf info`、`taf install` 都不直接扫描 GitHub organization，而是消费本地缓存的 index。
+index 是本地 `taf` 与远端 app 生态之间的目录层。`taf search`、`taf info` 和索引安装读取本地索引缓存。私有安装 `taf install --from .` 直接使用本地项目。
 
 ### app 仓库
 
@@ -103,17 +106,18 @@ taf-<app-name>-v<version>-r<release>
 
 ## app 仓库职责
 
-一个 app 仓库应承担：
+使用 TAFFISH 0.13.0 发布 App 时，仓库中应有 `taffish.toml`、清单声明的主文件
+（通常为 `src/main.taf`）、`docs/help.md`、README 和 LICENSE。
+使用 `taf publish` 预演或正式发布时，都需要在 `docs/interface.cwl` 中提供与该版本匹配、
+状态为 `ready` 的 `help-v1` 参数描述。详见[项目发布要求](../../standards/zh-CN/taffish-project-spec.md)。
 
-1. 保存 `taffish.toml`、`src/main.taf`、`docs/help.md`、README、LICENSE。
-2. 用 Git tag 标识不可变版本。
-3. 可选通过 GitHub Actions 构建并发布容器镜像。
-4. 通过 release 或 tag 暴露可被 index 引用的 source ref。
-5. 保持 `[repository].url` 指向 canonical GitHub URL。
+使用不可变的 Git 标签标识版本，`[repository].url` 应指向 GitHub 上的正式仓库。
+索引通过标签发现版本。维护者可以选择是否创建 GitHub Release。
 
-app 仓库不应该自己充当全局 registry。全局发现、搜索和安装入口应由 `taffish-index` 和 Hub 承担。
-
-带 Dockerfile 的 app 仓库也应拥有自己的 `build-image.yml`。`taf new --docker` 已经能生成这个 workflow：它在 tag push 或手动触发时读取 `[container]` 配置，构建并推送 `ghcr.io/taffish/<app>:<version>-r<release>`。这个 workflow 只负责该 app 的容器镜像，不负责全局 index。
+使用 Dockerfile 的 App 应在自己的仓库中维护 `build-image.yml`。
+`taf new NAME --tool --docker` 会生成这个工作流。推送版本标签或手动触发后，
+工作流读取 `[container]` 配置，构建镜像并推送到
+`ghcr.io/taffish/<app>:<version>-r<release>`。索引由独立的工作流更新。
 
 ## 发布链路
 
@@ -124,26 +128,30 @@ app 仓库不应该自己充当全局 registry。全局发现、搜索和安装�
 ```text
 taf new
   -> 生成 taf-app 项目骨架
-taf build
-  -> 生成 target/<artifact>
-  -> 同步 flow dependencies
-taf publish
-  -> 检查项目
-  -> 检查 LICENSE / release.md
-  -> git commit
-  -> git tag v<version>-r<release>
-  -> git push
-  -> 可选 GitHub Release
-app image workflow
+taf check
+  -> 校验项目和依赖
+taf build（发布命令不要求预先构建）
+  -> 生成本地启动脚本和冻结快照
+taf publish --release --dry-run
+  -> 检查项目、ready 参数描述、LICENSE 和 release.md
+  -> 核对仓库、tag 和 Release 计划
+taf publish --release --yes
+  -> 确认发布提交、推送并建立 tag v<version>-r<release>
+  -> 确认 GitHub Release 已创建
+app image workflow（容器化 App）
   -> 构建并推送 GHCR 镜像
 taffish-index workflow
   -> 读取 app metadata
   -> 更新 taffish-index
 taf update
   -> 用户下载 index
-taf install
-  -> 用户按 index clone/copy source 并本地 build
+taf install <app> <version-id>
+  -> 用户按索引获取指定版本源码并在本地构建命令
+<command>-v<version-id>
+  -> 运行最小示例并核对结果
 ```
+
+`taf publish` 默认预演，只有传入 `--yes` 才执行发布。仅发布源码和 tag 时，两步都省略 `--release`。
 
 其中 `taf publish` 不负责 GitHub 登录，也不负责 Gitee 镜像同步。认证、权限和镜像同步属于环境和平台治理问题。
 
@@ -156,10 +164,10 @@ taf install
 核心原则：
 
 1. index 中的 repository/source 默认指向 GitHub canonical URL。
-2. Gitee 镜像通过用户配置中的 `source.rewrite` 实现。
+2. 在用户配置中用 `[index].url` 指定索引镜像，用 `[[source.rewrite]]` 指定 App 源码镜像。
 3. index schema 必须符合 `taffish.index/v1`。
 4. index 可以被 GitHub raw、Gitee raw 或本地文件分发，但 schema 不变。
-5. index job 不构建 Docker/GHCR 镜像，只记录 app 已声明的 container metadata。
+5. 各 App 工作流负责构建镜像。索引工作流核对已发布镜像的摘要和平台，记录各后端的测试结果。
 
 GitHub 默认：
 
@@ -173,7 +181,12 @@ China profile 默认：
 https://gitee.com/taffish-org/taffish-index/raw/main/index/index.json
 ```
 
-当前 `taffish-index` 的实现使用 GitHub Actions 每日定时或手动扫描 `taffish` 组织，并把生成的 `index/` 文件 commit 回 `taffish-index` 仓库。它优先索引 release tag，默认不把默认分支 snapshot 纳入正式 index。
+[索引工作流](automation-pipelines.md#自动化二index-扫描与生成)每 4 小时检查一次。
+如果上次发布报告距今不足 20 小时，定时任务会跳过更新。手动请求不受该间隔限制。
+正式索引采用不可变发行标签。只有聚合任务可以提交并推送校验过的 `index/` 文件。
+
+GitHub 的 Latest 标记和索引中的[默认安装版本](../../standards/zh-CN/hub-index-spec.md)各有用途。
+包的 `latest` 为 `null` 时，请用完整版本 ID 选择已收录的版本。
 
 ## 自动化分工
 
@@ -186,7 +199,8 @@ TAFFISH 生态至少有四条相互独立的自动化：
 | Web Hub deploy/read | `taffish/taffish.github.io` | 展示 index 中的 app、版本、依赖和安装命令。 |
 | Gitee mirror sync | 镜像维护流水线 | 同步 GitHub canonical 仓库到 `taffish-org`。 |
 
-`taffish-hub` 里还有维护者侧的 `hubctl`：它用于 upstream 版本检测和更新队列，不直接修改 app、不构建镜像、不发布仓库。
+维护者在 [Hub 工作区](taffish-hub-architecture.md)使用 `hubctl` 检查上游来源并管理审查队列。
+关闭条目不会发布 App。发布结果需按版本单独核实。
 
 这些自动化必须保持职责隔离。app 构建失败不应破坏全局 index；网页部署失败不应影响 `taf update`；Gitee 镜像不应改写 canonical index；upstream 检测不应自动替维护者升级科学软件。
 
@@ -247,7 +261,7 @@ GitHub organization 应至少区分几类权限：
 | 范围 | 建议权限 |
 | --- | --- |
 | `taffish/taffish` | 严格限制写权限，release 需要审核。 |
-| `taffish-index` | 自动化 bot 可写，人工变更需要 review。 |
+| `taffish-index` | 仅授予聚合任务工作流写权限，人工变更须经审查。 |
 | app 仓库 | app maintainer 可写，核心维护者保留 admin。 |
 | `.github` 和 docs | 核心维护者维护，避免首页信息漂移。 |
 | GHCR packages | 与 app 仓库权限绑定，避免镜像被错误覆盖。 |

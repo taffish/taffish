@@ -5,13 +5,14 @@
 
 ## history 的作用
 
-history 在 active user home 下写入 JSONL 文件：
+`taf` 自身的历史记录写入当前用户目录下的 JSONL 文件。
 
 ```text
 logs/history.jsonl
 ```
 
-build wrapper 执行时会写入 runtime history。
+生成的命令封装默认也写入这个文件。非空的 `TAF_HISTORY_FILE` 仅改变封装的写入位置，
+`system-history` 和 `taf history --path` 仍使用默认文件。
 
 `system-record-history-event` 接收 event、status、project、command、args、
 cwd、backend、exit code、extra metadata 和 taf version。project 会展开为
@@ -28,12 +29,13 @@ wrapper 以 NUL 分隔字段，将原始参数及其数量交给配套的 `taffi
 | 参数 | 行为 |
 | --- | --- |
 | `:last` | 返回最后 N 行，默认 20。 |
-| `:id` | 按 id 过滤。 |
+| `:id` | 按 JSON 对象顶层的字符串 `id` 筛选，跳过损坏的记录，再应用 `:last`。 |
 | `:json-p` | 原样输出 JSONL。 |
 | `:path-p` | 只输出 history 文件路径。 |
 | `:clear-p` | 清空 history。 |
 
-history 查询使用轻量字符串字段提取，不是完整 JSON 查询引擎。
+`%history-id-line-p` 解析 JSON 来匹配 ID。仅人类可读的摘要使用简单的字符串匹配
+提取字段。JSONL 输出保留原行。
 
 history header、label、空状态文本和 clear 结果使用当前解析出的人类语言。原始 JSONL 输出、
 event field、ID、status、command 与落盘记录保持语言不变。

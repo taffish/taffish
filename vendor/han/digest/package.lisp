@@ -9,7 +9,7 @@
 (in-package :han.digest)
 
 (defun help (&optional (stream *standard-output*))
-  (let ((text "han.digest v0.5.0
+  (let ((text "han.digest v0.5.1
 SHA-256 (lowercase hex or :format :octets) and ZIP CRC-32 (unsigned integer).
 Use sha256-file, sha256-stream, sha256-octets or sha256-string (UTF-8).
 For chunks, call make-sha256-context, sha256-update, then sha256-finalize.
@@ -19,6 +19,6 @@ CRC32 has the same binary inputs and context operations.
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.5.0"))
+  (let ((version "0.5.1"))
     (when stream (format stream "han.digest v~A~%" version))
     version))

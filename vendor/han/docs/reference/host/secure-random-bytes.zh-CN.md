@@ -12,9 +12,9 @@
 
 ## 说明
 
-通过操作系统的 `getentropy` 取得指定数量的字节，返回新建的 `(vector (unsigned-byte 8))`。零对应空向量。负数或非整数触发 `type-error`。请求长度须能分配为向量。
+从操作系统取得指定数量的字节，返回新建的 `(vector (unsigned-byte 8))`。零对应空向量。负数或非整数触发 `type-error`。请求长度须能分配为向量。
 
-每次系统调用至多获取 256 个字节，必须全部取得才算成功。随机源出错时触发操作为 `:entropy` 的 `file-operation-error`。不会返回部分结果，也不会改用 Lisp 伪随机数。如何编码或使用字节由调用者决定。
+x86-64 Linux 直接调用内核的 `getrandom`（标志为 0），系统随机源初始化前可能等待。macOS 使用 `getentropy`。每次至多请求 256 字节，短读后继续读取，中断时重试。缺少系统调用、零进度或其他错误触发操作为 `:entropy` 的 `file-operation-error`。不会返回部分结果，也不会改用 Lisp 伪随机数。
 
 ## 示例
 

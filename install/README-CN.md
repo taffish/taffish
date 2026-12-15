@@ -8,10 +8,11 @@
 
 - `install-taffish.template.sh`：唯一 canonical POSIX `sh` 实现。
 - `generate-installers.sh`：生成并检查 provider-specific 脚本。
+- [`skill-files.txt`](skill-files.txt) 列出打包脚本和两份安装器共用的 Skill 文件路径和权限。
 - `install-taffish.sh`：GitHub 安装器。
 - `install-taffish.gitee.sh`：Gitee/中国地区 raw 安装器。
 
-不要分别编辑两个生成脚本。修改模板后运行：
+修改模板或 Skill 文件清单后，一起重新生成两个安装脚本。
 
 ```sh
 install/generate-installers.sh
@@ -30,11 +31,15 @@ Gitee 通过所选标签的 `target/packages-<version>/` 提供下载。
 | 平台 | 标签内文件名 | 解包工具 |
 | --- | --- | --- |
 | Apple Silicon Mac，macOS 15 及以上 | `taffish-<version>-darwin-arm64.tar.xz` | 系统自带的 `/usr/bin/tar` 支持 XZ |
-| x86-64 Linux | `taffish-<version>-linux-amd64.tar.gz` | `tar` 和 `gzip` |
+| [基于 glibc 的 x86-64 Linux](#linux-运行条件) | `taffish-<version>-linux-amd64.tar.gz` | `tar` 和 `gzip` |
 
 默认 Gitee/macOS 下载使用同目录的 `.tar.xz.parts` 清单和每片最多 8 MiB 的 `.part-aa`、`.part-ab` 等文件，安装器自动按顺序合并成上表中的完整包，再校验、验签和解包。安装命令不变；缺片或校验失败时停止，不回退到 GitHub。GitHub、Linux 和显式 `--url` 仍下载完整包。分片规则用于适配 [Gitee 大于 10 MB 的 raw 文件需要认证的限制](https://help.gitee.com/repository/file-operate/raw#认证)。
 
 ### 0.12.0 起的本地安装
+
+如果通过浏览器下载压缩包，**macOS** 可能在安装或升级时阻止程序启动。即使 SHA-256 校验和 GPG 验签均已通过，安装器仍可能提示 `candidate smoke test failed: taf --version`。仅凭这条提示无法确定原因。请查看 macOS 是否有拦截提示，并遵守所在机构的软件部署要求。
+
+Mac 能联网时，建议按[终端安装步骤](#安装入口)操作。如果目标 Mac 离线，可在可信的联网电脑上用 `curl` 从官方发布页下载完整压缩包，将压缩包、安装脚本和三个验签文件一起传到目标 Mac。请确保五个文件来自同一版本，并保留安装校验。
 
 本地安装使用完整平台包，不直接读取分片清单。若手动下载了 Gitee 分片，先按 `.parts` 清单中的顺序拼回标准包名；保留相邻的原包校验清单、签名和公钥，再执行本地安装。
 
@@ -84,7 +89,7 @@ sh install-taffish.sh --local --archive /path/to/my-package --verify gpg
 0.13.0 发布副本中的 `target/packages-0.13.0/`。维护者制作安装包的步骤见
 [源码构建指南](../docs/dev/zh-CN/build-from-source.md)。
 
-包中程序及配套文件的布局如下。
+0.13.0 平台包的目录如下。每个包只含对应平台的运行时许可文件。
 
 ```text
 target/
@@ -94,11 +99,24 @@ target/
   SHA256SUMS
   SHA256SUMS.asc
   TAFFISH-RELEASE-KEY.asc
+LICENSE
+vendor/han/LICENSE
+licenses/
+  SBCL-NOTICES.txt       (macOS)
+  LISPWORKS-RUNTIME.txt  (Linux)
+skills/reproducible-bioinformatics/
+  SKILL.md
+  agents/
+  assets/
+  references/
+  scripts/
 completion/
+  README.md
   bash/
   zsh/
   fish/
 vim-highlight/
+  README.md
   syntax/
   ftdetect/
 ```
@@ -109,20 +127,21 @@ vim-highlight/
 默认校验模式是 `--verify auto`：
 
 - 官方 GitHub 和 Gitee 安装必须在替换命令前，让每个选中二进制匹配
-  `SHA256SUMS` 中唯一的条目；
-- signed manifest、release key、`gpg` 和 `gpgv` 可用时，还会根据内置 TAFFISH
-  release-key fingerprint 校验签名；
+  `SHA256SUMS` 中唯一的条目。
+- 清单签名、发布公钥、`gpg` 和 `gpgv` 可用时，安装器还会根据内置的 TAFFISH 发布公钥指纹验证签名。
 - 用 `--local` 选择的包或使用标准版本文件名的平台包在 `auto` 模式下要求两份清单，镜像及 `--archive` 同样适用。
-  其他自定义归档或显式程序 URL 缺少程序清单时可按未校验状态安装；
+  其他自定义归档或显式程序 URL 缺少程序清单时可按未校验状态安装。
 - `--verify sha256` 和 `--verify gpg` 会强制对应等级，`--verify none` 是显式退出校验。
 
-通过 `curl | sh` 获取的安装器脚本本身不会被 payload checksum 独立认证。高安全
-bootstrap 应先从独立可信渠道获取并检查 fixed-tag 安装器，再在本地运行。二进制载荷
-仍会在安装前完成上述校验。
+平台包校验不覆盖安装脚本本身。如需确认脚本来源，请通过独立可信渠道核实固定标签下的脚本，检查后在本地运行。
+
+安装包包含 `taffish-mcp`。连接 AI 客户端前，请查看 [MCP 模式与配置](../docs/dev/zh-CN/taffish-mcp/usage.md)。
 
 ### 发布验签
 
 离线安装单个平台包时，从可信渠道取得安装脚本，将校验文件放在压缩包旁，运行 `sh install-taffish.sh --local --verify gpg`。安装器使用固定的发布公钥指纹验证包外和包内两份清单。
+
+在 macOS 上，`--verify gpg` 验证的是 TAFFISH 发布签名。如果所在机构要求 Apple 代码签名或公证，请在部署前另行核实。
 
 若要独立校验两个已下载的平台包，在包所在目录查看公钥指纹。
 
@@ -155,10 +174,12 @@ taf config language auto     # 恢复跟随系统语言
 TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 ```
 
-该偏好也适用于 `taffish --help` 和 `taffish-mcp --help`，不改变生成的 shell 或 MCP
-协议。管理员可用 `sudo taf config language zh --system` 设置系统默认值；用户偏好和
-环境变量仍有更高优先级。普通重复安装保留已有配置；`--force-config` 会显式替换配置，
-切换语言不需要使用它。外部语言包是可选能力，详见
+运行 `taf config language` 查看当前设置。切换到中文用 `taf config language zh`，
+切换到英文用 `taf config language en`。切换语言无需重新安装 TAFFISH 或使用 `--force-config`。
+
+语言偏好也适用于 `taffish --help` 和 `taffish-mcp --help`，不改变生成的 shell 代码或 MCP
+协议。管理员可用 `sudo taf config language zh --system` 设置系统默认语言，用户偏好和
+环境变量仍有更高优先级。外部语言包为可选项，详见
 [语言配置说明](../docs/standards/zh-CN/localization.md)。
 
 ## 依赖
@@ -168,8 +189,21 @@ TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 `shasum`；在线来源需要 `curl` 或 `wget`。默认 `auto` 模式下，`gpg` 和 `gpgv` 是
 可选签名增强；严格 `--verify gpg` 模式要求两者都存在。
 
-0.13.0 构建的三个命令均内置 Han Lisp 0.5.0。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
+0.13.0 构建的三个命令均内置 Han Lisp 0.5.1。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
 只链接 macOS 系统库，无需 Homebrew 或 `zstd`。Linux 版本用 LispWorks 构建。两个平台的用户均无需另外安装 Lisp 实现。
+
+### Linux 运行条件
+
+x86-64 Linux 平台包中的程序已内嵌进程启动模块。只有[从源码构建](../docs/dev/zh-CN/build-from-source.md)时才需要 C 编译器。
+
+Han Lisp 0.5.1 面向 glibc 2.17 及以上版本。在老旧集群或受限主机上，还需核对内核能力和本地策略。
+获取安全随机字节需要 `getrandom`。受监督进程和后台进程的启动需要支持文件封印的 `memfd_create`，
+能访问 `/proc/self/fd`，且系统允许加载内嵌模块。发行版可能将这些功能移植到旧内核，
+仅凭版本号无法判定兼容性。详见 [Han Linux 兼容说明](../vendor/han/docs/upgrade-0.5.zh-CN.md)。
+
+在共享或受限主机上，请用实际使用 TAFFISH 的账户试一下所需操作，例如[查询已安装 App 的参数](../docs/dev/zh-CN/taffish-mcp/usage.md#三种用法)或预览一次调用。仅凭 `--version` 正常返回，无法确认主机允许启动这些检查所需的进程。
+
+在精简 Linux 镜像中使用 `taf run` 时，建议提供独立的 GNU Coreutils 命令。若 `mktemp` 是指向 BusyBox 的软链接，解析链接后可能丢失命令名，导致临时目录创建失败。
 
 ## 默认路径和 scope
 
@@ -178,8 +212,7 @@ TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 | user | `~/.local/bin` | `~/.local/share/taffish/bin` | `~/.local/share/taffish` |
 | system | `/usr/local/bin` | `/usr/local/bin` | `/opt/taffish` |
 
-安装器 scope 不会成为后续 CLI 的持久默认值。维护 system state 时仍要显式使用
-`--system`：
+安装核心命令时选择的范围仅对本次安装有效。后续支持范围选项的 `taf` 命令仍默认使用个人范围。查看和维护系统范围的内容时，请显式加上 `--system`。
 
 ```sh
 sudo taf update --system
@@ -188,25 +221,37 @@ sudo taf install --system fastqc
 taf list --system
 ```
 
-user 安装需要把两个用户命令目录加入 `PATH`：
+核心命令和 app 都按个人范围安装时，请把两个命令目录都加入 `PATH`。
 
 ```sh
 export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
 ```
 
-共享服务器使用 Apptainer 时，新建的 system SIF 目录采用管理员管理的 `0755`，已有
-目录保留当前权限。普通安装不会把 cache 开放给所有用户写入。只有可信服务器确实需要
-sticky shared cache 时才使用：
+如果核心命令全局安装，app 通过 `taf install --user` 安装，请将个人 app 的命令目录和全局命令目录依次放在 `PATH` 开头。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh \
-  | sudo sh -s -- --system --shared-sif-cache
+export PATH="$HOME/.local/share/taffish/bin:/usr/local/bin:$PATH"
+```
+
+运行 `command -v taf` 核对实际路径。全局安装应指向 `/usr/local/bin/taf`。如果仍在使用 `$HOME/.local/bin` 中的旧版，请检查 shell 配置文件中 `PATH` 的目录顺序，再打开新终端核对。
+
+**共享访问。** 使用 `--system` 时，安装器以 `022` 掩码创建命令目录、数据目录、共享子目录和缺失的上级目录，通常权限为 `0755`，关闭 Skill 时也相同。默认保留已有目录的权限，对可能受限的路径发出警告。请与管理员核对具体路径。管理员安装成功后，仍需用普通账户检查能否逐级进入目录、运行三条命令、访问共享 App 和所需的 Skill 链接。
+
+共享服务器使用 Apptainer 时，首次缓存 SIF 镜像需要可写目录。新建的系统 SIF 目录由管理员管理，权限为 `0755`，已有目录保留原权限。管理员可用 `sudo` 预先缓存常用镜像，用户也可以使用个人缓存。仅在可信服务器上需要允许多人写入缓存时，才显式开启以下选项。
+
+```sh
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
+    sudo sh "$installer" --system --shared-sif-cache
+)
 ```
 
 `--shared-sif-cache` 只把 `<TAFFISH_HOME>/images/sif` 设置并验证为准确的 `1777`，
 不会递归修改 `/opt/taffish`。等价长形式为 `--sif-cache-policy shared`。
 
-安装器识别以下环境变量：
+安装器和 `taf` 共用以下路径设置。
 
 ```text
 TAFFISH_USER_HOME
@@ -214,38 +259,113 @@ TAFFISH_SYSTEM_HOME
 TAFFISH_SYSTEM_BIN_DIR
 ```
 
+使用 `--prefix DIR` 时，核心命令装到 `DIR/bin`，TAFFISH 数据目录为 `DIR/share/taffish`。可用 `--bin-dir` 和 `--taffish-home` 分别覆盖这两个路径。三个选项对应的环境变量 `TAFFISH_INSTALL_PREFIX`、`TAFFISH_INSTALL_BIN_DIR` 和 `TAFFISH_INSTALL_HOME` 仅供安装器使用。自定义路径时，默认[安装 Skill 但不创建链接](#agent-skill)。请将核心命令目录加入 `PATH`，并为后续的 `taf` 命令配置相同的路径。
+
+- 个人范围下，将 `TAFFISH_USER_HOME` 设为选定的用户数据目录，并将 `$TAFFISH_USER_HOME/bin` 加入 `PATH`。单独修改核心命令目录不会改变个人 app 目录。
+- 系统范围下，请让管理员和用户都将 `TAFFISH_SYSTEM_HOME` 和 `TAFFISH_SYSTEM_BIN_DIR` 设为选定的系统路径。
+
+路径含中文等非 ASCII 字符时，请使用 UTF-8 区域设置。在 Linux 的纯 `C` 区域设置下，用 LispWorks 构建的程序可能读不到环境变量中的这类路径，转而使用默认目录。向自定义目录写入前，请在同一环境中运行 `taf config path --user` 或 `taf config path --system`，确认当前范围的 `config.toml` 路径位于预期目录下。[数据目录规范](../docs/standards/zh-CN/system-home-spec.md#home-路径)
+
+## Agent Skill
+
+在线或离线安装通过校验的 0.13.0 平台包时，安装器默认将一份 [Reproducible Bioinformatics](../skills/reproducible-bioinformatics/SKILL.md) 放在 `<TAFFISH_HOME>/share/skills/reproducible-bioinformatics/`。按标准路径安装时，安装器会在所选范围的下列目录中创建指向该副本的 `reproducible-bioinformatics` 符号链接，即使客户端尚未安装。用 `--dry-run` 预览具体路径。
+
+| 范围 | 通用目录 | 客户端目录 |
+| --- | --- | --- |
+| 个人 | `~/.agents/skills` | `~/.claude/skills` |
+| 系统，Linux | `/etc/agents/skills` | `/etc/codex/skills`、`/etc/claude-code/.claude/skills`、`/etc/opencode/skills` |
+| 系统，macOS | `/etc/agents/skills` | `/etc/codex/skills`、`/Library/Application Support/ClaudeCode/.claude/skills`、`/Library/Application Support/opencode/skills` |
+
+各客户端自行决定扫描哪些位置。系统安装不进入各用户的个人目录。安装器会保留名为 `taffish` 的旧 Skill 入口。
+
+**安装后检查。** 本次选中的链接至少有一个已就位时，安装器会显示刷新提醒。如果 AI 客户端已经打开且会扫描该位置，请刷新 Skill 列表或重启客户端。核对实际加载的路径，尤其是同时看到新旧名称或个人与系统入口时。仅凭链接数无法确认客户端已发现或加载 Skill，也无法确认 MCP 查询成功。
+
+安装器保留客户端原有的 MCP 配置。获准使用 Shell 时，Skill 可用调用者身份启动 `taffish-mcp`，系统安装也一样。服务沿用启动环境的 `TAFFISH_MCP_MODE`，0.13.0 默认为 `classic`，允许管理写入，关闭执行功能。请分别核对 Skill 和已注册客户端连接的[实际服务模式](../docs/dev/zh-CN/taffish-mcp/usage.md)。修改前仍需获得授权。
+
+| 选项 | 本次安装的行为 |
+| --- | --- |
+| `--skill-links all` | 创建对应范围的全部链接。标准路径默认采用此方式。 |
+| `--skill-links detected` | 创建通用链接。仅当 `~/.claude`、`/etc/codex` 等对应客户端父目录已存在时，才在其中建立链接。 |
+| `--skill-links none` | 安装或更新受管副本，不创建链接。指定 `--prefix`、自定义命令或数据目录及对应环境变量时默认采用此方式。 |
+| `--no-skill` | 跳过安装或更新 Skill，并在 `<TAFFISH_HOME>/.skill-disabled` 中记住选择。 |
+| `--with-skill` | 重新启用安装并补齐缺失链接。未指定链接模式时使用 `all`。 |
+
+用过 `--no-skill` 后，显式指定任一 `--skill-links` 模式（包括 `none`）都会重新启用部署。链接模式仅本次有效。`--no-skill` 不能与 `--with-skill` 或 `--skill-links` 同用。
+
+**安装器会保留已有链接。** 使用 `--skill-links none` 时，客户端仍可通过原有链接读到更新后的受管副本。使用 `--no-skill` 时，客户端仍可能找到旧副本。
+
+**版本兼容。** 使用旧包、单独下载的程序、非标准归档或 `--verify none`，以及 root 以个人范围安装时，安装器都会跳过 Skill 部署。此时显式要求部署会报错。校验 0.13.0 标准平台包时，即使跳过部署，包中的 Skill 文件也必须完整。
+
+分别下载三个程序时，安装成功后仍会记住显式指定的 `--no-skill`。以后在同一 TAFFISH 数据目录安装标准平台包时，安装器会继续跳过 Skill。需要恢复时，请在安装标准包时加 `--with-skill`。预演或校验失败都不会改变原有选择。
+
+**回退版本后。** 已有链接仍可能启动旧服务。例如，0.12.0 不报告服务模式。如果要求使用 `readonly` 连接，请先[核实模式和可用工具](../docs/dev/zh-CN/taffish-mcp/usage.md#直接使用随包-skill)，无法确认时停用该连接。
+
+**更新与恢复。** 沿用原安装范围和路径，加 `--dry-run` 查看计划安装的副本、跳过的链接及冲突。若当前账户无法读取系统安装记录，请管理员核对预览结果。安装结束后检查成功的链接数和警告。默认情况下，Skill 冲突可能只产生警告，核心命令仍可安装成功。显式要求安装时，若部署或创建所需链接失败，即使核心命令已装好，安装器也会返回非零状态。
+
+- 安装器用 `<TAFFISH_HOME>/.skill-install-record` 核对受管副本。`<TAFFISH_HOME>/share/skills/.taffish-local` 记录本机程序路径和安装范围，请仅保留在本机。
+- 普通升级会尊重手动移除过的链接。重装时加 `--with-skill` 可恢复缺失链接。如果只缺少整个 `reproducible-bioinformatics/` 目录，且安装记录、绑定和父目录均与原安装相符，同一选项也可恢复该目录。
+- 副本被修改、文件部分缺失、`share/skills/` 下有其他内容或发现入口冲突时，即使使用 `--force` 也会保留原状。请先备份自定义内容，核对提示中的路径，将受管文件恢复至记录中的状态，或改用单独的 TAFFISH 数据目录。其他 Skill 和客户端目录原样保留。
+
+**移除。** 用 `readlink` 逐项核对，只断开指向本次安装的链接。如需彻底移除，再仅删除确认属于该安装的 Skill 副本、本机绑定和安装记录。希望后续升级继续跳过部署时，请保留禁用标记。请勿为恢复安装而删除整个 `share/skills/` 目录。
+
 ## 安装入口
 
-GitHub user 安装：
+用于自动化时，请执行完整代码块，遇到非零退出状态就停止后续步骤。以下命令将安装器下载至临时文件，仅在 `curl` 成功后才执行，退出时清理临时文件。直接使用 `curl | sh` 可能掩盖下载失败或执行不完整的脚本。Linux 上请先阅读[运行时条款](#运行时许可)，仅在有权且同意接受时添加 `--accept-runtime-license`。
+
+GitHub 个人安装
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh | sh -s -- --user
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
+    sh "$installer" --user
+)
 ```
 
-Gitee/中国地区 user 安装：
+Gitee 个人安装
 
 ```sh
-curl -fsSL https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh | sh -s -- --user
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
+    sh "$installer" --user
+)
 ```
 
-固定版本时，请使用与平台包同一标签的安装脚本。下面以 0.13.0 为例。
+固定版本时，请使用与平台包同一标签的安装脚本。以下示例要求所选下载源已提供 `v0.13.0` 标签和对应平台包。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/taffish/taffish/v0.13.0/install/install-taffish.sh | sh -s -- --version 0.13.0 --user
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/v0.13.0/install/install-taffish.sh &&
+    sh "$installer" --version 0.13.0 --user
+)
 ```
 
 Gitee 对应的命令使用相同的版本标签。
 
 ```sh
-curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.13.0/install/install-taffish.gitee.sh | sh -s -- --version 0.13.0 --user
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/v0.13.0/install/install-taffish.gitee.sh &&
+    sh "$installer" --version 0.13.0 --user
+)
 ```
 
 离线安装 0.11.0 时使用同一标签的原版脚本和源码归档。在 macOS 上，如果 Gitee 要求登录才能下载旧版的单个大文件，可以改用 Gitee 的标签归档。[0.11.0 离线安装说明](https://github.com/taffish/taffish/blob/v0.11.0/README-CN.md#本地或离线安装)
 
 ```sh
-curl -fsSL https://gitee.com/taffish-org/taffish/raw/v0.11.0/install/install-taffish.gitee.sh \
-  | sh -s -- --user --version 0.11.0 --verify gpg \
-    --url https://gitee.com/taffish-org/taffish/repository/archive/v0.11.0.tar.gz
+(
+  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/v0.11.0/install/install-taffish.gitee.sh &&
+    sh "$installer" --user --version 0.11.0 --verify gpg \
+      --url https://gitee.com/taffish-org/taffish/repository/archive/v0.11.0.tar.gz
+)
 ```
 
 显式 bundle URL：
@@ -300,6 +420,9 @@ macOS 安装无需运行时接受操作。旧版与自定义包按各自随附�
 ```text
 --user
 --system
+--no-skill
+--with-skill
+--skill-links all|detected|none
 --prefix DIR
 --version VERSION
 --local
@@ -331,10 +454,13 @@ macOS 安装无需运行时接受操作。旧版与自定义包按各自随附�
 
 `--dry-run` 会解析 scope、路径、provider、版本、校验和 SIF 策略，但不联网、不写文件。
 
-安装器会在解包前检查 archive path 和 entry type；除非显式 `--force`，不会覆盖无关
-核心命令；它还使用 home 级安装锁、候选二进制 `--version` smoke 和三命令事务替换。
-替换失败会恢复旧二进制和安装收据。相同二进制不会被重复替换，但安装收据和 post-install
-就绪检查仍可能执行。
+默认情况下，GitHub 安装器跳过 `taf config init`，Gitee 安装器使用 `china` 方案初始化配置。可用 `--config-profile github` 或 `--config-profile china` 显式选择方案，或用 `--config-profile none` 跳过初始化。重复安装时默认保留已有的 `config.toml`。只有执行初始化时，`--force-config` 才会用所选方案替换该文件。
+
+安装器在解包前检查归档路径和文件类型，锁定选定的 TAFFISH 数据目录，并用 `--version` 检查待安装的程序。安装器将已有命令与待装程序逐字节比较，或与同一范围的安装收据核对摘要。旧安装没有收据时，可运行已有命令的 `--version` 核对命令全名和版本格式。无法确认身份的同名命令会保留。请先核对冲突路径并备份文件，确认需要替换后再用 `--force`。
+
+如果暂存的程序未通过 `--version` 检查，安装器会清理本次暂存的文件，保留原有命令和安装收据。如果随后在替换过程中失败，安装器会尝试恢复原有命令和收据。如果回退失败，请保留警告中列出的恢复目录。
+
+重装会核对已装程序的文件类型、权限、版本和内容。对于可确认身份但缺少执行权限的程序，沿用原安装范围和路径重装即可恢复。程序内容相同且可正常运行时，仍可能更新收据并执行安装后检查。请用实际使用账户分别核对 `taf --version`、`taffish --version` 和 `taffish-mcp --version`。
 
 成功后，`<TAFFISH_HOME>/install-receipt.toml` 会记录版本、scope、source kind、实际
 校验等级、SIF 策略、asset 名和 SHA256，但不会保存 URL、token、密码或凭据。
@@ -345,20 +471,23 @@ macOS 安装无需运行时接受操作。旧版与自定义包按各自随附�
 已有收据必须是普通文件。无论首次安装还是重复安装，如果收据路径是符号链接，
 即使其目标不存在，安装器也会停止。
 
-在线安装默认会尝试运行 `taf update`，本地模式跳过此步骤。网络失败只会产生 warning，不会回滚已经校验并提交的核心
-安装。system 安装的 post-install 使用明确的 system scope。
+在线安装默认会尝试运行 `taf update`，本地模式跳过此步骤。网络失败会产生警告，已完成的核心安装仍保留。
+
+全局安装时，安装器默认运行 `taf doctor --init --system`，按需运行 `taf config init --system`。联网更新索引时也会显式使用系统范围，运行 `taf update --system`。
 
 安装器不会修改 shell rc 或 Vim 配置，只会复制文件并输出其位置。参见
 [completion 指南](../completion/README.md)和 [Vim 指南](../vim-highlight/README.md)。
 
 ## 测试安装器
 
-仓库中备有签名平台包时，先将本机程序准备到新目录，再运行安装器用例：
+修改安装器后，按 [CI 工作流](../.github/workflows/ci.yml)中的 **Check installer scripts** 步骤检查。运行 `install/generate-installers.sh --check`，再对生成器、模板和两份生成的安装脚本分别运行 `sh -n` 和 `shellcheck -s sh`。对两份生成的安装脚本还要运行 `bash -n`。
+
+仓库中备有签名平台包时，请以**普通账户**运行下列命令。[准备脚本](../test/ci-release-payloads.sh)会核验整包与 macOS 分片，再在临时目录里检查自定义前缀和个人安装的默认 Skill 链接。root 以个人范围安装时会跳过 Skill。Linux 上，脚本会传入 `--accept-runtime-license`。请先阅读[运行时条款](#运行时许可)，仅在有权且同意接受时运行。
 
 ```sh
-scratch=$(mktemp -d)
-bash test/ci-release-payloads.sh "$scratch/release"
-./test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  ./test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
 ```
 
 十项测试覆盖测试夹具契约、模板漂移和 dry-run、checksum 与 GPG 校验、checksum 失败、危险 archive、
@@ -404,15 +533,28 @@ installer 子集需要在 macOS 和 Linux 两个 release 平台运行；发布�
 
 ## 升级和移除
 
-升级到 0.13.0 或回退前，请先停止向同一 TAFFISH home 写入的旧进程和后台任务。Han Lisp 0.5.0 修正了 SBCL 追加文件和加锁时对字面文件名的处理。如果目录名含方括号或反斜杠，请核对用户 home 中的 `logs/history.jsonl` 和 `logs/history.jsonl.lock` 是否另有转义后同名的副本。如有两份，请先保留两份并备份数据，确认应使用的路径后再恢复写入。遇到超时请勿直接删锁或合并目录。[迁移说明](../vendor/han/docs/upgrade-0.5.zh-CN.md)
+**升级到 0.13.0 或回退前，先暂停历史记录写入。** 请停止向同一历史文件写入的所有进程和后台任务，即使它们使用不同的 TAFFISH 数据目录。
 
-按原安装范围和路径重新运行安装器，即可升级三个核心命令。`taf upgrade`
-只升级 taf-app。
+- `taf history --path` 显示默认文件，即用户 TAFFISH 数据目录下的 `logs/history.jsonl`。请另行核对 app 命令封装的运行环境。如果 `TAF_HISTORY_FILE` 非空，封装脚本会写入指定路径，`taf history` 仍使用默认文件。
+- 逐一核对历史文件的完整路径，以及在文件名后加 `.lock` 得到的同目录锁文件（如 `history.jsonl.lock`）。Han Lisp 0.5.0 修正了 SBCL 追加文件和加锁时对字面文件名的处理。如果目录名或文件名含方括号或反斜杠，请检查是否另有名称经过转义的副本。如有两份，请保留并备份两份，确认应使用的路径后再恢复写入。遇到超时请勿直接删锁或合并目录。[历史文件位置](../docs/standards/zh-CN/history-spec.md#文件位置) · [迁移说明](../vendor/han/docs/upgrade-0.5.zh-CN.md)
+
+**从 0.12.0 升级时，检查个人 app 的启动器。** 如果用户 TAFFISH 数据目录下的 `bin` 是指向该目录之外的符号链接，请先迁移启动器，再用 0.13.0 管理 app。在同一用户数据目录内新建专用目录，避开 TAFFISH 管理的数据子目录。对照原有的 `install.json` 记录找出本次安装的带版本启动器和默认启动器。只复制其中的普通文件，并保留可执行权限。将链接指向新目录，并通过链接核对带版本命令和默认命令。核对完成前请保留原文件。[启动器路径与旧安装记录](../docs/standards/zh-CN/install-metadata-spec.md#command-alias-刷新)
+
+**升级三个核心命令。** 使用新版安装器，沿用原来的安装范围和路径。先加 `--dry-run` 预览安装计划，确认后去掉该选项执行。离线升级时，用 `--local` 选择同版平台包。
 
 macOS 用户从 0.11.0 的 SBCL 构建升级时，请保留 Homebrew 的 `zstd`，直到安装器识别完旧命令并完成升级。
 分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告 `0.13.0`。
 
-要更新已有 Hub App 的参数资料，先执行 `taf update`，再用 `taf install APP VERSION --repair --dry-run` 预览，确认后去掉 `--dry-run` 执行。系统安装的 App 需在这两条命令上都加 `--system`。[App 维护说明](../docs/dev/zh-CN/taf-core/hub-maintenance.md)
+**更新[随包 Skill](#agent-skill)。** 使用同一安装器，每次升级时重新指定所需的 `--skill-links` 模式。若要沿用此前的 `--no-skill` 选择，请省略所有 Skill 选项。`taf update` 和 `taf upgrade` 都不会更新 Skill。
 
-当前没有专门的核心 uninstaller。手动移除前，应先卸载不再需要的 app、备份自定义
-`config.toml`，并确认 home 中的 index、日志和镜像 cache 不再需要。
+**单独维护 Hub app。** 先运行 `taf update` 刷新索引及其声明的参数库，再按需选择下表中的操作。默认使用个人范围。维护系统安装的 app 时，在更新索引、预览和执行命令中都加上 `--system`，执行写入操作的账号须有相应权限。
+
+| 操作 | 预览 | 执行 |
+| --- | --- | --- |
+| 修复一个已安装版本及其参数资料 | `taf install APP VERSION --repair --dry-run` | `taf install APP VERSION --repair` |
+| 修复全部已安装版本，包括历史版本 | `taf install --all-installed --repair` | `taf install --all-installed --repair --yes` |
+| 升级可更新的 Hub app | `taf upgrade` | `taf upgrade --yes` |
+
+`VERSION` 填写完整包版本，例如 `0.12.1-r1`。修复时可以补齐或更新参数资料，健康的 app 无需重建。批量执行前请先核对受阻项目。[App 维护说明](../docs/dev/zh-CN/taf-core/hub-maintenance.md)
+
+删除目标目录之前先移除 [Skill 链接](#agent-skill)。目前没有专门的核心卸载器。先按原范围卸载不再使用的 app，备份自定义的 `config.toml`。确认无需保留任何 app、索引、日志或镜像缓存后，才可移除三个核心命令文件和对应的 TAFFISH 数据目录。

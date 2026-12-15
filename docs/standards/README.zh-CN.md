@@ -10,6 +10,7 @@
 当前规范入口：
 
 - [中文规范草案](zh-CN/README.md)
+- [Tool 和 Flow 的 help-v1 示例](zh-CN/help-v1-examples.md)
 - [合规性检查清单](zh-CN/conformance-checklist.md)
 - [English specification draft](README.en.md)
 - [English conformance checklist](en/conformance-checklist.md)

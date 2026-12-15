@@ -25,7 +25,7 @@
 (in-package :han.json)
 
 (defun %get-help-string ()
-  "han.json v0.5.0
+  "han.json v0.5.1
 
 Purpose:
   Minimal portable Common Lisp JSON parser/writer.
@@ -68,7 +68,7 @@ Example:
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.5.0"))
+  (let ((version "0.5.1"))
     (when stream
       (format stream "han.json v~A~%" version))
     version))

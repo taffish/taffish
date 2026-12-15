@@ -6,7 +6,7 @@
 (in-package :han.deflate)
 
 (defun help (&optional (stream *standard-output*))
-  (let ((text "han.deflate v0.5.0
+  (let ((text "han.deflate v0.5.1
 Decode one exact raw DEFLATE range with inflate-octets, inflate-stream or
 map-inflated-chunks. The maximum output defaults to 64 MiB. Stream output
 is provisional until decoding and length checks finish.
@@ -15,7 +15,7 @@ is provisional until decoding and length checks finish.
     text))
 
 (defun version (&optional (stream *standard-output*))
-  (let ((version "0.5.0"))
+  (let ((version "0.5.1"))
     (when stream (format stream "han.deflate v~A~%" version))
     version))
 

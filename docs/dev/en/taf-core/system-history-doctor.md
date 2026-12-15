@@ -6,13 +6,14 @@ environment.
 
 ## Role Of history
 
-History writes a JSONL file under the active user home:
+Native `taf` events go to a JSONL file under the active user home.
 
 ```text
 logs/history.jsonl
 ```
 
-Build wrappers write runtime history when executed.
+Generated wrappers use the same path unless `TAF_HISTORY_FILE` is nonempty.
+This override leaves `system-history` and `taf history --path` on the default file.
 
 `system-record-history-event` accepts event, status, project, command, args,
 cwd, backend, exit code, extra metadata, and the taf version. Project input is
@@ -31,13 +32,13 @@ writers that are about to open the data file. See the [history contract](../../.
 | Argument | Behavior |
 | --- | --- |
 | `:last` | Return the last N lines, default 20. |
-| `:id` | Filter by id. |
+| `:id` | Match a top-level JSON string `id` before applying `:last`. Skip malformed lines during filtering. |
 | `:json-p` | Output raw JSONL. |
 | `:path-p` | Only output the history file path. |
 | `:clear-p` | Clear history. |
 
-History query uses lightweight string field extraction, not a full JSON
-query engine.
+`%history-id-line-p` parses JSON for ID matching. Only the human-readable
+summary uses lightweight field extraction. JSONL output preserves the original lines.
 
 History headers, labels, empty-state text, and clear results use the resolved
 human language. Raw JSONL output, event fields, IDs, statuses, commands, and

@@ -10,15 +10,20 @@ OS/architecture. The suite is supported on macOS and Linux, matching TAFFISH's
 release platforms. Run it from a complete TAFFISH checkout because the i18n
 contract also inspects the tracked Bash, Zsh, and Fish completion fixtures.
 
-From the repository root, verify the signed platform archives and run the full suite against the installed native commands:
+Run [signed package preparation](ci-release-payloads.sh) as a non-root user.
+It checks personal Skill links that the installer skips when root selects user scope.
+On Linux the script passes `--accept-runtime-license`. Read and accept the
+[LispWorks runtime terms](../licenses/LISPWORKS-RUNTIME.txt) before running it.
+
+From the repository root, verify the signed platform archives and run the full suite against the installed native commands.
 
 ```sh
-scratch=$(mktemp -d)
-bash test/ci-release-payloads.sh "$scratch/release"
-./test/run-tests.sh --target-dir "$scratch/release/target"
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  ./test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
-This path requires `bash`, `gpg` and `gpgv`. The runner infers the version from `taffish.asd`. When working with versioned executables directly under `target/`, you can omit `--target-dir` or add `--version VERSION` to select a different version.
+This path requires `bash`, Python 3, `gpg` and `gpgv`. The runner infers the version from `taffish.asd`. When working with versioned executables directly under `target/`, you can omit `--target-dir` or add `--version VERSION` to select a different version.
 
 For local unsuffixed builds:
 
@@ -28,6 +33,11 @@ For local unsuffixed builds:
   --taffish ./target/taffish \
   --taffish-mcp ./target/taffish-mcp
 ```
+
+On x86-64 Linux, review the [source build requirements](../docs/dev/en/build-from-source.md#requirements)
+before loading the development system. Building the Han Lisp 0.5.1 launcher
+requires a C11 compiler named `cc`, system development headers, writable
+cache and temporary directories, and access to `getrandom`.
 
 For a current-source SBCL development build that leaves official `target/`
 payloads untouched, use a new empty directory outside the checkout:
@@ -53,7 +63,16 @@ sh test/source-build.sh ecl "$work/ecl"
 
 This checks that compiler failure leaves no partial output and that a second build refuses an occupied directory. It builds all three commands and exercises their binary smoke, arguments, stdin and terminal progress using paths with spaces. The resulting commands remain in the chosen directory under `bin/`. See the [source build instructions](../docs/dev/en/build-from-source.md) for prerequisites and running the full suite.
 
-Run `python3 -I test/loader-build.py ccl` or `python3 -I test/loader-build.py ecl` to test the root loader. Each test builds the three executables in the `target/` of a temporary source copy, rebuilds MCP alone, and checks the existing programs, release asset and signature files after a forced compiler error.
+To test the root loader, choose the installed implementation. Set `LISPWORKS` to the executable path if needed.
+
+```sh
+python3 -I test/loader-build.py sbcl
+python3 -I test/loader-build.py lispworks
+python3 -I test/loader-build.py ccl
+python3 -I test/loader-build.py ecl
+```
+
+Each test uses the `target/` of a temporary source copy, builds all three commands, rebuilds MCP alone and checks that a forced compiler error leaves existing programs and release files intact. The SBCL and LispWorks tests also check that a full build compiles Han and TAFFISH once, subsequent builds start fresh, and staging cleanup leaves the caller's cache alone.
 
 Rerun only cases whose names contain a literal substring:
 
@@ -111,7 +130,7 @@ under `<test-root>/logs/`. Preserve a successful run for inspection with either:
 
 ```sh
 ./test/run-tests.sh --target-dir "$scratch/release/target" --keep-tmp
-TAFFISH_TEST_KEEP_TMP=1 ./test/run-tests.sh --version 0.13.0
+TAFFISH_TEST_KEEP_TMP=1 ./test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
 Current suites:
@@ -203,6 +222,12 @@ Current suites:
   read-only MCP environment behavior, a multi-request MCP stdio session,
   Unicode MCP compilation, stderr isolation, and cross-process history record
   identity/append safety.
+  Use `--filter taf-system/mcp-reference` to compare all five embedded English
+  specifications with this checkout. Use `--filter taf-system/mcp-flow` for
+  step inspection and slot resolution, `--filter taf-system/mcp-interface` for
+  installed descriptions and pagination, and `--filter taf-system/mcp-invocation`
+  for planning and preview checks. Pass the three binary paths explicitly for
+  an unsigned development build.
   `taf-system/display.py` adds `display-layout` and `display-progress-streams`:
   conservative Unicode layout, long/complex field fallback, TTY in-place progress,
   redirected/closed stderr, `TERM=dumb`, and JSON/MCP progress isolation. Run with
@@ -278,12 +303,12 @@ Unicode widths and conservative fallback, not universal terminal/grapheme behavi
 
 ### Installer Subset
 
-To test the signed platform package, prepare its executables and run the installer subset:
+Follow the [account and license requirements](#taffish-external-tests) above to prepare the signed package and run the installer subset.
 
 ```sh
-scratch=$(mktemp -d)
-bash test/ci-release-payloads.sh "$scratch/release"
-./test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
+scratch=$(mktemp -d) &&
+  bash test/ci-release-payloads.sh "$scratch/release" &&
+  ./test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
 ```
 
 The dedicated `installer/gpg-verification` case requires `gpg`, `gpgv`, the
@@ -328,6 +353,8 @@ The tests also cover platform notices, runtime terms displayed before running an
 explicit Linux acceptance, terminal refusal or EOF, recorded terms and license rollback.
 Repeat the 0.12.0 to 0.13.0 upgrade with the signed release packages on both platforms.
 
+In a temporary home, check each command path with an unrelated namesake and a misleading version prefix. Rejection must preserve the original bytes. Remove execute permissions from a managed binary and reinstall. All three commands must report the expected version. Parse receipts, including those for paths containing spaces, non-ASCII text or a literal backslash. Exercise system-directory creation under different masks with and without the Skill. Verify that existing permissions survive, and test access as an ordinary account separately.
+
 To run the full external suite on the files prepared above:
 
 ```sh
@@ -336,7 +363,15 @@ test/run-tests.sh --target-dir "$scratch/release/target"
 
 For 0.12.0 and later, preparation reads `target/packages-<version>/`, verifies both archive digests
 against the signed manifest and installs the native package using `--local --verify gpg --accept-runtime-license`. The external suite receives the installed
-programs together with their original signed inner manifest. The 0.11.0 branch checks all six raw binaries.
+programs together with their original signed inner manifest. For 0.13.0,
+[the transport check](verify-release-parts.py) verifies the Gitee part names,
+order and hashes. Each part must match its byte range in the authenticated
+macOS archive. The 0.11.0 branch checks all six raw binaries.
+
+For 0.13.0, preparation also installs the package into a second temporary
+home using the Gitee installer in local mode. It checks both personal
+discovery links, the installed files and executable bits, and the
+[Skill helpers and MCP launcher](#bundled-skill).
 
 A non-root run covers user installation and rejects unauthorized system
 mutation. Exercise the administrator-only `0755` and sticky-`1777` branches
@@ -359,6 +394,42 @@ does not require network access, GitHub authentication, a real `gh` command, or
 container engines, and it does not mutate real repositories. Environment
 independence here means the suite isolates host state and declares its small
 toolchain prerequisites; it does not reimplement the standard POSIX userland.
+
+### Bundled Skill
+
+For 0.13.0, compare both archives with [the file and mode list](../install/skill-files.txt).
+Check personal discovery in an isolated `HOME` with no prefix or home overrides.
+Keep system-link tests confined to fixture directories. Exercise both the source
+and installed Skill, passing the directory that contains `SKILL.md` (a discovery
+link also works). Run the following from the repository root with `server` set
+to the trusted absolute path of the native test server and `skill` set to the
+installed directory in the test environment.
+
+```sh
+python3 -I test/skill/helpers.py
+python3 -I test/skill/mcp.py "$server"
+python3 -I test/skill/helpers.py --installed "$skill"
+python3 -I test/skill/mcp.py --installed "$skill"
+```
+
+The installed MCP check must resolve the bound executable without a server
+override or a TAFFISH directory on `PATH`. Use only version, tool-list and
+configuration queries. On 0.13.0 an unset mode and explicit `classic` expose
+management tools. Explicit `readonly` and unrecognized values exclude them.
+Execution is disabled in all these cases. Use a stand-in for `execute`
+pass-through. Test client discovery separately.
+
+Compare `--dry-run` with the installed copy and links. Check opt-out, manually
+removed links and explicit recovery with `--with-skill` when only the complete
+Skill directory was removed. Preserve edits, partial copies and unrelated
+contents. On a rollback to 0.12.0, check the retained launcher against the
+older server. A missing mode field cannot establish read-only access.
+
+Check [individual downloads followed by a platform package](installer/platform-packages.py).
+A successful install with `--no-skill` must preserve that choice in the same
+home. A dry run or verification failure must leave the preference unchanged.
+Check that the client refresh reminder appears only when the installer confirms
+at least one discovery link.
 
 ### All Installed Version Repair
 

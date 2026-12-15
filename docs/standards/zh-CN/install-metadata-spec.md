@@ -94,7 +94,7 @@
 
 launcher 是 POSIX shell 脚本，设置：
 
-```sh
+```text
 TAF_LAUNCHER_NAME=<launcher-name>
 TAF_LAUNCHER_ARTIFACT=<artifact-name>
 ```

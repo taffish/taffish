@@ -39,7 +39,7 @@
                      "text/toml")
           (%resource "taffish://project/current/src/main.taf"
                      "Current Project src/main.taf"
-                     "The current TAFFISH project main taf script, if available."
+                     "Literal src/main.taf, if present. For the declared entry, use taffish_inspect_project and read paths.main_file."
                      "text/plain")
           (%resource "taffish://project/current/docs/help.md"
                      "Current Project docs/help.md"
@@ -204,7 +204,8 @@ Tool groups:
 - Hub plans: taffish_plan_install_all, taffish_plan_upgrade, and taffish_plan_prune are dry-run only.
 - App inspection: taffish_resolve_app, taffish_inspect_app, taffish_summarize_app_usage, taffish_compile_app_invocation.
 - Local management: taffish_install_app and taffish_uninstall_app default to dryRun=true.
-- Project: taffish_create_project writes a new project; taffish_check_project, taffish_inspect_project, taffish_summarize_project_usage, and taffish_compile_project are read-only; taffish_build_project writes a command wrapper.
+- taffish_create_project writes a new project. taffish_check_project, taffish_inspect_project, taffish_summarize_project_usage and taffish_compile_project are read-only.
+- Ask before using taffish_build_project. It builds a wrapper and snapshot and may rewrite [dependencies] in a Flow's taffish.toml.
 - System: taffish_check_environment returns structured read-only environment diagnostics; taffish_get_config, taffish_get_config_paths, and taffish_list_history are read-only.
 
 Recommended flows:
@@ -252,12 +253,12 @@ Hub and local package state:
 
 App inspection:
 - taffish_resolve_app resolves package/command/artifact targets.
-- taffish_inspect_app reads installed taffish.toml, src/main.taf, and docs/help.md as data.
+- taffish_inspect_app reads installed taffish.toml, its declared main file, and docs/help.md as data.
 - taffish_summarize_app_usage summarizes the wrapper, local help and dependencies.
 - taffish_compile_app_invocation previews the installed wrapper with exact args. Underlying option validity stays unknown. Nothing runs.
 
 Project:
-- taffish_create_project and taffish_build_project write files.
+- Ask before using taffish_create_project or taffish_build_project. A build writes a wrapper and snapshot and may rewrite [dependencies] in a Flow's taffish.toml.
 - taffish_check_project, taffish_inspect_project, taffish_summarize_project_usage, and taffish_compile_project are read-only.
 - Prefer taffish_summarize_project_usage for quick usage and smoke/trust questions.
 - Prefer taffish_inspect_project for debugging because it includes manifest, main.taf summary, docs/help.md, release.md, artifacts, and check status.
@@ -281,7 +282,7 @@ Default-safe behavior:
 - App invocation compile tools never execute generated shell code.
 - Install and uninstall tools default to dryRun=true.
 - Install-all, upgrade, and prune tools are exposed only as dry-run plan tools.
-- Project build writes local target files but does not build container images.
+- Ask before using taffish_build_project. Flow builds may rewrite [dependencies] in taffish.toml and remove stale entries before checking whether the wrapper and snapshot are up to date.
 - Project inspection and project usage tools read local project files but do not execute generated shell code.
 - Smoke metadata is exposed as data only. MCP does not execute smoke commands, pull images, or start containers to verify them.
 - Environment checks are read-only and expose no init, fix, force, or repair input.
@@ -311,7 +312,7 @@ Optional arguments:
 
 Limits:
 - File tools read only paths ending in .taf.
-- Source/file input is limited to 1 MiB per call."))
+- Source/file input is limited to 1 MiB of UTF-8 text per call."))
         ((string= uri "taffish://language/taf-examples")
          (%resource-result
           uri
@@ -400,10 +401,10 @@ Goal:
 
 Recommended flow:
 1. Use taffish_summarize_project_usage for a compact usage view: command name, args, runtime, containers, taf-app calls, dependencies, smoke, trust, and help.
-2. Use taffish_inspect_project when full context is needed: taffish.toml, src/main.taf summary, docs/help.md, release.md, target artifacts, Dockerfile, workflow, smoke metadata, and project check result.
+2. Use taffish_inspect_project when full context is needed: taffish.toml, declared main file summary, docs/help.md, release.md, target artifacts, Dockerfile, workflow, smoke metadata, and project check result.
 3. Use taffish_check_project when the task is strict validation.
 4. Use taffish_compile_project to validate candidate runtime arguments and generated shell code without executing it.
-5. In modes that expose taffish_create_project or taffish_build_project, ask before writing. Use taffish_get_help topic flow for the authoring sequence.
+5. In classic mode ask before using taffish_create_project or taffish_build_project. A Flow build may rewrite [dependencies] in taffish.toml as well as the wrapper and snapshot. Use taffish_get_help topic flow for the authoring sequence.
 
 Smoke notes:
 - Containerized projects should define [smoke] in taffish.toml.

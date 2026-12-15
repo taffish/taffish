@@ -1,6 +1,7 @@
 """Read-only Flow understanding. No child calls, external services or real data."""
 import importlib
 import json
+import os
 import sys
 
 sys.dont_write_bytecode = True
@@ -31,6 +32,68 @@ def check_preview_boundary(f):
         source="ARGS\n<!(--/-i)input>\nRUN\n<taffish>\n: ::input::\n"))
     assert not content(bad)["ok"] and "input" in content(bad)["error"]["message"]
     assert "input" in bad["content"][0]["text"] and "failed" in bad["content"][0]["text"]
+
+
+def check_compile_context(f):
+    source = "<taffish>\n[[taf: taf-child ::$1:: ]] > ::$2::\necho CPU=::*CPUS*::\n"
+    path = f.root / "positions.taf"
+    path.write_text(source, encoding="utf-8")
+    args = ["one", "out.txt"]
+    cli = f.command([os.environ["TAFFISH_BIN"], str(path), *args], cwd=f.root)
+    cpu, = [line for line in cli.stdout.splitlines() if line.startswith("echo CPU=")]
+    assert int(cpu.split("=")[1]) > 0
+    for kind, request in (("source", dict(source=source)), ("file", dict(path=str(path)))):
+        def query_tool(verb, **extra):
+            row, = m.tool_calls(f, "taffish_" + verb + "_" + kind, dict(request, **extra))
+            return content(row)
+
+        step, = query_tool("summarize")["flow"]["steps"]
+        assert step["arguments"][0]["name"] == 1
+        assert step["redirects"][0]["kind"] == "parameter"
+        assert query_tool("validate", args=args)["ok"]
+        assert not query_tool("validate", args=[])["ok"]
+        assert cpu in query_tool("compile", args=args)["shell"].splitlines()
+    assert not (f.root / "out.txt").exists()
+
+    # PATH search must skip a non-executable file before trying another probe.
+    first, second = f.root / "first", f.root / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "getconf").write_text("not executable")
+    for program, number in (("getconf", 37), ("nproc", 21)):
+        stub = second / program
+        stub.write_text(f"#!/bin/sh\necho warning >&2\necho {number}\n")
+        stub.chmod(0o755)
+    original = f.env
+    try:
+        f.env = dict(original, PATH=os.pathsep.join([str(first), str(second), original["PATH"]]))
+        cli = f.command([os.environ["TAFFISH_BIN"], str(path), *args], cwd=f.root)
+        assert "echo CPU=37" in cli.stdout.splitlines()
+        f.env["TMPDIR"] = str(f.root / "no scratch")
+        preview, = m.tool_calls(f, "taffish_compile_source", dict(source=source, args=args))
+        assert "echo CPU=37" in content(preview)["shell"].splitlines()
+    finally:
+        f.env = original
+
+
+def check_container_tags(f):
+    tags = [("docker:demo", ["docker"]), ("container:demo", ["container"]),
+            ("docker/podman:demo", ["docker", "podman"]), ("'docker:demo", ["docker"]),
+            ("taf-app:docker:demo", ["docker"]), ("taf-app:container:demo", ["container"])]
+    source = "".join(f"<{tag}>\necho ok\n" for tag, _ in tags) + "<shell>\necho end\n"
+    path = f.root / "tags.taf"
+    path.write_text(source, encoding="utf-8")
+    for tool, request in (("taffish_summarize_source", dict(source=source)),
+                          ("taffish_summarize_file", dict(path=str(path)))):
+        row, = m.tool_calls(f, tool, request)
+        view = content(row)
+        assert view["containers"] == view["blocks"][:-1]
+        assert [(b["tag"], b["backend_kinds"]) for b in view["containers"]] == tags
+        assert [b["backend"] for b in view["blocks"]] == ["docker", False, False, "docker", "docker", False, False]
+    row, = m.tool_calls(f, "taffish_summarize_source", dict(
+        source="<docker:example/::$1::>\necho ok\n<::$2:::demo>\necho ok\n"))
+    fixed, dynamic = content(row)["blocks"]
+    assert fixed["backend"] == "docker" and not dynamic["backend_kinds"]
 
 
 def check_steps(f):
@@ -76,7 +139,7 @@ RUN
     assert "stdin" in flow["notice"] and "Static" in row["content"][0]["text"]
 
 
-def parent_project(f):
+def parent_project(f, target=child):
     doc = json.loads(raw)
     app = dict(appName="parent", command="taf-parent", version="1.0.0-r1",
                repository="https://github.com/taffish/parent")
@@ -85,14 +148,15 @@ def parent_project(f):
     form = doc["taffish:form"]
     form["entry"] = dict(origin="taffish-native", dispatch="flow")
 
-    def slot(key, target, provided="sample_count"):
+    def slot(key, target, provided="sample_count", entry="#main"):
         return dict(key=key, marker="@"+key+":", uses=["count"], evidence=["fixture"],
-                    doc="The parent supplies a count.", target=dict(target, entry="#main"),
+                    doc="The parent supplies a count.", target=dict(target, entry=entry),
                     provided=[dict(input=provided)])
-    form["slots"] = [slot("one", child), slot("two", child),
-                     slot("old", dict(child, version="0.1.0-r2")),
-                     slot("foreign", dict(child, repository="https://github.com/other/"+m.APP)),
-                     slot("typo", child, "missing"), slot("self", app)]
+    form["slots"] = [slot("one", target), slot("two", target),
+                     slot("old", dict(target, version="0.1.0-r2")),
+                     slot("foreign", dict(target, repository="https://github.com/other/"+m.APP)),
+                     slot("typo", target, "missing"), slot("self", app),
+                     slot("badentry", target, entry="#missing")]
     f.cli("new", "parent", "--flow", "--version", "1.0.0", "--repo", app["repository"], cwd=f.root)
     folder = f.root / "parent"
     (folder / "src/main.taf").write_text(f.source_text("parent", app["version"]))
@@ -103,14 +167,16 @@ def parent_project(f):
 
 
 def check_slots(f, args):
-    rows = m.query(f, *(dict(args, slot=k) for k in ("one", "two", "old", "foreign", "typo", "self")))
+    keys = ("one", "two", "old", "foreign", "typo", "self", "badentry")
+    rows = m.query(f, *(dict(args, slot=k) for k in keys))
     view = content(rows[0])
-    one, two, old, foreign, typo, cycle = [content(row)["slotResolution"] for row in rows]
+    one, two, old, foreign, typo, cycle, bad_entry = [content(row)["slotResolution"] for row in rows]
     assert one["helpResolved"] and one["helpQuery"] == two["helpQuery"] and two["slot"] == "two"
     assert one["provided"] == [{"input": "sample_count"}] and len(one["trail"]) == 1
     assert not one["overrideProven"] and not one["forwarded"]
     assert not old["helpResolved"] and "helpQuery" not in old
     assert foreign["reason"] == "target-mismatch" and typo["reason"] == "provided-mismatch"
+    assert bad_entry["reason"] == "target-mismatch" and "helpQuery" not in bad_entry
     assert cycle["cycle"] and not cycle["helpResolved"]
     child_page, repeated, bad, no_hash = m.query(
         f, one["helpQuery"], dict(args, slot="one", trail=one["trail"]), dict(args, slot="absent"),
@@ -129,12 +195,70 @@ def check_slots(f, args):
     assert unknown["isError"]
 
 
+def check_slot_version(f, parent, version, data, *, both=False):
+    artifact = "taf-" + m.APP + "-v" + version
+    # A leading lowercase v in a selector is a tag prefix. A bare v-prefixed
+    # ID therefore asks for the numeric version, even when both are installed.
+    targets = [dict(target=artifact), dict(target=m.APP, version="v" + version),
+               dict(target=m.APP, version=version)]
+    located = m.tool_calls(f, "taffish_locate_app", *targets)
+    *pages, lookup = m.query(f, *(dict(t, entry="#main") for t in targets), dict(parent, slot="one"))
+    expected = [version, version, version]
+    if version.startswith("v"):
+        expected[-1] = m.VERSION if both else None
+    for location, page, wanted in zip(located, pages, expected):
+        if wanted is None:
+            assert location["isError"] and page["structuredContent"]["reason"] == "not-installed"
+            continue
+        name = "taf-" + m.APP + "-v" + wanted
+        assert content(location)["version_id"] == content(page)["app"]["version"] == wanted
+        assert content(location)["artifact_name"] == content(page)["appRef"] == name
+    slot = content(lookup)["slotResolution"]
+    assert slot["target"]["version"] == version and slot["helpResolved"], slot
+    assert slot["helpQuery"]["target"] == artifact, slot
+    followed, = m.query(f, slot["helpQuery"])
+    for row in (*pages[:2], followed):
+        page = content(row)
+        assert page["appRef"] == artifact and page["interfaceSha256"] == catalog.digest(data), page
+
+
+def check_prefixed_slots():
+    # Separate homes keep the two letter cases distinct on case-insensitive filesystems.
+    for case, prefix in (("lower", "v"), ("upper", "V")):
+        f = m.fixture.Installation("mcp-flow-" + case, bundled=raw)
+        version = prefix + m.VERSION
+        doc = json.loads(raw)
+        doc["taffish:app"]["version"] = version
+        data = catalog.encode(doc)
+        folder = f.root / "prefixed"
+        folder.mkdir()
+        f.cli("new", m.APP, "--tool", "--version", version.split("-r")[0],
+              "--repo", child["repository"], cwd=folder)
+        project = folder / m.APP
+        (project / "docs/interface.cwl").write_bytes(data)
+        f.cli("install", "--from", str(project))
+        parent = parent_project(f, doc["taffish:app"])
+        f.index_path.unlink()
+        check_slot_version(f, parent, version, data)
+        if prefix == "v":
+            f.cli("install", "--from", str(f.repo))
+            check_slot_version(f, parent, version, data, both=True)
+
+
 if __name__ == "__main__":
     installation = m.fixture.Installation("mcp-flow", bundled=raw)
     installation.install(m.APP, m.VERSION)
+    original = installation.env
+    installation.env = dict(original, TMPDIR=str(installation.root / "no scratch"))
     check_preview_boundary(installation)
+    installation.env = original
     parent = parent_project(installation)
     installation.index_path.unlink()
+    check_compile_context(installation)
+    check_container_tags(installation)
     check_steps(installation)
+    installation.env["TMPDIR"] = str(installation.root / "no scratch")
     check_slots(installation, parent)
+    check_slot_version(installation, parent, m.VERSION, raw)
+    check_prefixed_slots()
     print("Flow: source, dataflow, installed child, slot identity and parent-only plans passed")

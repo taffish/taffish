@@ -6,6 +6,16 @@ Keep the ASDF dependency `han`. If your program uses the new symbols, declare `(
 
 Rebuild the application in a fresh Lisp process when changing versions. The internal layout of argument specifications has changed. Each loading script now selects its own checkout temporarily. If ASDF does not already know the checkout, load `load-han.dev.lisp` explicitly for development.
 
+## From 0.5.0 to 0.5.1
+
+Existing calls stay the same. If your application requires these compatibility fixes, declare `(:version "han" "0.5.1")` in its ASDF dependencies. Replace the full source tree, including the [C source](../host/child-linux.c), and rebuild in a fresh Lisp process. macOS keeps its existing launch mechanism.
+
+On x86-64 Linux, all four Lisps require a C11 compiler named `cc`, system development headers and writable cache and temporary directories. The build uses `getrandom` to name a private directory. Each invocation of `load-han.lisp` or `load-han.dev.lisp` forces a rebuild. A regular `asdf:load-system` can reuse current compiled files. The delivered application needs no separate launcher, companion shared object or runtime compiler.
+
+The Linux target is x86-64 with glibc 2.17 or later. The kernel must also provide `getrandom` and `memfd_create` with sealing (upstream Linux 3.17 or a distribution backport). Controlled launches need accessible `/proc/self/fd` and permission to load the embedded module. Handle [child errors](reference/host/child-process-error.md) or a file error with operation `:entropy` when a capability is unavailable. The glibc version alone cannot predict compatibility.
+
+One LispWorks 8.1.2 executable passed on selected Linux systems with glibc 2.17 through 2.39. In separate VMs with the same UBI 7.9 runtime libraries (glibc 2.17), the CentOS 7.9 kernel `3.10.0-1160.el7.x86_64` and Ubuntu kernel `4.4.0-21-generic` passed. The Ubuntu kernel `3.13.0-24-generic` lacked the required calls. Check the actual distribution kernel and its permissions. Random bytes can block during early boot. Other Lisp runtimes and applications can impose higher requirements. See [run-program](reference/host/run-program.md) for the limits of the legacy text interfaces.
+
 ## Choose the new process and file interfaces
 
 - Existing text commands can keep using [`han.os:run-program`](reference/os/run-program.md). For raw bytes, output limits or cancellation, use [`han.process:run-program-supervised`](reference/process/run-program-supervised.md). Supply an absolute program path, separate arguments and a byte budget for captured output. It returns one result object. Check the stop reason, actual exit status and output completeness independently.

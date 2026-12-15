@@ -42,14 +42,14 @@ interfaces/                 # 可选，仅属于该安装版本
     provenance.json
 ```
 
-命令入口放在：
+用户安装的启动器位于用户 home 下，系统安装则使用配置的系统命令目录。用户安装的相对路径如下。
 
 ```text
 bin/<artifact-name>
 bin/<command-name>
 ```
 
-其中 artifact launcher 指向精确版本，command alias 指向该 command 的最新已安装版本。
+带版本的启动器指向指定版本。无版本别名指向同一作用域和命令目录内该命令已安装的最高版本，不受索引推荐版本影响。安装成功表示已构建命令，实际运行需另用带版本的启动器验证。
 
 ## 安装后的参数资料检查
 
@@ -115,11 +115,7 @@ source URL 来源优先级：
 
 ## 依赖安装
 
-record 中的 `dependencies` 必须是 object。依赖 version 可以是：
-
-1. 字符串。
-2. 字符串数组。
-3. `latest`、`*` 或空值，表示 latest。
+`dependencies` 缺失或为 `null` 表示无依赖。其他情况下应为从查询目标到版本选择值的映射。每个目标可指定精确版本 ID，也可用 `"latest"`、`"*"`、`""` 或 `null` 请求默认版本。非空数组中的每个元素依次解析。这四种默认写法都遵循[查询解析规则](hub-index-query.md#hubinfo-目标解析)。没有默认版本的目标须指定精确版本。
 
 install 会递归安装依赖，并用 `*hub-install-stack*` 检测循环依赖。
 

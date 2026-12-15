@@ -1,22 +1,29 @@
 # taf-core Hub System
 
-The Hub system lives in `taf-core/hub/` and handles TAFFISH app indexing, query, search, install, maintenance, uninstall, and lookup.
+`taf-core/hub/` implements the local Hub client for discovering, installing and maintaining Apps.
 
 ## Role
 
-The Hub system lifts taf-apps from "local projects" into "discoverable, installable, updatable ecosystem objects". It does not compile the TAF language itself; it builds index and install logic around already published packages, artifacts, versions, and commands.
+The Hub client reads the published Index and optional interface catalog, manages
+local App installations and exposes their verified descriptions to other modules.
+It delegates TAF compilation to `taffish-core`.
 
 ## Core Files
 
 | File | Role |
 | --- | --- |
 | `i18n.lisp` | Register Hub/package human messages and map stable plan/status values to localized presentation. |
-| `update.lisp` | Update local Hub index. |
+| `update.lisp` | Update the local Index and optionally synchronize the interface catalog. |
+| `catalog-common.lisp`, `catalog-manifest.lisp`, `catalog-fetch.lisp` | Share bounded I/O and locking, check manifest and part metadata, and fetch archives. |
+| `catalog-verify.lisp`, `catalog-cache.lisp` | Verify releases, source anchors, approvals and archive contents before switching the [active catalog](hub-index-query.md#interface-catalog). |
 | `info.lisp` | Load index and resolve package, command, artifact, version. |
 | `search.lisp` | Search index. |
 | `install.lisp` | Install Hub packages. |
 | `install-interface.lisp` | Select and validate a bundled or catalog interface after installation or during repair. |
 | `install-interface-store.lisp` | Read and publish the installed version's interface and provenance together. |
+| `installed-view.lisp` | Resolve an installed version or verified alias in one scope and check the receipt, launcher, snapshot and active description. |
+| `flow-help.lisp` | Look up one child by source step or declared slot using local `help-v1` descriptions. |
+| `invocation.lisp` | Compile a local file, project or frozen App source for an isolated MCP plan. See the [interface API](../api/taf-core-api.md#interface-api). |
 | `uninstall.lisp` | Uninstall packages. |
 | `list.lisp` | List local installations. |
 | `which.lisp` | Locate commands or install paths. |
@@ -40,8 +47,12 @@ container digest/platform metadata, and declared smoke metadata.
 
 Online selection and local ordering are separate:
 
-- An unversioned indexed install uses `packages[name].latest`. Batch install,
-  outdated, and upgrade use that same target, not the largest indexed version.
+- By default a package name selects `packages[name].latest`. A command name
+  uses `commands[command].version` when set, falling back to the package
+  default if missing or null. An artifact name pins its exact version.
+- With `latest: null`, the package has no default. Select a version explicitly
+  or use an exact artifact. Batch install, outdated and upgrade follow the
+  package default and never infer one from the largest indexed version.
 - If that exact target is installed, maintenance considers its version current;
   separate validation evidence determines warnings or blocked writes.
   Otherwise a newer local version is kept; bulk maintenance never downgrades it.
@@ -111,4 +122,6 @@ When changing the Hub system, check:
 6. Whether localized text remains isolated from index/install JSON, plan values,
    source URLs, and raw git/curl output.
 
-Long-term, the Hub system needs its own documentation. That is beyond the first source-code developer manual phase, but this page should keep interface boundaries clear.
+For a change to App descriptions, check [catalog synchronization](hub-index-query.md#interface-catalog)
+and [installation](hub-install-uninstall.md) separately. Updating the catalog
+leaves existing installations unchanged.

@@ -11,7 +11,7 @@
 3. 如果把本地 app 升级到 index latest，会发生什么？（`hub-upgrade`）
 4. 哪些本地旧版本可以安全移除？（`hub-prune`）
 
-这些命令有意保持保守。CLI 层的 `install-all`、`upgrade` 和 `prune` 默认都是
+这些命令有意保持保守。CLI 层的 `taf install --all`、`taf upgrade` 和 `taf prune` 默认都是
 dry-run，只有显式传入 `--yes` 才会修改本地文件。
 
 ## Scope 和输入
@@ -33,6 +33,8 @@ dry-run，只有显式传入 `--yes` 才会修改本地文件。
 该身份已经安装时视为 current，否则用统一版本比较器判断本地优先级，不自动降级。
 如果本地安装 metadata 标记
 `origin_kind = local-project`，则认为它是本地/私有安装，不会用公开 index 自动升级。
+
+`taf install --all` 跳过没有可用推荐版本的包，JSON 状态为 `missing_index`。例如，`latest` 可能为 `null`，也可能指向缺失记录。若要安装已收录的版本，可显式指定版本 ID，如 `taf install demo 0.1.0-r1`。批量维护不会改用索引中排序最高的版本。
 
 ## Kind 过滤
 
