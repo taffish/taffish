@@ -55,8 +55,7 @@ bin/<command-name>
 
 `hub/install-interface.lisp` 核对安装身份，优先采用随包的 `docs/interface.cwl`。
 源码原文须与冻结快照一致，并通过共享静态检查，状态为 `ready`。遇到模板、无效文件
-或暂不支持的 profile 时报告原因，不从参数库替换。已安装的旧描述保留原 profile，
-不能按 [`help-v1`](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述) 重新解释。
+或不支持的 profile 时报告原因，不从参数库替换。已安装的副本同样只接受 [`help-v1`](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述)。
 
 对于固定了 Git 提交的源码，提交中的普通文件须与安装原文逐字节相同，检出过滤器也不能改变原文。提交中没有的忽略文件不能作为随包描述。确认原件缺失后才可查询同一作用域的[本地参数库](hub-index-query.md)。旧版没有本地 Git 对象时，仅在源码和冻结快照均缺文件且收据能证明提交的情况下查询。
 规范仓库、包名、含 `-rN` 的完整包装版本、命令及已核实的源码提交须全部匹配。

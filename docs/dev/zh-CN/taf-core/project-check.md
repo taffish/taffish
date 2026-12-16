@@ -10,7 +10,7 @@
 
 `help-v1` 检查覆盖英文分段标题、声明类型、引用、证据、覆盖范围、规则及示例输入。完整示例复用调用判定器检查。示例的资源提示仅说明预期输入，检查时不打开资源。条件未决不能证明硬规则满足。文字准确性、工具实际行为和文件副作用须另行核验。
 
-旧版 draft2 至 draft5 按原规则检查。`taf publish` 要求 `help-v1` 下有效的 `ready` 描述，须与包名、命令、仓库及完整包装版本匹配。预演阶段检查工作树，正式发布前核对候选 Git 提交里的描述。允许部分覆盖。[App 参数描述](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述)
+解码后的 `taffish:profile` 必须精确等于 `help-v1`。其他字符串在 `/taffish:profile` 处报错，模板也一样。`taf publish` 要求 `help-v1` 下有效的 `ready` 描述，须与包名、命令、仓库及完整包装版本匹配。预演阶段检查工作树，正式发布前核对候选 Git 提交里的描述。允许部分覆盖。[App 参数描述](../../../standards/zh-CN/taffish-project-spec.md#app-参数描述)
 
 ## TOML 子集
 
@@ -135,7 +135,7 @@ taffish.core:parse-taf
 | `:help-file` | `docs/help.md`。 |
 | `:interface-status` | `:missing`、`:template` 或 `:ready`。 |
 | `:interface-profile`、`:interface-revision`、`:interface-sha256` | 文件存在时返回 profile、描述修订号及原始字节的 SHA-256。 |
-| `:interface-entry-coverage`、`:interface-stale-translations`、`:interface-binding-notes` | 入口清点范围及兼容性诊断。`help-v1` 不允许内嵌译文，其过期计数为零。 |
+| `:interface-entry-coverage`、`:interface-stale-translations`、`:interface-binding-notes` | 入口清点范围与两个保留的结果字段。过期译文计数为 `0`，绑定备注为 `nil`。 |
 | `:target-dir` | target 目录。 |
 | `:runtime-pipe` | 项目声明的管道支持情况。 |
 | `:runtime-command-mode` | 项目声明的命令模式支持情况。编译器依据 TAF 块和参数选择模式。 |

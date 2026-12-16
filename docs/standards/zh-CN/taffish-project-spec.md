@@ -44,9 +44,9 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
 
 | 操作 | 对描述的要求 |
 | --- | --- |
-| `taf new` | 生成的 `template` 标明封装命令，入口覆盖范围为未知。发布前须补齐描述。 |
-| `taf check` | 离线核对所声明的 profile 与项目身份。缺少文件或使用合法模板可通过。描述无效或格式不受支持时失败。旧版 draft2 至 draft5 描述仍可按各自的原规则检查。 |
-| `taf publish` | 要求 `taffish:profile` 为 `help-v1`，`taffish:status` 为 `ready`。预演也要检查。选定的提交须包含匹配的描述。允许明确标注覆盖缺口。状态为 `ready` 的旧草案仍不符合发布条件。 |
+| `taf new` | 生成的 `template` 标明封装命令，`taffish:entryCoverage` 默认为 `unknown`。清点入口后，仍在起草的模板也可以填写 `partial` 或 `complete`。发布时须达到 `ready`。 |
+| `taf check` | 离线核对项目身份和 CWL。缺少文件或使用合法模板可通过。只要有文件，`taffish:profile` 就必须精确等于 `help-v1`。其他字符串一律不支持，包括大小写或空白差异。 |
+| `taf publish` | 要求 `taffish:profile` 为 `help-v1`，`taffish:status` 为 `ready`。预演也要检查。选定的提交须包含匹配的描述。允许明确标注覆盖缺口。 |
 | `taf update` 与 `taf install` | 更新时同步可选的[参数库](hub-index-spec.md#可选的-interface-参数库)。安装时优先采用随包文件，仅在确认缺失后按完整版本和源码提交查询本地库。 |
 
 已安装的版本使用 `taf install APP VERSION --repair` 补齐描述。如需刷新本地参数库，先运行 `taf update`。
@@ -57,14 +57,16 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
 
 #### 编写可发布的描述
 
-1. **核对发布身份。** 使用一份自足的 UTF-8 JSON 文件，不带 BOM，不得有重复键。`taffish:baseLanguage` 设为 `en`，名称、说明和示例使用英文。译文由消费端另行处理。文件内不写 `taffish:i18n` 和 `taffish:textRevision`。`taffish:app` 内的 `repository`、`appName`、`command` 与完整的 `version`（如 `1.2.3-r2`）须与项目一致。描述用独立的正整数 `taffish:revision` 记录修订。源码提交和最终原文字节的 SHA-256 在文件外记录。
+标签、说明和输入参数 `doc` 的每个必填段落都须包含非空白字符。全角空格等 Unicode 空白也计为空白。绑定的 `prefix` 不能为空或含有空白。TAFFISH 保留原文，包括字面值和路径中的空格。
+
+1. **核对发布身份。** 使用一份自足的 UTF-8 JSON 文件，不带 BOM，不得有重复键。`taffish:baseLanguage` 设为 `en`，名称、说明和示例使用英文。译文由消费端另行处理。文件内不写 `taffish:i18n` 和 `taffish:textRevision`。`taffish:app` 内的 `repository`、`appName`、`command` 与完整的 `version`（如 `1.2.3-r2`）须与项目一致。每个完整包装版本的首份正式描述从 `taffish:revision` 为 1 开始。修订已发布的描述时提高此值。源码提交和最终原文字节的 SHA-256 在文件外记录。
 2. **清点入口。** 声明 `taffish:entryCoverage`，用 `taffish:entryBasis` 说明清点依据，在 `taffish:evidence` 列出对应版本的资料来源。单入口 CommandLineTool 使用 `#main`。多入口 `$graph` 确无默认操作时可省略它，此时须显式选择入口。每个 `baseCommand` 数组以封装命令开头，用 `taffish:form.entry` 记录功能来源与实际分派。
 3. **解释参数。** 每个输入和记录字段都要有名称与五段英文 `doc`。各段正文非空，标题按 `Purpose:`、`Value:`、`If omitted:`、`Conditions:`、`Example:` 的顺序分别写在行首。说明单位、选项、依赖和软件原生行为。类型、CWL 默认值和绑定保留在标准字段中。有默认值时，缺键和显式 null 都会触发回填，只有后者算作显式提供。零、false、空串和空数组都是值。
 4. **逐入口给用法。** `taffish:form.scenarios` 至少有一个 `basic` 用法。每个基础用法至少提供一个满足类型、硬规则和 stdin 前提的 `complete` 示例。`inputs` 列出适用输入引用，`common` 列出其中的常用项。`{"input":"sample","segments":["a.b"]}` 引用的是名字含点号的单个记录字段。示例给父记录整体赋值。File 示例用 `{"resourceHint":"example.txt"}` 表示。外接 stdin 的示例写作 `{"provided":true,"sourceHint":"A text stream"}`。这些提示只用于说明。建议和示例均不参与默认回填。
 5. **区分规则与后果。** 入口规则适用于所有用法，用法规则可进一步收窄范围。`supplied` 判断是否显式提供，`defined` 判断有效值是否非 null，`emitted` 判断绑定是否贡献命令词。结果与副作用的条件不能直接或间接使用 `supplied`。在 `taffish:streams` 说明标准流，在 `form.results` 交代结果去向，在 `form.effects` 标明可能的新建、覆盖、修改或删除，尤其要说明失败前也可能发生的写入。空 `outputs` 仅表示未声明 CWL 输出收集端口。
 6. **说明边界。** 在 `taffish:coverage` 中分别评估输入、输出、绑定、规则、用法、结果和副作用。部分覆盖或未知的每个维度都须列出对应缺口。开放的输入范围须列出 scope 复核缺口。声明绑定完整时，普通参数及记录叶字段均须有绑定，仅通过标准 stdin 提供的 File 除外。保留实际核验过的内容和证据。
 
-迁移旧草案时，仅替换 profile 字符串无法完成迁移。先按对应版本复核身份、引用、示例、覆盖与副作用，再运行 `taf check`。静态检查无须 CWL runner。文案是否准确、示例数据是否存在、工具是否真的产生所述结果，均需另行验证。逻辑参数列表还须结合[封装命令的参数传递规则](argument-passing.md)和实际 shell 环境检查。描述不授予执行权限，封装命令的原有帮助和运行行为保持不变。
+整份文件的结构和字段名都须符合规范。先按对应版本复核身份、引用、示例、覆盖与副作用，再运行 `taf check`。静态检查无须 CWL runner。文案是否准确、示例数据是否存在、工具是否真的产生所述结果，均需另行验证。逻辑参数列表还须结合[封装命令的参数传递规则](argument-passing.md)和实际 shell 环境检查。描述不授予执行权限，封装命令的原有帮助和运行行为保持不变。
 
 ## 受限 TOML 子集
 

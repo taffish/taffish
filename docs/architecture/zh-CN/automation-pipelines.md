@@ -211,7 +211,7 @@ App 变更仍需维护者审查并另行发布。
 正式发布一个容器化 app 时，建议顺序是：
 
 1. 本地完成 `taf check` 和必要的科学有效性检查。用 `taf build --all` 构建本地命令和镜像，再分别测试。发布命令本身无需预先生成构建产物。
-2. 使用 `taf publish --release --dry-run` 查看发布计划。
+2. 使用 `taf publish --release --dry-run` 查看发布计划。即使只做预演，`docs/interface.cwl` 也必须包含有效的 [`help-v1` 参数描述](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)，与 App 的完整版本匹配，且 `taffish:status` 为 `ready`。
 3. 使用 `taf publish --release --yes` 推送提交和标签，并创建 GitHub Release。
 4. 等待 app 仓库的 `build-image.yml` 完成，并确认 GHCR package 是 public。
 5. 手动触发或等待 `taffish-index` 的 `build-index.yml` 执行常规更新。按完整版本核对收录结果和 `[smoke]` 检查记录。

@@ -16,13 +16,19 @@
             (cons "parameter" (%schema-string "Copy parameters[].id for full help and omission behavior."))
             (cons "query" (%schema-string "Optional substring filter on entries or selected inputs. Omit on first lookup."))
             (cons "offset" (%schema-integer "Zero-based. Repeat nextOffset with the pinned digest."))
-            (cons "cursor" (%schema-string "For help-v1, repeat nextCursor and the same query within this session."))
+            (cons "cursor" (%schema-string "Repeat nextCursor and the same query within this session."))
             (cons "queryId" (%schema-string "Optional on continuation. Still repeat the query and digest with the next cursor and offset. Omit queryId, cursor and offset on a new selection."))
             (cons "limit" (%schema-integer "1 to 30, default 10."))
             (cons "interfaceSha256" (%schema-string "Require this installed description digest."))))
          (tool (%tool "taffish_get_app_interface" "Read Installed App Interface"
                       "Start here for installed App options, defaults and rules. List entries by target, then send target and entry to list scenarios. Never guess IDs. Read only."
                       schema)))
+    ;; These IDs come from the verified document. Any ASCII ID that fits in
+    ;; the original must also fit when the client copies it back verbatim.
+    (dolist (key '("entry" "scenario" "parameter" "slot"))
+      (let ((field (gethash key (gethash "properties" schema))))
+        (setf (gethash "minLength" field) 1
+              (gethash "maxLength" field) taf.core::+interface-document-limit+)))
     (setf (gethash "required" schema) #("target")
           (gethash "additionalProperties" schema) nil
           (gethash "outputSchema" tool) (%json-object (cons "type" "object")))
@@ -35,12 +41,17 @@
     (maphash (lambda (key value)
                (unless (and (gethash key fields)
                             (cond ((equal key "trail")
+                                   ;; A Flow ancestor includes its full entry ID.
+                                   ;; Bound the whole chain as well as its depth.
                                    (and (han.json:json-array-p value) (<= (length value) 32)
-                                        (every (lambda (s) (and (stringp s) (<= 1 (length s) 2048))) value)))
+                                        (every (lambda (s) (and (stringp s) (plusp (length s)))) value)
+                                        (<= (loop for s across value sum (length s))
+                                            taf.core::+interface-document-limit+)))
                                   ((equal key "limit") (typep value '(integer 1 30)))
                                   ((equal key "offset") (typep value '(integer 0 *)))
                                   ((equal key "scope") (member value '("user" "system") :test #'equal))
-                                  (t (and (stringp value) (<= 1 (length value) 512)))))
+                                  (t (and (stringp value)
+                                          (<= 1 (length value) (gethash "maxLength" (gethash key fields) 512))))))
                  (error "Invalid interface field: ~A" key))) args))
   (when (and (gethash "trail" args) (not (gethash "slot" args)))
     (error "A trail is only valid for a slot lookup."))
@@ -57,43 +68,37 @@
       (multiple-value-bind (value found) (%json-get data k)
         (when found (setf (gethash k out) value))))))
 
-(defun %interface-base-text (object)
-  ;; Large scenes repeat translations of many rule and result cards. Use
-  ;; the authoritative English text, preserving values and their bindings.
-  (apply #'%interface-fields object
-         (remove "taffish:i18n" (han.json:json-keys object) :test #'equal)))
+(defun %interface-document (view)
+  ;; A ready view must agree with its validated original before projection or binding.
+  (let ((doc (getf view :document)))
+    (unless (and (equal (getf view :profile) "help-v1")
+                 (hash-table-p doc)
+                 (equal (gethash "taffish:profile" doc) (getf view :profile)))
+      (error "Expected a verified help-v1 description. Query the installed interface again."))
+    doc))
 
 (defun %interface-match-p (query name item)
   (or (null query)
       (some (lambda (s) (and (stringp s) (search query s :test #'char-equal)))
             (list name (%json-get item "label") (%json-get item "doc")))))
 
-(defun %interface-inputs (process)
-  ;; Map-shorthand keys are complete identifiers, including literal dots.
-  (let ((inputs (gethash "inputs" process)))
-    (if (hash-table-p inputs)
-        (loop for id in (han.json:json-keys inputs) collect (cons id (gethash id inputs)))
-        (loop for param across inputs collect (cons (gethash "id" param) param)))))
-
 (defun %interface-entry-summary (process)
-  (let* ((form (gethash "taffish:form" process))
-         (summary (%interface-fields process "id" "label" "baseCommand")))
-    (when form
-      (setf (gethash "aliases" summary) (gethash "aliases" form #())
-            (gethash "kind" summary) (%json-get (gethash "entry" form) "kind" :null)
-            (gethash "entryInfo" summary) (gethash "entry" form :null)))
+  (let ((form (gethash "taffish:form" process))
+        (summary (%interface-fields process "id" "label" "baseCommand")))
+    (setf (gethash "aliases" summary) (gethash "aliases" form #())
+          ;; Keep the existing response shape. Only a scenario has a kind.
+          (gethash "kind" summary) :null
+          (gethash "entryInfo" summary) (gethash "entry" form))
     summary))
 
-(defun %interface-selection (entries args &optional v1)
+(defun %interface-selection (entries args)
   (let ((id (gethash "entry" args)))
     (cond
       (id (or (find (if (char= (char id 0) #\#) id (concatenate 'string "#" id))
                     entries :key (lambda (item) (gethash "id" item)) :test #'equal)
               (error "Unknown interface entry. Call taffish_get_app_interface with target and copy entries[].id into entry.")))
       ((or (gethash "scenario" args) (gethash "parameter" args))
-       (or (if v1
-               (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal)
-               (and (= 1 (length entries)) (aref entries 0)))
+       (or (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal)
            (error "Select an entry first."))))))
 
 (defun %interface-entry-data (data process args)
@@ -102,50 +107,46 @@
          (key (gethash "scenario" args))
          (scene (and key (find key scenes :key (lambda (s) (gethash "key" s)) :test #'equal)))
          (field (gethash "parameter" args))
-         (inputs (%interface-inputs process))
+         (inputs (gethash "inputs" process))
          (query (gethash "query" args)))
     (when (and key (not scene))
       (error "Unknown scenario. Query target and entry, then copy scenarios[].key into scenario."))
     (setf (gethash "entry" data) (gethash "id" process)
           (gethash "baseCommand" data) (gethash "baseCommand" process)
           (gethash "coverage" data) (gethash "taffish:coverage" process)
-          (gethash "formCoverage" data) (%json-get form "coverage" :null)
+          (gethash "formCoverage" data) :null
           (gethash "entryInfo" data) (%json-get form "entry" :null)
           (gethash "verification" data) (gethash "taffish:verification" process #())
-          (gethash "rules" data) (map 'vector #'%interface-base-text (%json-get form "rules" #()))
+          (gethash "rules" data) (gethash "rules" form #())
           (gethash "streams" data) (gethash "taffish:streams" process :null)
           (gethash "outputs" data) (gethash "outputs" process))
-    (when (equal "help-v1" (gethash "profile" data))
-      (dolist (k '("effects" "groups" "slots" "aliases"))
-        (setf (gethash k data) (gethash k form #())))
-      (setf (gethash "streamBindings" data) (%interface-fields process "stdin" "stdout" "stderr")
-            (gethash "defaultLexemes" data) (taf.core:interface-default-lexemes process)))
+    (dolist (k '("effects" "groups" "slots" "aliases"))
+      (setf (gethash k data) (gethash k form #())))
+    (setf (gethash "streamBindings" data) (%interface-fields process "stdin" "stdout" "stderr")
+          (gethash "defaultLexemes" data) (taf.core:interface-default-lexemes process))
     (when field
-      (let ((param (cdr (assoc field inputs :test #'equal))))
+      (let ((param (find field inputs :key (lambda (p) (gethash "id" p)) :test #'equal)))
         (unless param (error "Unknown input. Query target and entry, then copy parameters[].id into parameter."))
         (setf (gethash "parameterId" data) field (gethash "parameter" data) param)))
     (cond
       (scene
-       (setf (gethash "scenario" data) (%interface-base-text scene)
+       (setf (gethash "scenario" data) scene
              (gethash "results" data)
              (map 'vector (lambda (key)
-                            (%interface-base-text
-                             (find key (gethash "results" form)
-                                   :key (lambda (card) (gethash "key" card)) :test #'equal)))
+                            (find key (gethash "results" form)
+                                  :key (lambda (card) (gethash "key" card)) :test #'equal))
                   (gethash "results" scene #()))))
       ((not field)
        (setf (gethash "doc" data) (gethash "doc" process :null)
              (gethash "scenarios" data)
              (map 'vector (lambda (s) (%interface-fields s "key" "kind" "label" "level")) scenes))))
     (unless field
-      (loop for (id . item) in inputs
+      (loop for item across inputs for id = (gethash "id" item)
             when (and (%interface-match-p query id item)
                       (or (not scene) (find id (gethash "inputs" scene)
                                             :key (lambda (ref) (gethash "input" ref)) :test #'equal)))
-              collect (let ((p (%interface-fields item "label" "type" "default" "taffish:inputRole"
-                                                  "taffish:cli" "taffish:role")))
-                        (setf (gethash "id" p) id)
-                        p)))))
+              collect (%interface-fields item "id" "label" "type" "default"
+                                         "taffish:inputRole" "taffish:cli")))))
 
 ;; Cursors are short-lived read handles, never execution capabilities. Retain
 ;; only the binding digest, issuance id and part index.
@@ -211,38 +212,31 @@
 (defun %interface-page (data field rows args)
   (let* ((offset (gethash "offset" args 0)) (total (length rows))
          (end (min total (+ offset (gethash "limit" args 10))))
-         (v1 (equal (gethash "profile" data) "help-v1"))
          (snapshot nil) (part nil))
-    (when (and (not v1) (or (gethash "cursor" args) (gethash "queryId" args)))
-      (error "Cursor and queryId require help-v1."))
     (when (> offset total) (error "Interface offset is beyond the end."))
-    (when v1 (multiple-value-setq (snapshot part) (%interface-resume data field args offset)))
+    (multiple-value-setq (snapshot part) (%interface-resume data field args offset))
     (setf (gethash "total" data) total (gethash "offset" data) offset)
     (loop
       (setf (gethash field data) (coerce (subseq rows offset end) 'vector)
-            (gethash "nextOffset" data) (if (< end total) end :null))
-      (when v1
-        (setf (gethash "nextCursor" data)
-              (if (< end total) (%interface-page-key snapshot end 0) :null)))
+            (gethash "nextOffset" data) (if (< end total) end :null)
+            (gethash "nextCursor" data) (if (< end total) (%interface-page-key snapshot end 0) :null))
       ;; Han JSON escapes every non-ASCII character in its wire format.
       (let ((text (%compact-json data)))
         (when (<= (length text) 16384)
-          (when (and part (plusp part)) (error "Interface page changed."))
+          (when (plusp part) (error "Interface page changed."))
           (return (%interface-issue data)))
         ;; When even the metadata with [] would overflow, fragment this
         ;; whole selection once instead of repeating all rules for each row.
         (when (or (<= end (1+ offset))
-                  (and v1 (> (- (length text) (length (%compact-json (gethash field data))))
-                             (- 16384 2))))
-          (if v1
-              (return (%interface-fragment data text snapshot offset part))
-              (error "Selection exceeds the interface page budget. Narrow the query or inspect the original locally."))))
+                  (> (- (length text) (length (%compact-json (gethash field data))))
+                     (- 16384 2)))
+          (return (%interface-fragment data text snapshot offset part))))
       (setf end (+ offset (floor (- end offset) 2))))))
 
 (defun %interface-data (view args)
-  (let* ((doc (getf view :document))
+  (let* ((doc (%interface-document view))
          (entries (gethash "$graph" doc (vector doc)))
-         (process (%interface-selection entries args (equal "help-v1" (getf view :profile))))
+         (process (%interface-selection entries args))
          (query (gethash "query" args))
          (data (%json-object
                 (cons "ok" t) (cons "status" "ready")
@@ -251,24 +245,26 @@
                 (cons "source" (getf view :source)) (cons "commit" (or (getf view :commit) :null))
                 (cons "interfaceSha256" (getf view :sha256)) (cons "revision" (getf view :revision))
                 (cons "profile" (getf view :profile)) (cons "entryCoverage" (gethash "taffish:entryCoverage" doc))
-                (cons "notice" "Description only. Inputs/common organize display. Empty CWL outputs do not exclude files or streams."))))
-    (when (equal "help-v1" (getf view :profile))
-      (unless (or (gethash "scenario" args) (gethash "parameter" args))
-        (setf (gethash "notice" data)
-              (if process
-                  "Description only. Select scenario by scenarios[].key or parameter by parameters[].id. Empty outputs can still produce files or streams."
-                  "Description only. Query taffish_get_app_interface again with target and entry from entries[].id. Keep scope and interfaceSha256. Drop pagination fields.")))
-      (setf (gethash "provenanceSha256" data) (getf view :provenance-sha256)
-            (gethash "review" data) (getf view :review)
-            (gethash "baseLanguage" data) (gethash "taffish:baseLanguage" doc)
-            (gethash "entryBasis" data) (gethash "taffish:entryBasis" doc))
-      (if process
-          (setf (gethash "evidence" data) (gethash "taffish:evidence" doc))
-          (setf (gethash "navigation" data) (gethash "taffish:navigation" doc #())
-                (gethash "explicitEntryRequired" data)
-                (not (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal)))))
+                (cons "provenanceSha256" (getf view :provenance-sha256))
+                (cons "review" (getf view :review))
+                (cons "baseLanguage" (gethash "taffish:baseLanguage" doc))
+                (cons "entryBasis" (gethash "taffish:entryBasis" doc)))))
+    (setf (gethash "notice" data)
+          (cond ((gethash "scenario" args)
+                 "Description only. Read scenario.inputs with inputScope. Unlisted inputs are outside a closed scenario and unresolved in an open one. common lists frequent inputs. Check types, defaults and rules for requirements. Empty outputs can still produce files or streams.")
+                ((gethash "parameter" args)
+                 "Parameter definition only. To check a use, call taffish_get_app_interface with the same target, version if supplied, scope, interfaceSha256 and entry. Omit parameter and pagination fields to list scenarios. Then repeat with parameter and the relevant scenarios[].key as scenario. Empty outputs can still produce files or streams.")
+                (process
+                 "Description only. Select scenario by scenarios[].key or parameter by parameters[].id. Empty outputs can still produce files or streams.")
+                (t
+                 "Description only. Query taffish_get_app_interface again with target and entry from entries[].id. Keep scope and interfaceSha256. Drop pagination fields.")))
+    (if process
+        (setf (gethash "evidence" data) (gethash "taffish:evidence" doc))
+        (setf (gethash "navigation" data) (gethash "taffish:navigation" doc #())
+              (gethash "explicitEntryRequired" data)
+              (not (find "#main" entries :key (lambda (p) (gethash "id" p)) :test #'equal))))
     (when (gethash "slot" args)
-      (unless (and process (equal "help-v1" (getf view :profile))) (error "Slot lookup requires a help-v1 Flow."))
+      (unless process (error "Slot lookup requires a help-v1 Flow."))
       (setf (gethash "slotResolution" data)
             (taf.core:flow-slot-help view process (gethash "scenario" args)
                                      (gethash "slot" args) (gethash "trail" args #()))))
@@ -290,7 +286,9 @@
     (cond
       ((not (eq (getf view :status) :ready))
        (let* ((reason (getf view :reason)) (issue (getf view :issue))
-              (next (cond ((equal issue "unsupported")
+              (next (cond ((and (equal issue "unsupported") (equal (getf view :location) "/taffish:profile"))
+                           "Only help-v1 is supported. Check the exact App release. Do not infer bindings.")
+                          ((equal issue "unsupported")
                            "Use a consumer supporting the declared profile or feature. Do not guess bindings.")
                           ((equal issue "invalid")
                            "Check the indicated field against the exact App release. Do not infer a command.")

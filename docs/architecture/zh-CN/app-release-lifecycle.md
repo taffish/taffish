@@ -156,7 +156,7 @@ taf check
 8. 容器化 app 的主 `.taf` 文件引用同一个 image。
 9. 容器化 app 声明了合法 `[smoke]` 元数据。
 10. Flow 声明了引用的每个命令及显式指定的依赖版本。若用 `taf build` 同步 `[dependencies]`，应核对 `taffish.toml` 改动并重新运行 `taf check`。
-11. 存在参数描述时，其内容须与项目和声明的 profile 相符。即使本地检查通过，缺文件、模板或旧草案仍须在发布前补齐或迁移。
+11. 存在参数描述时，内容须与项目相符，profile 只接受 `help-v1`。缺文件或合法模板可通过本地检查。发布时必须有匹配的 `ready` 描述。
 
 维护者还应运行最小本地 smoke test：
 

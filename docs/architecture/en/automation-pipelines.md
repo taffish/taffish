@@ -235,7 +235,7 @@ This design also lets early single-maintainer work scale to multiple maintainers
 For a containerized app:
 
 1. Run `taf check` and the required scientific checks. Build the wrapper and image locally with `taf build --all`, then test them separately. The publishing command accepts source without prebuilt artifacts.
-2. Run `taf publish --release --dry-run`.
+2. Preview the release with `taf publish --release --dry-run`. Even a dry run requires a valid [`help-v1` description](../../standards/en/taffish-project-spec.md#app-parameter-description) in `docs/interface.cwl` that matches the full App version and sets `taffish:status` to `ready`.
 3. Run `taf publish --release --yes`.
 4. Wait for the app repository `build-image.yml`, then confirm GHCR package is public.
 5. Request or wait for a normal update by `build-index.yml` in `taffish-index`. Check the index entry and `[smoke]` results for the exact version.

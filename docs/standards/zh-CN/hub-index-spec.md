@@ -50,7 +50,9 @@ https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<Y
 
 每条记录都要与独立来源表和 `packages[app].versions[version_id]` 核对仓库、App 名、含 `-rN` 的完整包装版本、命令和源码提交。描述修订号与包装修订号分别记录。参数库可以只覆盖部分索引版本，但任一条记录不一致都会阻止新快照启用。
 
-新建和修订描述使用 [`help-v1`](taffish-project-spec.md#app-参数描述)。参数库读取器仍接受旧条目的 `help-v1-draft5`。库条目、已批准的审核记录与 CWL 原文所标明的 profile 和描述修订号须一致，原文须按自身 profile 通过 `ready` 检查。保留旧原文，迁移时提高描述修订号。
+库条目、已批准的审核记录与 CWL 原文均须声明 [`help-v1`](taffish-project-spec.md#app-参数描述)，描述修订号须一致。原文须通过 `ready` 检查。即便只有一项协议不受支持，整份快照也不能启用。索引更新成功的结果仍保留。旧快照须能按当前来源通过核验才可继续使用。即使检查器已更新，同一来源、同一身份、同一修订的摘要仍不得冲突。
+
+已批准的 `review.json` 可省略顶层 `manifest_sha256`。若填写，必须精确等于冻结版 `help-v1/SHA256SUMS` 文件本身的 SHA-256，即 `ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b`。值或类型不符都会阻止整库启用。缓存和安装收据中的同名字段 `manifest_sha256` 仍指向快照清单的摘要。
 
 ## package entry
 

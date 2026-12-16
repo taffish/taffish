@@ -1,21 +1,10 @@
 (in-package :taf.core)
 
-;;;; Read and type-check author rules. Predicate closures operate only on the
-;;;; explicitly supplied example and its CWL effective values. No job is run.
+;;;; Shared help-v1 shapes, equality, encoding domains and rule bounds.
 
-(defun %form-array (object key location)
-  (let ((array (gethash key object)))
-    (unless (han.json:json-array-p array)
-      (%interface-invalid (%cwl-at location key) "Expected a JSON array."))
-    array))
-
-(defun %form-object (object required optional location &key text)
-  (%cwl-object object (append required optional
-                              (when text '("taffish:textRevision" "taffish:i18n")))
-               location)
+(defun %form-object (object required optional location)
+  (%cwl-object object (append required optional) location)
   (dolist (key required) (%cwl-required object key location))
-  (when text
-    (%interface-check-localization object location))
   object)
 
 (defun %form-bare-shape (raw-type)
@@ -30,31 +19,6 @@
           ((member tag '("string" :enum) :test #'equal) :string)
           ((equal tag "boolean") :boolean))))
 
-(defun %form-reference (ref inputs location &optional (path-key "path"))
-  "Return a list of literal name segments and the referenced parameter."
-  (%form-object ref '("input") (list path-key) location)
-  (let* ((name (gethash "input" ref))
-         (node (gethash name inputs))
-         (segments (list name)))
-    (unless (and (%cwl-id-p name) node)
-      (%interface-invalid location "Unknown input ~S." name))
-    (when (nth-value 1 (gethash path-key ref))
-      (loop for part across (%form-array ref path-key location)
-            for shape = (%form-bare-shape (gethash "type" node))
-            do (unless (and (%cwl-id-p part) (consp shape) (eq (first shape) :record))
-                 (%interface-invalid location "Invalid record field reference ~S." part))
-               (setf node (find part (gethash "fields" (second shape))
-                                :key (lambda (field) (gethash "name" field)) :test #'equal))
-               (unless node (%interface-invalid location "Unknown record field ~S." part))
-               (push part segments)))
-    (values (nreverse segments) node)))
-
-(defun %form-lookup (object path)
-  (loop for key in path
-        do (unless (hash-table-p object) (return :missing))
-           (setf object (gethash key object :missing))
-        finally (return object)))
-
 (defun %form-equal (a b)
   (cond ((and (numberp a) (numberp b)) (= a b))
         ((and (hash-table-p a) (hash-table-p b))
@@ -64,9 +28,6 @@
         ((and (han.json:json-array-p a) (han.json:json-array-p b))
          (and (= (length a) (length b)) (every #'%form-equal a b)))
         (t (equal a b))))
-
-(defun %form-absent-p (value)
-  (or (eq value :missing) (eq value :null)))
 
 (defun %form-encoding-domain-p (value expression)
   ;; The six permitted expressions were identified during binding validation.
@@ -86,52 +47,6 @@
                       (not (and shell-p (search "$(" s)))))))
       (if (han.json:json-array-p value) (every #'allowed value) (allowed value)))))
 
-(defun %form-emission (value path parameter)
-  (let ((binding (gethash "inputBinding" parameter)))
-    (cond ((eq value :missing) :unknown)
-          ((or (eq value :null) (and (han.json:json-array-p value) (zerop (length value)))) nil)
-          ((or (rest path) (null binding)) :unknown)
-          ((gethash "valueFrom" binding)
-           (if (%form-encoding-domain-p value (gethash "valueFrom" binding)) t :unknown))
-          ((and (han.json:json-array-p value)
-                (equal (%form-bare-shape (gethash "type" parameter)) '(:array "boolean")))
-           ;; A nonempty list can contribute its own prefix or one joined word.
-           ;; Otherwise its individual booleans have no item-level prefix.
-           (or (%cwl-present-p binding "prefix") (%cwl-present-p binding "itemSeparator")))
-          ((or (hash-table-p value)
-               (and (han.json:json-array-p value) (some #'hash-table-p value)))
-           ;; Standard file bindings use path; a location alone does not
-           ;; supply the staged path in a static example. Records stay unknown.
-           (flet ((known-path-p (item)
-                    (and (hash-table-p item) (%cwl-nonblank-p (gethash "path" item)))))
-             (if (and (member (%cwl-item (%form-bare-shape (gethash "type" parameter)))
-                              '("File" "Directory") :test #'equal)
-                      (if (hash-table-p value) (known-path-p value) (every #'known-path-p value)))
-                 t :unknown)))
-          ((or (eq value t) (null value)) (and value (nth-value 1 (gethash "prefix" binding))))
-          (t t))))
-
-(defun %form-pair-predicate (op node inputs location)
-  (%form-object node '("op" "refs") nil location)
-  (let ((refs (%form-array node "refs" location)))
-    (unless (= (length refs) 2) (%interface-invalid location "~A requires two references." op))
-    (multiple-value-bind (left a) (%form-reference (aref refs 0) inputs location)
-      (multiple-value-bind (right b) (%form-reference (aref refs 1) inputs location)
-        (let* ((at (%form-bare-shape (gethash "type" a)))
-               (bt (%form-bare-shape (gethash "type" b)))
-               (length-p (equal op "sameLength")))
-          (unless (if length-p
-                      (and (eq (%form-shape-tag at) :array) (eq (%form-shape-tag bt) :array))
-                      (and (%form-scalar-class at) (eq (%form-scalar-class at) (%form-scalar-class bt))))
-            (%interface-invalid location "Incompatible references for ~A." op))
-          (lambda (raw effective)
-            (if (null raw)
-                :unknown
-                (let ((x (%form-lookup effective left)) (y (%form-lookup effective right)))
-                  (cond ((or (%form-absent-p x) (%form-absent-p y)) :unknown)
-                        (length-p (= (length x) (length y)))
-                        (t (not (%form-equal x y))))))))))))
-
 (defun %form-count-bounds (node location)
   (let ((low (gethash "min" node :missing)) (high (gethash "max" node :missing)))
     (unless (and (or (typep low '(integer 0)) (eq low :missing))
@@ -140,81 +55,3 @@
                  (or (eq low :missing) (eq high :missing) (<= low high)))
       (%interface-invalid location "count requires consistent non-negative integer bounds."))
     (values (if (eq low :missing) 0 low) (unless (eq high :missing) high))))
-
-(defun %form-leaf-predicate (op node inputs location)
-  (let* ((state-p (member op '("defined" "supplied" "emitted") :test #'equal))
-         (count-p (equal op "count")))
-    (%form-object node (if (or state-p count-p) '("op" "ref") '("op" "ref" "value"))
-                  (and count-p '("min" "max")) location)
-    (multiple-value-bind (path param) (%form-reference (gethash "ref" node) inputs location)
-      (let* ((raw-type (gethash "type" param))
-             (shape (%form-bare-shape raw-type))
-             (constant (gethash "value" node))
-             (compare (cdr (assoc op '(("lt" . <) ("le" . <=) ("gt" . >) ("ge" . >=))
-                                  :test #'equal))))
-        (unless (cond (state-p t)
-                      (count-p (eq (%form-shape-tag shape) :array))
-                      ((equal op "contains")
-                       (and (eq (%form-shape-tag shape) :array)
-                            (%form-scalar-class (second shape))
-                            ;; Preserve enum membership and numeric widths.
-                            (%interface-type-accepts-p raw-type (vector constant))))
-                      (compare (and (eq (%form-scalar-class shape) :number) (numberp constant)))
-                      (t (and (%form-scalar-class shape)
-                              (or (eq constant :null)
-                                  (and (eq (%form-scalar-class shape) :number) (numberp constant))
-                                  (%interface-type-accepts-p raw-type constant)))))
-          (%interface-invalid location "Invalid operand type for ~A." op))
-        (multiple-value-bind (low high) (when count-p (%form-count-bounds node location))
-          (lambda (raw effective)
-            ;; A single declared value establishes its effective value only.
-            ;; Supply and emission describe a particular invocation.
-            (let ((v (if raw (%form-lookup effective path) (gethash path effective :missing))))
-              (cond ((and (null raw) (or (eq v :missing)
-                                         (member op '("supplied" "emitted") :test #'equal)))
-                     :unknown)
-                    ((equal op "supplied") (not (eq (%form-lookup raw path) :missing)))
-                    ((equal op "defined") (not (%form-absent-p v)))
-                    ((equal op "emitted") (%form-emission v path param))
-                    ((eq v :missing) :unknown)
-                    ((equal op "eq") (%form-equal v constant))
-                    ((equal op "ne") (not (%form-equal v constant)))
-                    ((eq v :null) :unknown)
-                    (compare (funcall compare v constant))
-                    (count-p (and (<= low (length v)) (or (null high) (<= (length v) high))))
-                    (t (some (lambda (item) (%form-equal item constant)) v))))))))))
-
-(defun %form-predicate (node inputs location)
-  (let ((nodes 0))
-    (labels ((visit (n where depth)
-               (when (or (> depth 64) (> (incf nodes) 4096))
-                 (%interface-unsupported where "Predicate exceeds the supported size."))
-               (let ((op (and (hash-table-p n) (gethash "op" n))))
-                 (cond
-                   ((member op '("any" "all") :test #'equal)
-                    (%form-object n '("op" "args") nil where)
-                    (let* ((args (%form-array n "args" where))
-                           (children
-                             (loop for arg across args for index from 0 collect
-                                   (visit arg (%cwl-at (%cwl-at where "args") index) (1+ depth))))
-                           (any-p (equal op "any")))
-                      (when (null children) (%interface-invalid where "~A requires at least one argument." op))
-                      (lambda (raw effective)
-                        (loop with unknown = nil for child in children
-                              for result = (funcall child raw effective)
-                              do (cond ((eq result :unknown) (setf unknown t))
-                                       ((eq (not (null result)) any-p) (return any-p)))
-                              finally (return (if unknown :unknown (not any-p)))))))
-                   ((equal op "not")
-                    (%form-object n '("op" "arg") nil where)
-                    (let ((child (visit (gethash "arg" n) (%cwl-at where "arg") (1+ depth))))
-                      (lambda (raw effective)
-                        (let ((result (funcall child raw effective)))
-                          (if (eq result :unknown) :unknown (not result))))))
-                   ((member op '("different" "sameLength") :test #'equal)
-                    (%form-pair-predicate op n inputs where))
-                   ((member op '("eq" "ne" "lt" "le" "gt" "ge" "count" "contains"
-                                 "defined" "supplied" "emitted") :test #'equal)
-                    (%form-leaf-predicate op n inputs where))
-                   (t (%interface-invalid where "Unknown rule operator ~S." op))))))
-      (visit node location 1))))

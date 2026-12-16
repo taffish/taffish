@@ -62,8 +62,6 @@ class Installation(Fixture):
     def release(self, revision, *, fixture=catalog.CWL):
         doc = json.loads(fixture.read_bytes())
         doc["taffish:revision"] = revision
-        if fixture == catalog.CWL:
-            doc["label"] = f"Catalog revision {revision} — 参数"
         self.raw = catalog.encode(doc)
         index, assets = catalog.release(revision, source_commit=self.commit, document=doc)
         record = index["packages"][APP]["versions"][VERSION]
@@ -137,6 +135,19 @@ def bundled():
     before = f.state()
     f.repair()
     f.unchanged(before)
+    # A present template or unsupported profile must never be supplemented.
+    for kind in ("template", "unknown"):
+        doc = json.loads(raw)
+        if kind == "template":
+            catalog.make_template(doc)
+        else:
+            doc["taffish:profile"] = "help-v2"
+        source = catalog.encode(doc)
+        other = Installation(kind, bundled=source)
+        other.sync()
+        other.install(APP, VERSION)
+        assert not other.copies.exists()
+        assert (other.app / "source/docs/interface.cwl").read_bytes() == source
     # A present but invalid document must not be silently replaced from the library.
     bad = Installation("invalid", bundled=b'{"bad":')
     bad.sync()
@@ -385,6 +396,41 @@ def repair():
     f.unchanged(after)
     assert "git clone" not in f.trace.read_text(), f.trace.read_text()
     f.verified(APP, VERSION)
+    old_receipts()
+
+
+def old_receipts():
+    f = Installation("old-receipts")
+    index, assets = f.release(1)
+    catalog.warning(f.cli("update", "--url", catalog.offline(f.root / "plain", index, {})))
+    # The requested release is valid. Only a review for a different
+    # version is invalid, so checking the chosen member alone would pass.
+    mixed = catalog.release(2, "mixed-review", source_commit=f.commit)
+    catalog.seed_receipt(f.cache, *mixed, validator=5)
+    before = fingerprint(f.cache, directory_times=True)
+    f.install(APP, VERSION)
+    assert not f.copies.exists() and fingerprint(f.cache, directory_times=True) == before
+    for version in (5, 6, 7):  # latest receipt lacks nested_bindings_checked
+        catalog.seed_receipt(f.cache, *mixed, validator=version)
+        before = f.state()
+        assert f.batch(dry=True) == f.batch(dry=False) == "invalid"
+        assert "[review]" in f.repair().stdout
+        f.unchanged(before)
+    # The old validator could certify even a bad standard digest in a
+    # different member. A complete v6 receipt cannot bypass this check.
+    wrong = catalog.release(3, "mixed-standard", source_commit=f.commit)
+    catalog.seed_receipt(f.cache, *wrong, validator=6)
+    before = f.state()
+    assert f.batch(dry=True) == f.batch(dry=False) == "invalid"
+    assert "[review]" in f.repair().stdout
+    f.unchanged(before)
+    # Rechecking an intact earlier catalog is read-only, even on adoption.
+    catalog.seed_receipt(f.cache, index, assets, 6)
+    before = fingerprint(f.cache, directory_times=True)
+    assert f.batch(dry=True) == "would-adopt"
+    f.repair()
+    f.check()
+    assert fingerprint(f.cache, directory_times=True) == before
 
 
 def batch():
@@ -398,7 +444,7 @@ def batch():
     assert f.batch(dry=False) == "adopted"
     first = f.check()
     saved = fingerprint(f.copies, directory_times=True)
-    f.sync(2, fixture=catalog.CWL_V1)
+    f.sync(2)
     assert fingerprint(f.copies, directory_times=True) == saved
     assert f.batch(dry=False) == "adopted"
     assert first != f.check()
@@ -413,7 +459,7 @@ def batch():
     f.repair()
     assert damaged != f.check() and f.protected() == protected
     # A valid historical catalog can become current again. It cannot undo
-    # the installed migration from draft5 revision 1 to help-v1 revision 2.
+    # the installed upgrade from revision 1 to revision 2.
     f.cli("update", "--url", str(f.root / "offline-1.unavailable/index.json"))
     before = f.state()
     assert "[downgrade]" in f.repair().stdout
@@ -551,6 +597,64 @@ def rebuild():
     f.verified(APP, VERSION)
     f.check()
     assert not f.cache.exists()
+    unsupported_rebuild()
+
+
+def unsupported_rebuild():
+    # Model an intact, previously adopted pair without requiring an obsolete
+    # checker to create it. Keep both digests consistent with the old bytes.
+    f = Installation("unsupported-rebuild")
+    f.sync()
+    f.install(APP, VERSION)
+    generation = f.check()
+    pointer = f.copies / "current.json"
+    guard = f.copies / "blocked.json"
+    text = json.loads(f.raw)
+    text["taffish:profile"] = "help-v2"
+    raw = catalog.encode(text)
+    (generation / "interface.cwl").write_bytes(raw)
+    provenance = generation / "provenance.json"
+    record = json.loads(provenance.read_bytes())
+    record.update(profile=text["taffish:profile"], interface_bytes=len(raw),
+                  interface_sha256=catalog.digest(raw))
+    receipt = catalog.encode(record)
+    provenance.write_bytes(receipt)
+    pin = catalog.digest(receipt)
+    for path in (pointer, guard):
+        path.write_bytes(catalog.encode(dict(json.loads(path.read_bytes()), provenance_sha256=pin)))
+    saved = f.root / "catalog-unavailable"
+    f.cache.rename(saved)
+    before = f.state()
+    for dry in (True, False):
+        assert f.batch(dry=dry) == "invalid"
+        args = ("--dry-run",) if dry else ()
+        answer = f.repair(*args).stdout
+        assert "[unsupported]" in answer and "help-v1" in answer, answer
+        f.unchanged(before)
+    # Both the first and subsequent rebuilds carry the same revision
+    # evidence, without a live pointer or any unsupported CWL.
+    for _ in range(2):
+        f.manifest(APP, VERSION).unlink()
+        assert "[unsupported]" in f.repair().stdout
+        f.verified(APP, VERSION)
+        assert not pointer.exists() and not list(f.copies.rglob("interface.cwl"))
+        marker = json.loads(guard.read_bytes())
+        assert marker["provenance_sha256"] == pin
+        assert marker["unsupported_provenance"].encode() == receipt
+    saved.rename(f.cache)
+    before = f.state()
+    assert "[revision-conflict]" in f.repair().stdout
+    f.unchanged(before)
+    f.sync(2)
+    valid = guard.read_bytes()
+    marker["unsupported_provenance"] += " "
+    guard.write_bytes(catalog.encode(marker))
+    before = f.state()
+    assert "[damaged]" in f.repair().stdout
+    f.unchanged(before)
+    guard.write_bytes(valid)
+    f.repair()
+    f.check()
 
 
 if __name__ == "__main__":

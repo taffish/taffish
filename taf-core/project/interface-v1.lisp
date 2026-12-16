@@ -1,13 +1,14 @@
 (in-package :taf.core)
 
-;;;; Frozen help-v1. Keep draft-only spellings out of this contract. These
-;;;; checks read the original JSON objects. No resource or expression is run.
+;;;; Frozen help-v1 checks read the original JSON objects.
+;;;; No resource or expression is run.
 
 (defvar *help-evidence* nil)
 (declaim (ftype function %help-form))
 
 (defun %help-text (object field path)
-  (%cwl-string (%cwl-required object field path) (%cwl-at path field)))
+  (%cwl-string (%cwl-required object field path) (%cwl-at path field)
+               :prose (member field '("label" "doc" "basis" "sourceHint") :test #'equal)))
 
 (defun %help-choice (object field choices path)
   (%cwl-choice (%cwl-required object field path) choices (%cwl-at path field)))
@@ -60,8 +61,8 @@
                                    (or (eq remaining headings) content))
                         (%interface-invalid path "empty or out-of-order section near ~A" header))
                       (pop remaining)
-                      (setf content (%cwl-nonblank-p (subseq line (length header)))))
-                     ((%cwl-nonblank-p line)
+                      (setf content (%help-prose-p (subseq line (length header)))))
+                     ((%help-prose-p line)
                       (when (eq remaining headings) (%interface-invalid path "expected Purpose: first"))
                       (setf content t)))))
     (when (or remaining (not content))
@@ -131,7 +132,7 @@
     (%form-object record '("kind" "result" "scope" "evidence" "date") nil p)
     (%help-choice record "kind" '("documentation" "execution") p)
     (%help-choice record "result" '("pass" "fail" "inconclusive") p)
-    (%cwl-strings (gethash "scope" record) (%cwl-at p "scope") :nonempty t)
+    (%cwl-strings (gethash "scope" record) (%cwl-at p "scope") :nonempty t :prose t)
     (%help-links record "evidence" *help-evidence* p)
     (unless (%cwl-date-p (gethash "date" record))
       (%interface-invalid (%cwl-at p "date") "expected calendar date YYYY-MM-DD"))))
@@ -185,7 +186,6 @@
          (*help-evidence* (%help-items doc "taffish:evidence" "" '("doc") nil :absent (not ready)))
          (targets (make-hash-table :test #'equal)))
     (when packed (%cwl-object doc (cons "$graph" fields) "" :standard t))
-    (%cwl-object *interface-namespaces* '("taffish") "/$namespaces")
     (when (and (= 1 (length processes)) (not (equal (first ids) "#main")))
       (%interface-invalid "/id" "a single process must be #main"))
     (dolist (id ids) (setf (gethash id targets) t))

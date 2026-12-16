@@ -478,6 +478,45 @@ macOS 安装无需运行时接受操作。旧版与自定义包按各自随附�
 安装器不会修改 shell rc 或 Vim 配置，只会复制文件并输出其位置。参见
 [completion 指南](../completion/README.md)和 [Vim 指南](../vim-highlight/README.md)。
 
+## 核对命令路径和安装收据
+
+不同构建可能显示相同的版本号。如果升级时遇到 `refusing to replace non-TAFFISH command`，先查看 shell 实际选中了哪些文件。以下检查不会运行已安装的程序。
+
+```sh
+command -v taf
+command -v taffish
+command -v taffish-mcp
+```
+
+三个路径都应指向准备升级的核心命令目录。如果路径与预期不符，先检查命令别名和 `PATH` 中的目录顺序，暂时保留原文件。
+
+下例使用[个人安装的默认路径](#默认路径和-scope)。全局安装时，将 `bin_dir` 改为 `/usr/local/bin`，将 `receipt` 改为 `/opt/taffish/install-receipt.toml`。如果安装时自定义了路径，请使用原来的命令目录和对应 TAFFISH 数据目录中的收据。
+
+```sh
+bin_dir="$HOME/.local/bin"
+receipt="$HOME/.local/share/taffish/install-receipt.toml"
+ls -ld "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp" "$receipt"
+```
+
+查看每行的第一个字符。三个命令和收据都应是普通文件（`-`）。如果有符号链接（`l`），请先停下来核实路径，必要时联系管理员。计算摘要时读到的是链接目标的内容，安装器还会检查链接本身。如果找不到收据，请先确认原安装路径。早期版本可能没有收据。
+
+确认四个文件都存在且为普通文件后，在同一个 shell 中继续。
+
+```sh
+grep -E '^(scope|version|taf_sha256|taffish_sha256|taffish_mcp_sha256) = ' "$receipt"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp"
+else
+  shasum -a 256 "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp"
+fi
+```
+
+先确认收据中的安装范围 `scope`（`user` 或 `system`）与预期相符，再将三个文件的摘要依次与 `taf_sha256`、`taffish_sha256` 和 `taffish_mcp_sha256` 比较。待安装的平台包请另用[签名清单](#发布验签)核验。
+
+- **三个程序都与收据相符。** 沿用原安装范围和路径，按[升级步骤](#升级和移除)操作。
+- **程序来自已知构建，但与收据不符。** 确认三个摘要都与同一个已验签平台包内 `target/SHA256SUMS` 的对应条目一致。完成[升级前的准备](#升级和移除)后，先用 `--local --verify gpg` [重装这个匹配的包](#0120-起的本地安装)，更新收据。沿用原安装范围、路径和 [Skill 选项](#agent-skill)。核对新收据后，再升级到目标构建。
+- **无法确认文件来源。** 保留现有命令和收据。可通过 `--prefix` 指定未使用的独立目录安装，或请管理员核查。不要修改收据或用 `--force` 跳过检查。
+
 ## 测试安装器
 
 修改安装器后，按 [CI 工作流](../.github/workflows/ci.yml)中的 **Check installer scripts** 步骤检查。运行 `install/generate-installers.sh --check`，再对生成器、模板和两份生成的安装脚本分别运行 `sh -n` 和 `shellcheck -s sh`。对两份生成的安装脚本还要运行 `bash -n`。
@@ -540,7 +579,7 @@ installer 子集需要在 macOS 和 Linux 两个 release 平台运行；发布�
 
 **从 0.12.0 升级时，检查个人 app 的启动器。** 如果用户 TAFFISH 数据目录下的 `bin` 是指向该目录之外的符号链接，请先迁移启动器，再用 0.13.0 管理 app。在同一用户数据目录内新建专用目录，避开 TAFFISH 管理的数据子目录。对照原有的 `install.json` 记录找出本次安装的带版本启动器和默认启动器。只复制其中的普通文件，并保留可执行权限。将链接指向新目录，并通过链接核对带版本命令和默认命令。核对完成前请保留原文件。[启动器路径与旧安装记录](../docs/standards/zh-CN/install-metadata-spec.md#command-alias-刷新)
 
-**升级三个核心命令。** 使用新版安装器，沿用原来的安装范围和路径。先加 `--dry-run` 预览安装计划，确认后去掉该选项执行。离线升级时，用 `--local` 选择同版平台包。
+**升级三个核心命令。** 使用新版安装器，沿用原来的安装范围和路径。先加 `--dry-run` 预览安装计划，确认后去掉该选项执行。离线升级时，用 `--local` 选择同版平台包。如果安装器拒绝替换命令，请先[核对路径和收据](#核对命令路径和安装收据)。
 
 macOS 用户从 0.11.0 的 SBCL 构建升级时，请保留 Homebrew 的 `zstd`，直到安装器识别完旧命令并完成升级。
 分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告 `0.13.0`。

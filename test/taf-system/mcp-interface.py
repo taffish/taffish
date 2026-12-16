@@ -54,7 +54,9 @@ def check_preview(f, view):
     assert data["binding"]["results"][0]["kind"] == "stdout"
     invalid = negative["structuredContent"]
     assert invalid["status"] == "invalid" and invalid["argv"] == [], invalid
-    assert invalid["diagnostics"][0]["code"] == "rule_failed" and "planId" not in invalid
+    note = invalid["diagnostics"][0]
+    assert note["code"] == "invalid" and note["rule"] == "nonnegative", note
+    assert invalid["assessment"]["invalid"] and "planId" not in invalid
     assert stale["isError"] and "planId" not in stale["structuredContent"], stale
 
 
@@ -94,7 +96,7 @@ def check_source(source):
                  {"entry": "main", "offset": 1, "interfaceSha256": digest},
                  {"interfaceSha256": "a" * 64}, {"version": "0.1.0-r2"},
                  {"scenario": "invented"}, {"limit": "2"}, {"scope": "system"})
-    for r in rows[:5]:
+    for r in rows[:4]:
         assert not r["isError"], r
         data = r["structuredContent"]
         assert data["appRef"] == f"taf-{APP}-v{VERSION}" and data["source"] == source, data
@@ -104,9 +106,25 @@ def check_source(source):
     assert data[1]["scenario"]["examples"][0]["values"][0]["value"] == 0
     assert data[1]["rules"][0]["key"] == "nonnegative" and data[1]["results"][0]["kind"] == "stdout"
     assert data[2]["parameter"]["default"] is False
-    assert data[3]["nextOffset"] == 1 and data[4]["nextOffset"] is None
-    assert data[4]["parameters"][0]["id"] == "quiet"
-    assert all(r["isError"] for r in rows[5:]), rows[5:]
+    assert data[3]["nextOffset"] == 1 and data[3]["nextCursor"]
+    assert all(r["isError"] for r in rows[4:]), rows[4:]
+    assert "cursor" in rows[4]["content"][0]["text"]
+    # Follow the parameter-only notice using the same pinned installation.
+    detail = data[2]
+    assert detail["profile"] == "help-v1" and "scenario" not in detail and "scenarios" not in detail
+    assert "scenario.inputs" not in detail["notice"]
+    assert all(k in detail["notice"] for k in ("taffish_get_app_interface", "interfaceSha256",
+                                               "entry", "Omit parameter", "scenarios[].key"))
+    selection = {key: detail[key] for key in ("scope", "interfaceSha256", "entry")}
+    selection["version"] = VERSION
+    listing, = query(f, selection)
+    scenario = listing["structuredContent"]["scenarios"][0]["key"]
+    both, = query(f, dict(selection, scenario=scenario, parameter=detail["parameterId"]))
+    combined = both["structuredContent"]
+    assert combined["parameter"] == detail["parameter"] and combined["scenario"]["key"] == scenario
+    for page in (data[1], combined):
+        assert page["profile"] == "help-v1"
+        assert all(w in page["notice"] for w in ("scenario.inputs", "inputScope", "closed", "open", "common", "rules"))
     assert data[5]["reason"] == "interface-changed"
     assert data[6]["reason"] == data[9]["reason"] == "not-installed"
     check_preview(f, data[1])
@@ -373,21 +391,34 @@ def check_installed_main():
 
 
 def check_rejected():
-    for issue, field, bad in (("unsupported", "taffish:profile", "help-future"),
-                              ("invalid", "taffish:baseLanguage", "xx")):
-        doc = json.loads(fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes())
+    cases = [("unsupported", "taffish:profile", f"help-v1-draft{i}") for i in range(2, 6)]
+    cases.extend([("unsupported", "taffish:profile", "help-future"),
+                  ("invalid", "taffish:baseLanguage", "xx")])
+    for n, (issue, field, bad) in enumerate(cases):
+        doc = json.loads(fixture.catalog.CWL.read_bytes())
         doc[field] = bad
-        f = fixture.Installation("mcp-" + field.split(":")[1], bundled=fixture.catalog.encode(doc))
+        raw = fixture.catalog.encode(doc)
+        f = fixture.Installation(f"mcp-rejected-{n}", bundled=raw)
         f.install(APP, VERSION)
         rejection, = query(f, {})
         body = rejection["structuredContent"]
         assert rejection["isError"] and body["reason"] == "interface", rejection
         assert body["issue"] == issue and body["location"] == "/" + field, body
         assert "interface.cwl" in body["detail"] and "appRef" not in body
+        if issue == "unsupported":
+            assert "Only help-v1" in body["next"], body
+        plan, = tool_calls(f, "taffish_plan_invocation",
+                           dict(kind="app", appRef=f"taf-{APP}-v{VERSION}",
+                                interfaceSha256=fixture.catalog.digest(raw),
+                                entry="#main", scenario="count", values={"quiet": True}))
+        assert plan["isError"] and "unavailable" in plan["content"][0]["text"], plan
+        for reply in (body, plan["structuredContent"]):
+            assert not reply.get("executionEligible")
+            assert not set(reply).intersection(("planId", "argv", "binding", "entries", "scenario"))
 
 
 def check_unmapped_risk():
-    doc = json.loads(fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes())
+    doc = json.loads(fixture.catalog.CWL.read_bytes())
     note = ("Purpose: Save the count in an existing state file.\nValue: One state file.\n"
             "If omitted: Leave state unchanged.\nConditions: The file may be modified.\nExample: count.txt")
     doc["inputs"].append(dict(id="state", type="File?", label="State", doc=note,
@@ -420,7 +451,7 @@ def check_unmapped_risk():
 
 
 def check_custom_scope():
-    doc = json.loads(fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes())
+    doc = json.loads(fixture.catalog.CWL.read_bytes())
     doc["taffish:form"]["scenarios"][0]["inputs"] = [{"input": "sample_count"}]
     f = fixture.Installation("mcp-custom", bundled=fixture.catalog.encode(doc))
     f.install(APP, VERSION)
@@ -436,9 +467,26 @@ def check_custom_scope():
     assert result["argv"] == [] and not result["executionEligible"] and "planId" not in result
     assert wrong["isError"] and "values" in wrong["structuredContent"]["error"]["message"]
 
+    scenario = doc["taffish:form"]["scenarios"][0]
+    scenario["inputScope"] = "open"
+    doc["taffish:coverage"]["gaps"] = [dict(key="unknown", area="scope", impact="review",
+                                              uses=["count"], doc="Review additional inputs.")]
+    other = fixture.Installation("mcp-open", bundled=fixture.catalog.encode(doc))
+    other.install(APP, VERSION)
+    detail, = query(other, {"scenario": "count"})
+    page = detail["structuredContent"]
+    assert page["scenario"]["inputScope"] == "open" and "unresolved" in page["notice"]
+    uncertain, = tool_calls(other, "taffish_plan_invocation", dict(args, interfaceSha256=page["interfaceSha256"]))
+    data = uncertain["structuredContent"]
+    assert data["assessment"]["scope"] == "unconfirmed" and data["assessment"]["outside"] == ["quiet"], data
+    assert data["argv"] == [] and not data["executionEligible"] and "planId" not in data
+
 
 def check_frozen():
-    doc = json.loads(fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes())
+    doc = json.loads(fixture.catalog.CWL.read_bytes())
+    quiet = "q" * 513
+    doc["inputs"][1]["id"] = quiet
+    doc["taffish:form"]["scenarios"][0]["inputs"][1]["input"] = quiet
     # Only the parameter detail (not its summary) needs multiple fragments.
     note = doc["inputs"][1]["doc"] + ' "π\\中文" ' * 1100
     doc["inputs"][1]["doc"] = note
@@ -457,7 +505,7 @@ def check_frozen():
     assert view["entryInfo"]["dispatch"] == "program" and view["results"][0]["key"] == "text"
     assert view["defaultLexemes"] == {"sample_count": "1"} and view["effects"] == []
     args = dict(kind="app", appRef=view["appRef"], interfaceSha256=digest,
-                entry="#main", scenario="count", values={"sample_count": 0, "quiet": True})
+                entry="#main", scenario="count", values={"sample_count": 0, quiet: True})
     good, bad, partial, spoof = tool_calls(
         f, "taffish_plan_invocation", args, dict(args, values={"sample_count": -1}),
         dict(args, context={"complete": False}), dict(args, context={"lexemes": {}}))
@@ -499,13 +547,14 @@ def check_frozen():
         assert page(7, **dict(follow, cursor="unissued"))["isError"]
         last = page(8, **follow, queryId=first["queryId"])["structuredContent"]
         assert last["queryId"] == first["queryId"]
-        assert last["parameters"][0]["id"] == "quiet" and last["nextCursor"] is None
+        selected_id = last["parameters"][0]["id"]
+        assert selected_id == quiet and last["nextCursor"] is None
         # A legacy cursor-only client still follows its original chain.
         legacy = page(9, **dict(follow, cursor=other["nextCursor"]))["structuredContent"]
         assert legacy["queryId"] == other["queryId"] and legacy["parameters"] == last["parameters"]
         parts, continuation = [], {}
         for n in range(10, 30):
-            result = page(n, parameter="quiet", **continuation)
+            result = page(n, parameter=selected_id, **continuation)
             assert not result["isError"] and len(result["content"][0]["text"].encode()) <= 16384
             chunk = result["structuredContent"]
             assert chunk["status"] == "fragment" and chunk["part"] == sum(map(len, parts))
@@ -519,7 +568,9 @@ def check_frozen():
                                 cursor=chunk["nextCursor"], interfaceSha256=digest)
         data = "".join(parts).encode()
         assert len(parts) > 1 and len(data) == chunk["frameBytes"] and fixture.catalog.digest(data) == frame
-        assert json.loads(data)["parameter"]["doc"] == note
+        detail = json.loads(data)
+        assert detail["parameterId"] == detail["parameter"]["id"] == selected_id
+        assert detail["parameter"]["doc"] == note
         proc.stdin.close()
         assert proc.wait(timeout=20) == 0
     # An identical first page in another session must not revive a foreign cursor.

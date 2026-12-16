@@ -23,15 +23,42 @@
       (han.test:check-error (error) (%interface-check-arguments args))
       (remhash (car bad) args))))
 
+(han.test:deftest test-mcp-interface-selector-lengths ()
+  (let ((args (%json-object (cons "target" "demo") (cons "interfaceSha256" "fixture")))
+        (long (make-string 513 :initial-element #\x)))
+    (dolist (key '("entry" "scenario" "parameter" "slot"))
+      (dolist (bad '("" :null 1))
+        (setf (gethash key args) bad)
+        (han.test:check-error (error) (%interface-check-arguments args)))
+      (dolist (value (list (subseq long 0 512) long))
+        (setf (gethash key args) value)
+        (%interface-check-arguments args)))
+    ;; A returned Flow ancestor includes the full entry ID. Preserve the
+    ;; depth limit and the independent limits on non-selector fields.
+    (setf (gethash "trail" args) (vector (make-string 2049 :initial-element #\a)))
+    (%interface-check-arguments args)
+    (dolist (bad (list #("") #(:null) (make-array 33 :initial-element "ancestor")))
+      (setf (gethash "trail" args) bad)
+      (han.test:check-error (error) (%interface-check-arguments args)))
+    (remhash "trail" args)
+    (dolist (key '("query" "cursor" "target"))
+      (setf (gethash key args) long)
+      (han.test:check-error (error) (%interface-check-arguments args))
+      (remhash key args))))
+
 (han.test:deftest test-mcp-interface-packed-navigation ()
-  (let* ((doc (han.json:parse-json
-               "{\"$graph\":[{\"id\":\"#root\",\"baseCommand\":[\"taf-example\"]},
+  (let* ((*interface-cursors* nil)
+         (doc (han.json:parse-json
+               "{\"taffish:profile\":\"help-v1\",\"$graph\":[
+                  {\"id\":\"#root\",\"baseCommand\":[\"taf-example\"],\"taffish:form\":{}},
                   {\"id\":\"#count\",\"baseCommand\":[\"taf-example\",\"count\"],
-                   \"inputs\":{\"literal.id\":{\"type\":\"boolean\",\"default\":false}},
-                   \"outputs\":[] }]}"))
-         (view (list :document doc :scope :user))
+                   \"inputs\":[{\"id\":\"literal.id\",\"type\":\"boolean\",\"default\":false}],
+                   \"taffish:form\":{},\"outputs\":[] }]}"))
+         (view (list :document doc :scope :user :profile "help-v1" :sha256 "fixture"))
          (first (%interface-data view (%json-object (cons "limit" 1))))
-         (second (%interface-data view (%json-object (cons "offset" 1))))
+         (second (%interface-data view (%json-object (cons "limit" 1) (cons "offset" 1)
+                                                     (cons "cursor" (gethash "nextCursor" first))
+                                                     (cons "interfaceSha256" "fixture"))))
          (entry (%interface-data view (%json-object (cons "entry" "count"))))
          (param (%interface-data view (%json-object (cons "entry" "#count")
                                                     (cons "parameter" "literal.id")))))
@@ -40,13 +67,21 @@
     (han.test:check-equal "#count" (gethash "id" (aref (gethash "entries" second) 0)))
     (han.test:check-equal "literal.id" (gethash "id" (aref (gethash "parameters" entry) 0)))
     (han.test:check-equal nil (gethash "default" (gethash "parameter" param) :missing))
+    (han.test:check-error (error) (%interface-data view (%json-object (cons "offset" 1))))
     (han.test:check-error (error) (%interface-data view (%json-object (cons "scenario" "wrong"))))
-    (han.test:check-error (error) (%interface-data view (%json-object (cons "entry" "unknown"))))))
+    (han.test:check-error (error) (%interface-data view (%json-object (cons "entry" "unknown"))))
+    (setf (gethash "taffish:profile" doc) "help-future")
+    (han.test:check-error (error) (%interface-data view (%json-object)))
+    (setf (getf view :profile) "help-future")
+    (han.test:check-error (error) (%interface-data view (%json-object)))))
 
 (han.test:deftest test-mcp-interface-page-budget ()
-  (let* ((text (make-string 2000 :initial-element #\中))
-         (page (%interface-page (%json-object) "entries" (list text text) (%json-object))))
+  (let* ((*interface-cursors* nil)
+         (text (make-string 2000 :initial-element #\中))
+         (page (%interface-page (%json-object) "entries" (list text text) (%json-object)))
+         (large (%interface-page (%json-object) "entries" (list (concatenate 'string text text)) (%json-object))))
     (han.test:check-equal 1 (gethash "nextOffset" page))
     (han.test:check-equal text (aref (gethash "entries" page) 0))
-    (han.test:check-error (error)
-      (%interface-page (%json-object) "entries" (list (concatenate 'string text text)) (%json-object)))))
+    (han.test:check-equal "fragment" (gethash "status" large))
+    (han.test:check-equal 0 (gethash "nextOffset" large))
+    (han.test:check-true (stringp (gethash "nextCursor" large)))))

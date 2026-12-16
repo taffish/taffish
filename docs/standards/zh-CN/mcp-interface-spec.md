@@ -133,11 +133,16 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
    文件访问权限和宿主是否允许启动本地检查进程。不能据此认定未安装、已损坏或启动修复。
 2. 选择 `entry` 后，用 `scenario` 查看示例、规则和预期结果，或用 `parameter`
    查看单个参数的完整定义。对于 `help-v1`，省略入口时只可选择已声明的 `#main`。
-   概览中 `explicitEntryRequired=true` 时须显式选入口，不能猜测第一项。`query` 筛选入口或参数列表。
+   概览中 `explicitEntryRequired=true` 时须显式选入口，不能猜测第一项。
+   将返回的完整 ID 或键填入 `entry`、`scenario`、`parameter` 或 `slot`，即使超过 512 个字符也不要截断。
+   如有分片，先拼接再复制。只查参数时，响应不含场景。要核对适用范围，保留目标、原先指定的版本、
+   范围、入口和 `interfaceSha256`，去掉 `parameter` 和分页字段重查入口。选择适用的
+   `scenarios[].key` 作为 `scenario`，与 `parameter` 一并查询。
+   `query` 筛选入口或参数列表。
    `limit` 可选 1–30，默认 10。续查时原样保留查询字段，包括 `target`、已指定的
    `slot` 和 `trail` 等。显式指定的默认值要保留，原本省略的继续省略。将
    `nextOffset` 作为 `offset`，沿用响应中的 `interfaceSha256`（正偏移量时必填）。
-   `help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
+   还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
    `queryId`，可随游标回传以核对两者是否匹配，也可省略。只传 `cursor` 无法续查。
    游标过期或查询、摘要、来源记录变化时，移除 `queryId`、`cursor` 和 `offset`，重新查询。
    遇到 `fragment` 时，游标推进而偏移量可能不变。按顺序拼接当前页分段，核对 UTF-8 字节的
@@ -146,13 +151,16 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
    `interfaceSha256`、`entry`，将场景 key 填入 `scenario`。`values` 对象以声明的输入 ID
    为键，省略未指定的输入。
    规划器检查受支持的 help-v1 绑定、原生条件和场景条件。不得执行描述中的代码、
-   从文案猜测选项或自动填入示例。显式零值和 false 保留原类型。仅凭可见参数
-   无法判断必填项。CWL 输出为空时仍可能有文件或流输出。
+   从文案猜测选项或自动填入示例。显式零值和 false 保留原类型。结合 `inputScope`
+   解读 `inputs`。未列项在 `closed` 用法中超出范围，在 `open` 用法中适用性未定。
+   `common` 只列常用项。必填条件由类型、默认值和规则决定。
+   CWL 输出为空时仍可能有文件或流输出。
    查看 `assessment`（已绑定预览中位于 `binding` 下）中的有效输入、数字原文、未满足的
    规则、缺少的资源、条件结果与风险。逻辑词不保证 shell 传递。可选 `context`
    中的 `stdin`、`available`、`occupied`、`pendingIndex` 和 `complete` 只用于假设性
    预览。即使传入空对象也只能预览，没有假设时应省略 `context`。不得将协议 stdin
-   当作 App 输入。旧描述独立处理，不能授予执行权限。
+   当作 App 输入。只有通过校验的 `help-v1` 描述可提供 App 绑定。
+   其他 profile 字符串在查询时报告协议不受支持。规划到此停止，不推导参数或生成计划 ID。安装状态另行核实。
 4. 预览已保存的 TAF 文件时使用 `kind: "file"` 与 `path`，预览项目时使用
    `kind: "project"` 与 `startDir`。按需声明 `args`、`inputs`、`outputs`
    和 `stdin`。stdin 指向输入文件，MCP 传输流保留给协议消息。

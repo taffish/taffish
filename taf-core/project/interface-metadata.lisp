@@ -2,9 +2,9 @@
 
 ;;;; Shared checks for the JSON-encoded CWL help profile.
 
-(defvar *interface-namespaces* nil)
-(defvar *interface-stale-translations* 0)
-(defvar *interface-binding-notes* nil)
+(defun %help-profile-p (profile)
+  "Match only the exact JSON string of the supported App help profile."
+  (equal profile "help-v1"))
 
 (defun %cwl-at (location key)
   (%project-format-character-string "~A/~A" location key))
@@ -26,8 +26,19 @@
   (and (stringp value)
        (find-if-not (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) value)))
 
-(defun %cwl-string (value location)
-  (unless (%cwl-nonblank-p value) (%interface-invalid location "expected nonempty text"))
+;; Unicode White_Space applies to help prose and binding prefixes. JSON
+;; syntax, identifiers, paths and literal values keep their own rules.
+(defun %help-whitespace-p (char)
+  (let ((code (han.host:char-unicode-scalar char)))
+    (and code (or (<= #x09 code #x0d) (<= #x2000 code #x200a)
+                  (member code '(#x20 #x85 #xa0 #x1680 #x2028 #x2029 #x202f #x205f #x3000))))))
+
+(defun %help-prose-p (value)
+  (and (stringp value) (find-if-not #'%help-whitespace-p value)))
+
+(defun %cwl-string (value location &key prose)
+  (unless (if prose (%help-prose-p value) (%cwl-nonblank-p value))
+    (%interface-invalid location "expected nonempty text"))
   value)
 
 (defun %cwl-choice (value choices location)
@@ -35,9 +46,9 @@
     (%interface-invalid location "expected one of ~{~A~^, ~}" choices))
   value)
 
-(defun %cwl-strings (value location &key nonempty)
+(defun %cwl-strings (value location &key nonempty prose)
   (%cwl-array value location :nonempty nonempty)
-  (loop for item across value for i from 0 do (%cwl-string item (%cwl-at location i)))
+  (loop for item across value for i from 0 do (%cwl-string item (%cwl-at location i) :prose prose))
   value)
 
 (defun %cwl-ascii-digit-p (ch) (char<= #\0 ch #\9))
@@ -52,31 +63,12 @@
   (loop for start = 0 then (1+ end) for end = (position delimiter text :start start)
         collect (subseq text start end) while end))
 
-(defun %cwl-metadata-key-p (key)
-  (let ((colon (position #\: key)))
-    (and colon (plusp colon) (< (1+ colon) (length key))
-         (not (equal (subseq key 0 colon) "taffish"))
-         (gethash (subseq key 0 colon) *interface-namespaces*))))
-
-(defun %cwl-forbid-directives (node location)
-  (cond ((hash-table-p node)
-         (dolist (key (%interface-members node))
-           (let ((path (%cwl-at location key)))
-             (when (member key '("$import" "$include" "$schemas" "$base") :test #'equal)
-               (%interface-unsupported path "external loading and base changes are unsupported"))
-             (%cwl-forbid-directives (gethash key node) path))))
-        ((han.json:json-array-p node)
-         (loop for item across node for i from 0 do
-           (%cwl-forbid-directives item (%cwl-at location i))))))
-
 (defun %cwl-object (node keys location &key standard)
   (unless (hash-table-p node) (%interface-invalid location "expected an object"))
   (dolist (key (%interface-members node))
     (unless (member key keys :test #'equal)
       (let ((path (%cwl-at location key)))
-        (cond ((and standard (%cwl-metadata-key-p key))
-               (%cwl-forbid-directives (gethash key node) path))
-              ((and standard
+        (cond ((and standard
                     (member key '("class" "requirements" "hints" "arguments" "$graph" "$base"
                                   "$include" "$import" "$schemas" "streamable" "loadContents"
                                   "loadListing" "inputBinding" "outputBinding" "successCodes"
@@ -96,80 +88,3 @@
            (leap (and (zerop (mod year 4)) (or (plusp (mod year 100)) (zerop (mod year 400))))))
       (and (plusp year) (<= 1 month 12)
            (<= 1 day (case month (2 (if leap 29 28)) ((4 6 9 11) 30) (t 31)))))))
-
-(defun %cwl-language-tag-p (text)
-  ;; Validate the RFC 5646 subtag grammar locally, without registry lookups.
-  (let* ((parts (%cwl-parts (string-downcase text) #\-))
-         (primary (pop parts)) (extensions nil) (variants nil))
-    (labels ((alpha (s) (every #'%ascii-alpha-char-p s))
-             (digits (s) (every #'%cwl-ascii-digit-p s))
-             (alnum (s) (every (lambda (c) (or (%ascii-alpha-char-p c) (%cwl-ascii-digit-p c))) s))
-             (size (s lo hi) (and s (<= lo (length s) hi)))
-             (private-tail () (and parts (every (lambda (s) (and (size s 1 8) (alnum s))) parts))))
-      (cond ((member (string-downcase text)
-                     '("en" "zh" "auto") :test #'equal) nil)
-            ((member (string-downcase text)
-                     '("en-gb-oed" "i-ami" "i-bnn" "i-default" "i-enochian" "i-hak"
-                       "i-klingon" "i-lux" "i-mingo" "i-navajo" "i-pwn" "i-tao" "i-tay"
-                       "i-tsu" "sgn-be-fr" "sgn-be-nl" "sgn-ch-de") :test #'equal) t)
-            ((equal primary "x") (private-tail))
-            ((and (size primary 2 8) (alpha primary))
-             (when (<= (length primary) 3)
-               (loop repeat 3 while (and (size (car parts) 3 3) (alpha (car parts))) do (pop parts)))
-             (when (and (size (car parts) 4 4) (alpha (car parts))) (pop parts))
-             (when (or (and (size (car parts) 2 2) (alpha (car parts)))
-                       (and (size (car parts) 3 3) (digits (car parts)))) (pop parts))
-             (loop while (and parts (alnum (car parts))
-                              (or (size (car parts) 5 8)
-                                  (and (size (car parts) 4 4)
-                                       (%cwl-ascii-digit-p (char (car parts) 0)))))
-                   for variant = (pop parts) do
-                     (when (member variant variants :test #'equal)
-                       (return-from %cwl-language-tag-p nil))
-                     (push variant variants))
-             (loop while (and (size (car parts) 1 1) (alnum (car parts))
-                              (not (equal (car parts) "x")))
-                   for singleton = (pop parts) do
-                     (when (or (member singleton extensions :test #'equal)
-                               (not (and (size (car parts) 2 8) (alnum (car parts)))))
-                       (return-from %cwl-language-tag-p nil))
-                     (push singleton extensions)
-                     (loop while (and (size (car parts) 2 8) (alnum (car parts))) do (pop parts)))
-             (or (null parts) (and (equal (pop parts) "x") (private-tail))))))))
-
-(defparameter +cwl-text-fields+ '("label" "doc" "taffish:textRevision" "taffish:i18n"))
-
-(defun %cwl-text-field-p (key value)
-  (if (and (equal key "doc") (han.json:json-array-p value))
-      (and (every #'stringp value) (some #'%cwl-nonblank-p value))
-      (%cwl-nonblank-p value)))
-
-(defun %interface-check-localization (object location)
-  (dolist (key '("label" "doc"))
-    (when (and (%cwl-present-p object key)
-               (not (%cwl-text-field-p key (gethash key object))))
-      (%interface-invalid (%cwl-at location key) "invalid CWL text")))
-  (let ((revision (gethash "taffish:textRevision" object))
-        (translations (gethash "taffish:i18n" object))
-        (seen (make-hash-table :test #'equalp)))
-    (when (or (%cwl-present-p object "taffish:textRevision") (%cwl-present-p object "taffish:i18n"))
-      (unless (typep revision '(integer 1 *))
-        (%interface-invalid location "taffish:textRevision must be a positive integer")))
-    (when (%cwl-present-p object "taffish:i18n")
-      (unless (hash-table-p translations) (%interface-invalid location "taffish:i18n must be an object"))
-      (dolist (tag (%interface-members translations))
-        (let* ((path (%cwl-at (%cwl-at location "taffish:i18n") tag))
-               (tr (%cwl-object (gethash tag translations) '("label" "doc" "sourceRevision") path))
-               (source (%cwl-required tr "sourceRevision" path)))
-          (unless (and (%cwl-language-tag-p tag) (not (gethash tag seen)))
-            (%interface-invalid path "invalid or duplicated translation language tag"))
-          (setf (gethash tag seen) t)
-          (unless (typep source '(integer 1 *)) (%interface-invalid path "invalid sourceRevision"))
-          (unless (or (%cwl-present-p tr "label") (%cwl-present-p tr "doc"))
-            (%interface-invalid path "translation needs a label or doc"))
-          (unless (= source revision) (incf *interface-stale-translations*))
-          (dolist (key '("label" "doc"))
-            (when (%cwl-present-p tr key)
-              (unless (and (%cwl-present-p object key)
-                           (%cwl-text-field-p key (gethash key tr)))
-                (%interface-invalid (%cwl-at path key) "translation needs matching base text")))))))))

@@ -152,9 +152,24 @@
                                        (cons "redistribution" "cleared") (cons "interface_sha256" sha))))
     (dolist (row (list identity entry))
       (remhash "hub_path" row)
-      (setf (gethash "profile" row) "help-v1-draft5" (gethash "description_revision" row) 2))
+      (setf (gethash "profile" row) "help-v1" (gethash "description_revision" row) 2))
     (setf (gethash "interface" entry) (han.json:json-object (cons "bytes" 3) (cons "sha256" sha)))
     (taf.core::%catalog-check-review entry review)
+    ;; Approved records may omit the frozen standard digest, but an
+    ;; explicit value must be the digest of the entire checksums file.
+    (let ((pin "ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b"))
+      (setf (gethash "manifest_sha256" review) pin)
+      (taf.core::%catalog-check-review entry review)
+      (dolist (bad (list (string-upcase pin) (make-string 64 :initial-element #\0)
+                         "1945c78b442581bbeb3c9aae2ddcea127d8fd793dcedc0359ed1d5e512957eee"
+                         :null #() nil))
+        (setf (gethash "manifest_sha256" review) bad)
+        (check-error (taf.core::%catalog-error) (taf.core::%catalog-check-review entry review)))
+      (remhash "manifest_sha256" review))
+    ;; Agreement on an unsupported profile cannot validate a review.
+    (dolist (row (list identity entry)) (setf (gethash "profile" row) "future"))
+    (check-error (taf.core::%catalog-error) (taf.core::%catalog-check-review entry review))
+    (dolist (row (list identity entry)) (setf (gethash "profile" row) "help-v1"))
     (dolist (field '("reviewer" "evidence"))
       (dolist (code '(0 12 #xa0 #x2007 #x3000))
         (setf (gethash field approval) (string (han.host:unicode-scalar-char code)))

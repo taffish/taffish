@@ -27,110 +27,8 @@
     (when (> n 32768) (%invocation-limit id))
     n))
 
-(defun %invocation-process (document entry)
-  (unless (and (equal (gethash "taffish:profile" document) "help-v1-draft5")
-               (equal (gethash "taffish:status" document) "ready")
-               (equal (gethash "cwlVersion" document) "v1.2"))
-    (%invocation-stop "unsupported" "profile" "entry" "A ready draft5 interface is required."))
-  (let* ((id (if (and (plusp (length entry)) (char= #\# (char entry 0)))
-                 entry (concatenate 'string "#" entry)))
-         (graph (gethash "$graph" document))
-         (processes (or graph (vector document)))
-         (ids (map 'list (lambda (p) (gethash "id" p)) processes))
-         (index (position id ids :test #'equal))
-         (process (and index (aref processes index)))
-         (*interface-draft* 5)
-         (*interface-namespaces* (gethash "$namespaces" document))
-         (*interface-stale-translations* 0)
-         (*interface-binding-notes* nil))
-    (unless process
-      (%invocation-stop "invalid" "unknown_entry" "entry" "Select a declared entry ID."))
-    ;; Check the selected process again, including its exact expression library.
-    (%cwl-check-process process ids (gethash "command" (gethash "taffish:app" document))
-                        :ready id (null graph))
-    process))
-
-(defun %invocation-values (inputs raw)
-  (unless (hash-table-p raw)
-    (%invocation-stop "invalid" "input_object" "values" "Expected an object keyed by input ID."))
-  (dolist (id (han.json:json-keys raw))
-    (unless (gethash id inputs)
-      (%invocation-stop "invalid" "unknown_input" id "Unknown input ID.")))
-  ;; Give actionable diagnostics before using the author's effective-value model.
-  (dolist (id (han.json:json-keys inputs))
-    (let* ((param (gethash id inputs))
-           (value (gethash id raw :missing)))
-      (unless (and (%form-absent-p value) (%cwl-present-p param "default"))
-        (unless (%interface-type-accepts-p (gethash "type" param)
-                                           (if (eq value :missing) :null value))
-          (if (eq value :missing)
-              (%invocation-stop "needs_input" "missing_input" id "A required input is missing.")
-              (%invocation-stop "invalid" "wrong_type" id "Value does not match the declared type."))))))
-  (%form-effective-inputs inputs raw "values"))
-
-(defun %invocation-rule-state (rule raw effective)
-  (let* ((when-fn (%form-rule-condition rule))
-         (applies (or (null when-fn) (funcall when-fn raw effective))))
-    (cond ((null applies) t)
-          ((eq applies :unknown) :unknown)
-          (t (funcall (%form-rule-assert rule) raw effective)))))
-
-(defun %invocation-unfilled (predicate raw effective)
-  ;; Give a useful follow-up for positive requirements such as count >= 1
-  ;; on a default-empty array. A supplied empty list is a real value.
-  (let ((op (gethash "op" predicate)))
-    (cond ((member op '("all" "any") :test #'equal)
-           (some (lambda (p) (%invocation-unfilled p raw effective)) (gethash "args" predicate)))
-          ((or (member op '("defined" "emitted" "supplied") :test #'equal)
-               (and (equal op "count") (plusp (gethash "min" predicate 0))))
-           (let* ((id (gethash "input" (gethash "ref" predicate)))
-                  (value (gethash id effective)))
-             (when (and (not (%cwl-present-p raw id))
-                        (or (equal op "supplied") (eq value :null)
-                            (and (equal op "count") (han.json:json-array-p value)
-                                 (< (length value) (gethash "min" predicate)))))
-               id))))))
-
-(defun %invocation-rules (object inputs raw effective scope)
-  (loop for (id . rule) in (%form-rules object inputs scope)
-        for node across (gethash "rules" object)
-        for state = (%invocation-rule-state rule raw effective)
-        for code = (if (eq state :unknown) "rule_unknown" "rule_failed")
-        for field = (%cwl-at scope id)
-        unless (eq state t)
-          collect (cond
-                    ((not (%form-rule-hard-p rule))
-                     (%invocation-diagnostic "warning" code field (gethash "doc" node)))
-                    ((eq state :unknown)
-                     (%invocation-stop "unsupported" code field (gethash "doc" node)))
-                    (t (let ((missing (%invocation-unfilled (gethash "assert" node) raw effective)))
-                         (%invocation-stop (if missing "needs_input" "invalid")
-                                           code (or missing field) (gethash "doc" node)))))))
-
-(defun %invocation-results (form scene inputs raw effective)
-  (coerce
-   (loop for key across (gethash "results" scene)
-         for card = (find key (gethash "results" form) :key (lambda (v) (gethash "key" v))
-                          :test #'equal)
-         for condition = (gethash "when" card)
-         for state = (or (null condition)
-                         (funcall (%form-predicate condition inputs key) raw effective))
-         when state collect
-           (let* ((ref (gethash "pathFrom" card))
-                  (path (when ref (%form-lookup effective (%form-reference ref inputs key))))
-                  (item (han.json:json-object
-                         (cons "key" key) (cons "kind" (gethash "kind" card))
-                         (cons "quantity" (gethash "quantity" card))
-                         (cons "doc" (gethash "doc" card))
-                         (cons "condition" (if (eq state :unknown) "unknown" "active")))))
-             (when (and (eq state t) (%cwl-nonblank-p path) (not (equal path "-")))
-               (setf (gethash "path" item) path))
-             item))
-   'vector))
-
 (defun %invocation-collection-restriction (results paths)
-  ;; A side-effect card is a warning for review, never an artifact. A file
-  ;; needs both an active, single-file card and the corresponding bound path.
+  ;; A file needs both an active, single-file card and the corresponding bound path.
   (let ((remaining (coerce paths 'list)) (declared nil))
     (loop for item across results
           for kind = (gethash "kind" item)
@@ -139,7 +37,6 @@
                ((not (equal (gethash "condition" item) "active"))
                 (return-from %invocation-collection-restriction
                   "A result condition could not be established."))
-               ((equal kind "side-effect"))
                ((member kind '("stdout" "stderr") :test #'equal)
                 (setf declared t))
                ((and (equal kind "file") (equal (gethash "quantity" item) "one")
@@ -207,7 +104,7 @@
          (shape (%form-bare-shape (gethash "type" param)))
          (item (%cwl-item shape))
          (array-p (han.json:json-array-p value))
-         (role (or (gethash "taffish:inputRole" param) (gethash "taffish:role" param))))
+         (role (gethash "taffish:inputRole" param)))
     (when (and array-p (> (length value) 4096)) (%invocation-limit id))
     (when (or (eq value :null) (and array-p (zerop (length value))))
       (return-from %invocation-bind nil))
@@ -284,30 +181,6 @@
             :input-paths (coerce (nreverse reads) 'vector)
             :output-paths (coerce (nreverse writes) 'vector)))))
 
-(defun %invocation-plan (process scenario raw)
-  (let* ((inputs (%cwl-parameters (gethash "inputs" process) "inputs"))
-         (form (gethash "taffish:form" process))
-         (scene (find scenario (gethash "scenarios" form)
-                      :key (lambda (s) (gethash "key" s)) :test #'equal)))
-    (unless scene
-      (%invocation-stop "invalid" "unknown_scenario" "scenario" "Select a declared scenario key."))
-    (when (equal (gethash "kind" scene) "navigation")
-      (%invocation-stop "unsupported" "navigation" "entry" "Select a callable entry."))
-    (let* ((stdin (gethash "stdin" (gethash "context" scene)))
-           (effective (%invocation-values inputs raw))
-           (diagnostics (append (%invocation-rules form inputs raw effective "native")
-                                (%invocation-rules scene inputs raw effective "scenario")))
-           (results (%invocation-results form scene inputs raw effective)))
-      (when (or (equal stdin "required")
-                (some (lambda (k) (gethash k process)) '("stdin" "stdout" "stderr")))
-        (%invocation-stop "unsupported" "stream_context" "context"
-                          "An independent verified stream context is required."))
-      (let* ((command (%invocation-command process inputs effective))
-             (restriction (%invocation-collection-restriction results (getf command :output-paths))))
-        (list* :status "ready" :diagnostics (coerce diagnostics 'vector)
-               :results results :stdin stdin :effective effective
-               (if restriction (list* :collection-restriction restriction command) command))))))
-
 (defun %iv-transport (iv process)
   ;; Execution consumers have a narrower contract than the logical binder.
   ;; Reuse the existing verified wrapper subset. Require an exact match, not
@@ -371,13 +244,15 @@
 (defun plan-interface-invocation (document entry scenario values &optional context)
   "Produce a non-executing wrapper argv plan for a verified installed document."
   (catch 'invocation-blocked
+    (let ((profile (and (hash-table-p document) (gethash "taffish:profile" document))))
+      (unless (%help-profile-p profile)
+        (%invocation-stop (if (stringp profile) "unsupported" "invalid")
+                          "profile" "/taffish:profile" "Expected the help-v1 profile.")))
     (unless (and (%cwl-nonblank-p entry) (%cwl-nonblank-p scenario))
       (%invocation-stop "needs_input" "select_scenario" "scenario"
                         "Provide the entry ID and scenario key."))
     (handler-case
-        (if (equal (gethash "taffish:profile" document) "help-v1")
-            (%iv-plan document entry scenario values context)
-            (%invocation-plan (%invocation-process document entry) scenario values))
+        (%iv-plan document entry scenario values context)
       (error ()
         (%invocation-stop "unsupported" "interface_contract" "entry"
                           "The selected entry cannot be verified by this consumer.")))))

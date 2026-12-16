@@ -16,7 +16,7 @@
   (let ((view (installed-interface-view command :version (%hub-version-selector version-id)
                                                 :scope scope)))
     (cond ((not (eq :ready (getf view :status))) (values nil (getf view :reason)))
-          ((not (equal "help-v1" (getf view :profile))) (values nil "legacy-profile"))
+          ((not (%help-profile-p (getf view :profile))) (values nil "unsupported"))
           (t view))))
 
 (defun %flow-provided-valid-p (refs process)
@@ -28,12 +28,13 @@
 (defun flow-slot-help (view process scenario key &optional (trail #()))
   "Resolve only the selected slot of a checked parent. TRAIL lists ancestors
 excluding this parent. Provided fields are declarations, not overrides."
+  (unless (%help-profile-p (getf view :profile))
+    (error "Flow slot help requires the help-v1 profile."))
   (let* ((form (gethash "taffish:form" process))
          (slot (%iv-find key (gethash "slots" form)))
          (doc (getf view :document))
          (parent (%flow-node (gethash "taffish:app" doc) (gethash "id" process))))
-    (unless (and (equal "help-v1" (getf view :profile)) slot
-                 (find scenario (gethash "uses" slot) :test #'equal))
+    (unless (and slot (find scenario (gethash "uses" slot) :test #'equal))
       (error "Select a declared slot for the current help-v1 entry and scenario."))
     (let* ((target (gethash "target" slot))
            (refs (gethash "provided" slot #()))

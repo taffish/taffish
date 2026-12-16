@@ -162,7 +162,9 @@ JSON package plan 保留完整 item 列表，包括 current 和 skipped items。
 （如有）、`bundled` 或 `catalog` 来源、profile、描述修订、覆盖情况和本机静态检查结论，
 并用字节数及 SHA-256 绑定 `interface.cwl` 原文。库来源另记快照、清单、ZIP、成员和已批准的审核记录摘要。
 
-读取安装副本时，以来源记录中的 profile 为准。旧描述保留原草案标识。本机静态检查为 `ready` 不能证明已获参数库审核批准，也不授予执行权限。
+来源记录与经核验的原文均须标明 `help-v1`。不支持的描述不能用于提供参数或生成计划。本机静态检查为 `ready` 不能证明已获参数库审核批准，也不授予执行权限。
+
+重建 App 时，若原副本完整但协议不受支持，`interfaces/blocked.json` 可用 `unsupported_provenance` 保留原来源记录，原始字节须与 `provenance_sha256` 匹配。此证据用于保护来源和修订，防止同号异文替换，不能据此启用描述。证据缺失或损坏时仍按原恢复规则检查。
 
 写入方准备好整对文件后再原子切换指针。已有版本用 `taf install APP VERSION --repair`。
 仅补资料时保留 `install.json`、构建产物和启动器。显式修复可采用同一身份的更高库修订，

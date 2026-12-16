@@ -540,6 +540,45 @@ prints the installed completion and vim paths so users can enable them
 explicitly. See [the completion guide](../completion/README.md) and
 [the Vim guide](../vim-highlight/README.md).
 
+## Check command paths and the installation receipt
+
+Different builds can report the same version. If an upgrade stops with `refusing to replace non-TAFFISH command`, first check which files your shell selects. These checks do not run the installed programs.
+
+```sh
+command -v taf
+command -v taffish
+command -v taffish-mcp
+```
+
+All three paths should point into the core command directory you intend to upgrade. If a path is unexpected, check for aliases and the order of directories in `PATH` before replacing any files.
+
+The example below uses the [default personal paths](#default-paths-and-scopes). For a system installation, set `bin_dir` to `/usr/local/bin` and `receipt` to `/opt/taffish/install-receipt.toml`. For custom paths, use the original command directory and the receipt in the corresponding TAFFISH home.
+
+```sh
+bin_dir="$HOME/.local/bin"
+receipt="$HOME/.local/share/taffish/install-receipt.toml"
+ls -ld "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp" "$receipt"
+```
+
+Check the first character on each line. The three commands and the receipt should be regular files (`-`). If any is a symbolic link (`l`), stop and confirm the path with the administrator if needed. A checksum tool reads the link target, while the installer also checks the link itself. If the receipt is missing, confirm the original installation paths. Older installations may have no receipt.
+
+If all four files are present and regular, continue in the same shell.
+
+```sh
+grep -E '^(scope|version|taf_sha256|taffish_sha256|taffish_mcp_sha256) = ' "$receipt"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp"
+else
+  shasum -a 256 "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp"
+fi
+```
+
+Confirm the receipt's `scope` (`user` or `system`) before comparing the three file hashes, in order, with `taf_sha256`, `taffish_sha256` and `taffish_mcp_sha256`. Verify the incoming package separately using the [signed manifests](#release-verification).
+
+- **All three match the receipt.** Follow the [upgrade steps](#upgrade-and-removal) with the original scope and paths.
+- **The files match a known build but the receipt differs.** Confirm that all three hashes match `target/SHA256SUMS` inside one verified platform package. Follow the [upgrade precautions](#upgrade-and-removal), then [reinstall that exact package](#local-installation-with-0120-and-later) with `--local --verify gpg` to refresh the receipt. Keep the same scope, paths and [Skill options](#agent-skill). Check the receipt again before upgrading to the desired build.
+- **You cannot identify the files.** Preserve the commands and receipt. Use a separate, unused `--prefix` or ask the administrator to check the installation. Do not edit the receipt or use `--force` to bypass a mismatch.
+
 ## Testing The Installer
 
 After editing the installer, follow the **Check installer scripts** step in the [CI workflow](../.github/workflows/ci.yml). Run `install/generate-installers.sh --check`, then `sh -n` and `shellcheck -s sh` on the generator, template and both generated installers. Run `bash -n` on both generated installers as well.
@@ -609,7 +648,7 @@ Before release, also run the full delivered-binary suite without a filter.
 
 **Check personal app launchers when upgrading from 0.12.0.** If `bin` under the user TAFFISH home is a symlink to a directory outside that home, migrate the launchers before managing apps with 0.13.0. Create a dedicated directory inside the same home, outside managed data directories. Use the existing `install.json` records to identify this installation’s versioned and alias launchers. Copy only those regular files, preserving executable permissions. Repoint the link and check both a versioned command and its alias through it. Keep the original files until verification is complete. [Launcher paths and existing receipts](../docs/standards/en/install-metadata-spec.md#command-alias-refresh)
 
-**Upgrade the core commands.** Run the new installer with the original scope and paths. Add `--dry-run` first to check the plan, then omit it to install. For an offline upgrade, use `--local` with the matching platform package.
+**Upgrade the core commands.** Run the new installer with the original scope and paths. Add `--dry-run` first to check the plan, then omit it to install. For an offline upgrade, use `--local` with the matching platform package. If the installer refuses to replace a command, [check the paths and receipt](#check-command-paths-and-the-installation-receipt).
 
 When upgrading the macOS 0.11.0 SBCL build, keep Homebrew's `zstd` in place
 until the installer has identified the old commands and completed the upgrade.

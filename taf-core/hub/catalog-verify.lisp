@@ -151,10 +151,10 @@
          (project (gethash key projects))
          (revision (gethash "description_revision" entry))
          (interface (gethash "interface" entry)))
-    (%catalog-ensure (and project (typep revision '(integer 1 *))
-                          (member (gethash "profile" entry) '("help-v1" "help-v1-draft5")
-                                  :test #'equal))
-                     "entry" "Unmatched or repeated release, invalid revision or unsupported profile.")
+    (%catalog-ensure (and project (typep revision '(integer 1 *)))
+                     "entry" "Unmatched or repeated release, or invalid revision.")
+    (%catalog-ensure (%help-profile-p (gethash "profile" entry))
+                     "entry" "~A" (%hub-message "interface.unsupported"))
     (remhash key projects)
     (let ((directory (format nil "entries/~A/~A/rev-~D/" (getf project :hub-path) (third key) revision)))
       (%catalog-member-ref archive interface directory "interface.cwl" t)
@@ -177,6 +177,11 @@
                               (<= #x2000 code #x200a)
                               (member code '(#x1680 #x2028 #x2029 #x202f #x205f #x3000)))))))
 
+;; SHA-256 of the frozen help-v1/SHA256SUMS bytes. This optional review
+;; field identifies the standard, not the downloaded snapshot manifest.
+(defparameter +help-v1-manifest-sha256+
+  "ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b")
+
 (defun %catalog-check-review (entry review)
   (let* ((interface (gethash "interface" entry))
          (identity (%catalog-shape (han.json:get-json review "identity") "review.identity"
@@ -188,8 +193,11 @@
      (and (equal (gethash "status" review) "approved")
           (equal (gethash "redistribution" review) "cleared")
           (equal (gethash "authoring_standard" review) "1.0")
+          (equal (gethash "manifest_sha256" review +help-v1-manifest-sha256+)
+                 +help-v1-manifest-sha256+)
           (equal (%catalog-identity identity) (%catalog-identity entry))
           (eql (gethash "description_revision" identity) (gethash "description_revision" entry))
+          (%help-profile-p (gethash "profile" identity))
           (equal (gethash "profile" identity) (gethash "profile" entry))
           (equal (gethash "interface_sha256" review) (gethash "sha256" interface))
           (eql (gethash "interface_bytes" review (gethash "bytes" interface)) (gethash "bytes" interface))

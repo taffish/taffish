@@ -752,11 +752,6 @@
      (:ready (%project-message "check.interface.ready"
                                :profile (getf project :interface-profile)
                                :coverage (getf project :interface-entry-coverage)))))
-  (when (plusp (getf project :interface-stale-translations 0))
-    (%project-print-message "check.interface.translations"
-                            :count (getf project :interface-stale-translations)))
-  (dolist (location (getf project :interface-binding-notes))
-    (%project-print-message "check.interface.binding-note" :location location))
   (when (getf project :dependencies)
     (%project-print-field
      "check" "deps"
@@ -919,8 +914,9 @@
                 :interface-profile (gethash "taffish:profile" document)
                 :interface-revision (gethash "taffish:revision" document)
                 :interface-entry-coverage (getf details :entry-coverage)
-                :interface-stale-translations (getf details :stale-translations 0)
-                :interface-binding-notes (getf details :binding-notes)
+                ;; Keep the documented project-check result shape.
+                :interface-stale-translations 0
+                :interface-binding-notes nil
                 :interface-sha256 (han.digest:sha256-octets bytes))))))
 
 (defun %project-interface-summary (project)
@@ -933,7 +929,7 @@
     (:missing (%project-error "publish-interface-missing" :name (getf project :name)))
     (:template (%project-error "publish-interface-template" :name (getf project :name)))
     (:ready
-     (unless (equal (getf summary :interface-profile) "help-v1")
+     (unless (%help-profile-p (getf summary :interface-profile))
        (%interface-unsupported "/taffish:profile" "publishing requires a ready help-v1 description"))
      summary)))
 

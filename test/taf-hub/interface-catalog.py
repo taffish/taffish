@@ -20,8 +20,8 @@ GH_RAW = GITHUB + "interface-catalog/"
 GE_RAW = GITEE + "interface-catalog/raw/"
 ZIP = "interface-catalog.zip"
 ANCHORS = "app-source-anchors.json"
-CWL = Path(__file__).resolve().parents[1] / "taf-project/interface-ready.cwl"
-CWL_V1 = CWL.with_name("interface-v1.cwl")
+CWL = Path(__file__).resolve().parents[1] / "taf-project/interface-v1.cwl"
+HELP_V1_MANIFEST = "ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b"
 
 
 def digest(raw):
@@ -32,11 +32,19 @@ def encode(data):
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
 
 
-def package(mutation, *, source_commit="1" * 40, document=None):
+def make_template(doc):
+    doc["taffish:status"] = "template"
+    doc["taffish:entryCoverage"] = "unknown"
+    doc["inputs"] = []
+    for key in ("taffish:form", "taffish:evidence", "taffish:coverage"):
+        del doc[key]
+
+
+def package_entry(mutation, source_commit, document):
     """Mutate inner data before recomputing the outer digests."""
     doc = json.loads(CWL.read_bytes()) if document is None else document
     app = doc["taffish:app"]
-    app_name = app.get("appName", app.get("name"))
+    app_name = app["appName"]
     source = {"commit": source_commit}
     version, release = app["version"].rsplit("-r", 1)
     record = dict(name=app_name, version_id=app["version"], version=version,
@@ -50,18 +58,16 @@ def package(mutation, *, source_commit="1" * 40, document=None):
     if mutation == "index":
         record["source"] = {"commit": "3" * 40}
     if mutation == "template":
-        doc["taffish:status"] = "template"
         doc["taffish:revision"] += 1
-        doc["taffish:entryCoverage"] = doc["taffish:coverage"]["inputs"] = "unknown"
-        doc["taffish:verification"] = []
-        doc["inputs"] = []
-        del doc["taffish:form"]
+        make_template(doc)
     if mutation == "revision":
         doc["label"] = "Different content with the same revision"
     if mutation == "cwl-version":
         # Even a matching review of these bytes cannot change the package identity.
         doc["taffish:app"] = dict(app, version="0.1.0-r2")
     identity.update(profile=doc["taffish:profile"], description_revision=doc["taffish:revision"])
+    if mutation == "cwl-profile":
+        doc["taffish:profile"] = "help-v2"
     raw = encode(doc)
     if mutation == "oversize":
         # Valid trailing JSON whitespace. Metadata, review and ZIP all agree.
@@ -75,6 +81,14 @@ def package(mutation, *, source_commit="1" * 40, document=None):
         review["redistribution"] = "pending"
     if mutation in ("pending", "withdrawn"):
         review["status"] = mutation
+    if mutation == "review-profile":
+        review["identity"] = dict(identity, profile="help-v2")
+    if mutation == "review-standard":
+        review["manifest_sha256"] = HELP_V1_MANIFEST
+    if mutation == "wrong-standard":
+        review["manifest_sha256"] = "0" * 64
+    if mutation == "null-standard":
+        review["manifest_sha256"] = None
     if mutation == "review-revision":
         review["identity"] = dict(identity, description_revision=1)
     if mutation == "review-digest":
@@ -82,10 +96,29 @@ def package(mutation, *, source_commit="1" * 40, document=None):
     approval = encode(review)
     entry = dict(identity, interface=dict(path=cwl_path, bytes=len(raw), sha256=digest(raw)),
                  review=dict(path=review_path, sha256=digest(approval)))
-    catalog = encode(dict(schema_version=1, entries=[entry]))
+    if mutation == "entry-profile":
+        entry["profile"] = "help-v2"
+    return record, anchor, entry, {cwl_path: raw, review_path: approval}
+
+
+def package(mutation, *, source_commit="1" * 40, document=None):
+    record, anchor, entry, documents = package_entry(mutation, source_commit, document)
+    anchors, entries = [anchor], [entry]
+    cwl_path, review_path = entry["interface"]["path"], entry["review"]["path"]
+    if mutation in ("mixed-profile", "mixed-review", "mixed-standard"):
+        other = json.loads(CWL.read_bytes())
+        other["taffish:app"]["version"] = "0.1.0-r2"
+        if mutation == "mixed-profile":
+            other["taffish:profile"] = "help-v2"
+        defect = {"mixed-review": "review-profile", "mixed-standard": "wrong-standard"}.get(mutation)
+        _, row, item, extra = package_entry(defect, source_commit, other)
+        anchors.append(row)
+        entries.append(item)
+        documents.update(extra)
+    catalog = encode(dict(schema_version=1, entries=entries))
     if mutation == "duplicate":
         catalog = b'{"schem\\u0061_version":1,' + catalog[1:]
-    members = {"catalog.json": catalog, cwl_path: raw, review_path: approval}
+    members = {"catalog.json": catalog, **documents}
     if mutation == "member":
         members["unlisted.json"] = members.pop(review_path)
     if mutation == "extra":
@@ -97,7 +130,7 @@ def package(mutation, *, source_commit="1" * 40, document=None):
     if mutation == "duplicate-name":
         members["copylog.json"] = members.pop(review_path)
     if mutation == "cwl":
-        members[cwl_path] = raw[:-1] + b" "
+        members[cwl_path] = members[cwl_path][:-1] + b" "
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         for name, content in members.items():
@@ -117,7 +150,7 @@ def package(mutation, *, source_commit="1" * 40, document=None):
         offset = 6 if mutation == "encrypted" else 14
         data[offset] ^= 1
         data[archive.start_dir + offset + 2] ^= 1
-    return record, encode([anchor]), catalog, bytes(data)
+    return record, encode(anchors), catalog, bytes(data)
 
 
 def release(number, mutation=None, *, legacy=False, source_commit="1" * 40, document=None):
@@ -135,14 +168,15 @@ def release(number, mutation=None, *, legacy=False, source_commit="1" * 40, docu
         assets[f"{oid}/{path}"] = data
         return dict(commit=oid, path=path)
 
-    archive = dict(filename=ZIP, bytes=len(raw), sha256=digest(raw), members=3)
+    versions = len(json.loads(anchors))
+    archive = dict(filename=ZIP, bytes=len(raw), sha256=digest(raw), members=1 + 2 * versions)
     if mutation == "whole":
         # All per-part digests still agree. The reassembled object must not.
         archive["sha256"] = "0" * 64
     source = dict(filename=ANCHORS, sha256=digest(anchors))
     zip_ref = asset(archive_commit, ZIP, raw)
     anchor_ref = asset(archive_commit, ANCHORS, anchors)
-    snapshot = dict(generation=generation, apps=1, app_versions=1, archive=archive,
+    snapshot = dict(generation=generation, apps=1, app_versions=versions, archive=archive,
                     app_source_anchors=source, catalog_sha256=digest(catalog))
     if legacy:
         assert number == 1
@@ -164,6 +198,8 @@ def release(number, mutation=None, *, legacy=False, source_commit="1" * 40, docu
     assets[manifest] = encode(snapshot)
     pkg = dict(name=record["name"], latest=record["version_id"], command=record["command"],
                repository_url=record["repository_url"], versions={record["version_id"]: record})
+    if versions == 2:
+        pkg["versions"]["0.1.0-r2"] = dict(record, release=2, version_id="0.1.0-r2")
     index = dict(schema_version="taffish.index/v1", packages={pkg["name"]: pkg}, commands={},
                  interface_catalog={"manifest_url": GH_RAW + manifest})
     return index, assets
@@ -387,8 +423,8 @@ def offline_case():
     assert not (SYSTEM / "interface-catalog/current.json").exists()
     assert protected() == before and active(USER, 2, files) == second
     assert not requests()
-    # No change to the outer catalog identity when the CWL profile changes.
-    frozen = json.loads(CWL_V1.read_bytes())
+    # A new description revision preserves the outer App identity.
+    frozen = json.loads(CWL.read_bytes())
     frozen["taffish:revision"] = 2
     index, files = release(4, document=frozen)
     src = offline(folder, index, files)
@@ -550,16 +586,19 @@ def gitee_case():
 
 
 def integrity_case():
-    index, assets = release(2)
+    index, assets = release(2, "review-standard")
     source = offline(ROOT / "valid", index, assets)
     call("update", "--url", source)
     original = active(USER, 2, assets)
     # A new formal revision with valid outer digests still requires approval
     # for this exact revision, raw document and full packaging version.
-    frozen = json.loads(CWL_V1.read_bytes())
+    frozen = json.loads(CWL.read_bytes())
     frozen["taffish:revision"] = 2
     formal = {"pending": "review", "withdrawn": "review", "review-revision": "review",
-              "review-digest": "review", "cwl-version": "cwl"}
+              "review-digest": "review", "cwl-version": "cwl", "entry-profile": "entry",
+              "review-profile": "review", "cwl-profile": "cwl",
+              "mixed-profile": "entry", "mixed-review": "review",
+              "wrong-standard": "review", "null-standard": "review", "mixed-standard": "review"}
     failures = {"source": "index-identity", "template": "cwl", "revision": "revision",
                 "approval": "review", "duplicate": "json", "member": "member", "cwl": "cwl",
                 "extra": "members", "missing": "members", "duplicate-name": "zip",
@@ -655,7 +694,7 @@ def history_case():
     receipt = directory / "receipt.json"
     legacy = json.loads(receipt.read_bytes())
     history = directory / "history.json"
-    assert legacy["validator"] == 5
+    assert legacy["validator"] == 7
     legacy["validator"] = 1
     assert legacy.pop("history_sha256") == digest(history.read_bytes())
     history.unlink()
@@ -673,7 +712,7 @@ def history_case():
 
     # The restored receipt certifies the current compiler's static checks.
     directory = cache / "snapshots" / json.loads(pointer.read_bytes())["snapshot_id"]
-    assert json.loads((directory / "receipt.json").read_bytes())["validator"] == 5
+    assert json.loads((directory / "receipt.json").read_bytes())["validator"] == 7
 
     # Damaged history cannot silently start a new ledger.
     directory = cache / "snapshots" / json.loads(pointer.read_bytes())["snapshot_id"]
@@ -696,53 +735,102 @@ def history_case():
     assert origin.is_dir() and (USER / "index/current.json").read_bytes() == encode(plain), p
     assert str(len(encode(plain))) in p.stdout and "interface catalog" not in p.stderr.lower(), p
     legacy_validator_case()
+    unsupported_history_case()
 
 
 def legacy_validator_case():
-    # Pre-migration checker v1 accepted an incompatible "eq" suggestion.
-    # Build its documented on-disk receipt so CI needs no historical binary.
+    # Prior receipt versions must not skip current static checks. Model
+    # their on-disk metadata without needing a historical binary in CI.
+    # Suggestions are typed hints, not values supplied to examples.
     doc = json.loads(CWL.read_bytes())
-    doc["inputs"][0]["default"] = 0
     form = doc["taffish:form"]
-    form["rules"][0]["assert"]["op"] = "eq"
     form["scenarios"][0]["suggestions"] = [
-        {"ref": {"input": "sample_count"}, "value": 6, "doc": "Old suggestion."}]
-    check_obsolete_receipt(doc, 1, "Declared value")
+        {"ref": {"input": "sample_count"}, "value": "6", "doc": "Suggested count."}]
+    check_obsolete_receipt(doc, 1, "suggestions/0/value")
 
     # Validator 2 treated every nonempty position-only boolean[] as emitted.
     doc = json.loads(CWL.read_bytes())
     ref = {"input": "features"}
-    doc["inputs"].append(dict(id="features", type="boolean[]", inputBinding={"position": 5}))
+    doc["inputs"].append(dict(id="features", type="boolean[]", inputBinding={"position": 5},
+                              label="Flags", doc="Purpose: Set flags.\nValue: Switches.\n"
+                              "If omitted: None.\nConditions: None.\nExample: [true]"))
     form = doc["taffish:form"]
     scenario = form["scenarios"][0]
     scenario["inputs"].append(ref)
     scenario["examples"][0]["values"].append(dict(ref=ref, value=[False, False]))
     form["rules"].append(dict(key="must-emit", severity="error", doc="Require an argument.",
-                              evidence=["test"], **{"assert": dict(op="emitted", ref=ref)}))
-    check_obsolete_receipt(doc, 2, "must-emit")
+                              evidence=["fixture"], **{"assert": dict(op="emitted", ref=ref)}))
+    check_obsolete_receipt(doc, 2, "scenarios/count/examples/zero")
 
     # Version 3 accepted binding positions outside the CWL int range.
     doc = json.loads(CWL.read_bytes())
     doc["inputs"][0]["inputBinding"]["position"] = 2**31
     check_obsolete_receipt(doc, 3, "position")
 
+    for validator in (4, 5):
+        doc = json.loads(CWL.read_bytes())
+        doc["taffish:form"]["scenarios"][0].pop("inputScope")
+        check_obsolete_receipt(doc, validator, "inputScope")
+
+    # A complete validator 6 receipt could still certify blank descriptions.
+    doc = json.loads(CWL.read_bytes())
+    doc["taffish:entryBasis"] = "\u3000"
+    check_obsolete_receipt(doc, 6, "entryBasis")
+
 
 def check_obsolete_receipt(doc, validator, expected):
     index, files = release(80 + validator, document=doc)
     source = offline(ROOT / "legacy", index, files)
+    cache = SYSTEM / "interface-catalog"
+    pointer = seed_receipt(cache, index, files, validator)
+    p = call("update", "--system", "--url", source)
+    warning(p)
+    assert ", cwl)" in p.stderr and expected in p.stderr, p
+    assert "No verified local catalog is available" in p.stderr, p
+    assert (cache / "current.json").read_bytes() == pointer
+
+
+def unsupported_history_case():
+    # An older receipt is not authority to use an unsupported profile. It
+    # still pins the exact identity and revision, even before history.json.
+    cache = SYSTEM / "interface-catalog"
+    doc = json.loads(CWL.read_bytes())
+    doc["taffish:profile"] = "help-v2"
+    old = release(86, document=doc)
+    pointer = seed_receipt(cache, *old, validator=5)
+    formal = release(87)
+    p = call("update", "--system", "--url", offline(ROOT / "formal", *formal))
+    warning(p)
+    assert ", revision)" in p.stderr and "No verified local catalog is available" in p.stderr, p
+    assert (cache / "current.json").read_bytes() == pointer
+    # A genuinely newer revision can be activated, but neither revision
+    # nor manifest conflicts become acceptable during the transition.
+    doc = json.loads(CWL.read_bytes())
+    doc["taffish:revision"] = 2
+    newer = release(88, document=doc)
+    call("update", "--system", "--url", offline(ROOT / "newer", *newer))
+    selected = active(SYSTEM, 88, newer[1])
+    for collision, reason in ((formal, "revision"), (release(86), "manifest-pin")):
+        p = call("update", "--system", "--url", offline(ROOT / "changed", *collision))
+        warning(p)
+        assert f", {reason})" in p.stderr and active(SYSTEM, 88, newer[1]) == selected, p
+
+
+def seed_receipt(cache, index, files, validator):
     url = index["interface_catalog"]["manifest_url"]
     manifest_raw = files[url[len(GH_RAW):]]
     manifest = json.loads(manifest_raw)
     archive = next(raw for path, raw in files.items() if path.endswith(ZIP))
     anchors = next(raw for path, raw in files.items() if path.endswith(ANCHORS))
-    cache = SYSTEM / "interface-catalog"
     directory = cache / "snapshots" / ("7" * 64)
     receipt = dict(schema="taffish.interface-cache/v1", validator=validator,
                    nested_bindings_checked=True, site="local", manifest_url=url,
                    manifest_sha256=digest(manifest_raw), generation=manifest["generation"],
                    archive_sha256=digest(archive), archive_bytes=len(archive),
                    anchors_sha256=digest(anchors), catalog_sha256=manifest["catalog_sha256"],
-                   apps=1, app_versions=1, verified_at="2026-12-11T00:00:00Z")
+                   apps=1, app_versions=manifest["app_versions"], verified_at="2026-12-11T00:00:00Z")
+    if validator == 7:
+        del receipt["nested_bindings_checked"]
     pointer = encode(dict(snapshot_id=directory.name, receipt_sha256=digest(encode(receipt)),
                           generation=manifest["generation"], archive_sha256=digest(archive)))
     write(directory / "receipt.json", encode(receipt))
@@ -750,10 +838,7 @@ def check_obsolete_receipt(doc, validator, expected):
     write(directory / ANCHORS, anchors)
     write(cache / "objects" / (digest(archive) + ".zip"), archive)
     write(cache / "current.json", pointer)
-    p = call("update", "--system", "--url", source)
-    warning(p)
-    assert ", cwl)" in p.stderr and expected in p.stderr, p
-    assert (cache / "current.json").read_bytes() == pointer
+    return pointer
 
 
 def head_recovery_case():

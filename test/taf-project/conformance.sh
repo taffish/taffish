@@ -55,6 +55,13 @@ _taf_project_case_interface_author_check() {
     capture_command "$TAF_BIN" check
     assert_capture_success "new template from nested directory" || exit 1
     assert_contains "$TAFFISH_CAPTURE_OUTPUT" "template" "new interface status" || exit 1
+    python3 - "$interface" <<'PY' || exit 1
+import json, pathlib, sys
+template = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+assert template["taffish:profile"] == "help-v1"
+assert template["taffish:baseLanguage"] == "en"
+assert template["taffish:app"]["appName"] == "contract-demo"
+PY
     shell=$("$TAF_BIN" compile) || exit 1
 
     cp "$fixture" "$interface" || exit 1
@@ -62,6 +69,9 @@ _taf_project_case_interface_author_check() {
     assert_capture_success "ready interface" || exit 1
     assert_contains "$TAFFISH_CAPTURE_OUTPUT" "ready" "author status" || exit 1
     cmp "$fixture" "$interface" || exit 1
+    wrapper=../target/taf-contract-demo-v0.1.0-r1
+    "$TAF_BIN" build >/dev/null || exit 1
+    cp "$wrapper" "$dir/wrapper" || exit 1
 
     sed 's/0\.1\.0-r1/0.1.0-r2/' "$fixture" >"$interface" || exit 1
     capture_command "$TAF_BIN" check
@@ -79,12 +89,20 @@ _taf_project_case_interface_author_check() {
     sed 's/help-v1/help-v1-future/' "$fixture" >"$interface" || exit 1
     capture_command "$TAF_BIN" check
     assert_capture_failure "unknown profile" || exit 1
-    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported" "unknown profile category" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported at /taffish:profile" "unknown profile category" || exit 1
+    compiled=$("$TAF_BIN" compile) || exit 1
+    assert_eq "$shell" "$compiled" "compile with unsupported interface" || exit 1
+    "$TAF_BIN" build >/dev/null || exit 1
+    cmp "$wrapper" "$dir/wrapper" || exit 1
 
     mv "$interface" "$dir/unsupported.cwl" || exit 1
     capture_command "$TAF_BIN" check
     assert_capture_success "legacy project without interface" || exit 1
     assert_contains "$TAFFISH_CAPTURE_OUTPUT" "missing" "legacy interface status" || exit 1
+    compiled=$("$TAF_BIN" compile) || exit 1
+    assert_eq "$shell" "$compiled" "compile without interface" || exit 1
+    "$TAF_BIN" build >/dev/null || exit 1
+    cmp "$wrapper" "$dir/wrapper" || exit 1
     [ ! -e "$interface" ] || exit 1
   )
 }
@@ -1396,7 +1414,7 @@ _taf_project_assert_interface_refused() {
 }
 
 _taf_project_case_publish_interface_gate() {
-  for defect in template missing invalid ignored symlink; do
+  for defect in template missing invalid unknown ignored symlink; do
     (
       dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-interface-$defect
       _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
@@ -1404,6 +1422,11 @@ _taf_project_case_publish_interface_gate() {
       case "$defect" in
         missing) rm docs/interface.cwl || exit 1 ;;
         invalid) printf '{invalid json\n' > docs/interface.cwl ;;
+        unknown)
+          _taf_project_write_publish_interface "gate-$defect" 0.1.0 || exit 1
+          sed 's/help-v1/help-v1-draft5/' docs/interface.cwl > "$dir/rejected.cwl" || exit 1
+          cp "$dir/rejected.cwl" docs/interface.cwl || exit 1
+          ;;
         ignored)
           _taf_project_write_publish_interface "gate-$defect" 0.1.0 || exit 1
           printf '\n/docs/interface.cwl\n' >> .gitignore
@@ -1418,6 +1441,10 @@ _taf_project_case_publish_interface_gate() {
       _taf_project_assert_interface_refused --release --create-repo || exit 1
       [ ! -e ../.git ] || { harness_fail "dry-run created the source repository ($defect)"; exit 1; }
       _taf_project_assert_interface_refused --yes --build --create-repo || exit 1
+      if [ "$defect" = unknown ]; then
+        assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported at /taffish:profile" "unknown profile" || exit 1
+        cmp "$dir/rejected.cwl" ../docs/interface.cwl || exit 1
+      fi
     ) || return 1
   done
 }
@@ -1466,6 +1493,26 @@ SH
     _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
     _taf_project_assert_interface_refused --yes --create-repo || exit 1
     assert_eq "$tag_before" "$("$REAL_GIT" rev-parse v0.1.0-r1)" "retain locked tag" || exit 1
+
+    # A retry must validate the tagged descriptor even with a valid file on disk.
+    _taf_project_prepare_publish_project "$dir/work" unknown-tree 0.1.0 --tool || exit 1
+    "$REAL_GIT" init -q || exit 1
+    "$REAL_GIT" remote add origin https://github.com/taffish/unknown-tree || exit 1
+    cp docs/interface.cwl "$dir/ready.cwl" || exit 1
+    sed 's/help-v1/help-v1-draft5/' "$dir/ready.cwl" > docs/interface.cwl || exit 1
+    "$REAL_GIT" add -A || exit 1
+    "$REAL_GIT" commit -qm 'unknown profile in the tagged source' || exit 1
+    "$REAL_GIT" tag v0.1.0-r1 || exit 1
+    tag_before=$("$REAL_GIT" rev-parse v0.1.0-r1) || exit 1
+    "$REAL_GIT" update-index --assume-unchanged docs/interface.cwl || exit 1
+    cp "$dir/ready.cwl" docs/interface.cwl || exit 1
+    capture_command "$TAF_BIN" check
+    assert_capture_success "valid descriptor in the working copy" || exit 1
+    _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
+    _taf_project_assert_interface_refused --yes --create-repo || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported at /taffish:profile" "tagged profile" || exit 1
+    assert_eq "$tag_before" "$("$REAL_GIT" rev-parse v0.1.0-r1)" "retain rejected tag" || exit 1
+    cmp "$dir/ready.cwl" docs/interface.cwl || exit 1
   )
 }
 
@@ -1513,6 +1560,10 @@ PY
     printf 'docs/interface.cwl filter=bad-preview\n' > .gitattributes
     "$REAL_GIT" config filter.bad-preview.clean 'sed s/0.1.0-r2/0.1.0-r3/g' || exit 1
     _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
+    cmp .git/index "$dir/before-index" || exit 1
+    "$REAL_GIT" config filter.bad-preview.clean 'sed s/help-v1/help-v2/g' || exit 1
+    _taf_project_assert_interface_refused --dry-run --create-repo || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "unsupported at /taffish:profile" "preview profile" || exit 1
     cmp .git/index "$dir/before-index" || exit 1
 
     : > .gitattributes

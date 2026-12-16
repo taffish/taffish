@@ -3,7 +3,7 @@
 ;;;; A reader pins one receipt, its two immutable metadata files, and a
 ;;;; content-addressed ZIP. Only current.json makes a generation visible.
 
-(defconstant +catalog-validation-version+ 5)
+(defconstant +catalog-validation-version+ 7)
 (defconstant +catalog-manifest-limit+ (* 64 1024))
 (defconstant +catalog-anchors-limit+ (* 16 1024 1024))
 (defconstant +catalog-history-limit+ (* 64 1024 1024))
@@ -187,7 +187,9 @@
                                    :pointer-file (%catalog-history-anchor home))
             t)))
 
-(defun %catalog-check-state (state index &key full)
+(defun %catalog-check-state (state index &key (full (not (%cs-current-checks-p state))))
+  ;; Earlier receipts still pin bytes and revision history. Recheck every
+  ;; review and document before read-only adoption or failed-update fallback.
   (setf (%cs-catalog state)
         (%catalog-verify (%cs-manifest state) (%cs-anchors state) (%cs-zip state) index
                          :full full))
@@ -211,7 +213,7 @@
   ;; Missing, damaged or obsolete local evidence must not authorize reuse.
   (handler-case
       (when (%catalog-safe-file (%catalog-current home) t)
-        (%catalog-check-state (%catalog-read-current home) nil))
+        (%catalog-adoption-state home))
     (%catalog-error () nil)
     (file-error () nil)
     (stream-error () nil)

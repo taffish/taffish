@@ -50,7 +50,7 @@ For a known App read two files from [one build](references/hub.md#keep-one-build
 
 Resolve links from the declaring file. Follow only the requested branch.
 
-- **Options** — Read `lookup`, entry guide, linked **Read command** and parameter text. Check version and digest on one row. Verify `shared_paths` against [resolved links](references/hub.md#resolve-a-shared-page). Use [hub-path.sh](scripts/hub-path.sh) if useful. Only `status=missing` confirms a description gap. Consult that version's `original_help`.
+- **Options** — [Verify the release](references/hub.md#select-one-release) and exact `help-v1` profile before using parameter guides. For Markdown alone or an unverified profile, check `original_help` at the release commit. Only `status=missing` confirms a description gap. Verify `shared_paths` against [resolved links](references/hub.md#resolve-a-shared-page). Use [hub-path.sh](scripts/hub-path.sh) if useful.
 - **Reproduction** — Use `reproduction` for notes. For a blank record resolve `worksheet` directly from the **App index.json**. Only if absent follow `guide` → **Blank local record**. Both resources can exist with `status=missing`. [Verify the record](references/reproducibility.md#record-one-release). Keep unobserved `local_only` values null.
 
 For combined checks give one row per release with Hub description, local installation and local interface. Separate site default and publication evidence. Skip repeated queries on unchanged evidence.

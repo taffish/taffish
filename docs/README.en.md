@@ -9,7 +9,8 @@ Use the instructions in this checkout for TAFFISH 0.13.0. The separate [Quick St
 | I want to… | Start with |
 | --- | --- |
 | Try TAFFISH | [Install the core commands](../README.md#quick-install), then [try a versioned App](../README.md#first-run). |
-| Verify or upgrade an installation | [Verify a platform package](../install/README.md#release-verification) and [upgrade the core commands](../install/README.md#upgrade-and-removal). See [updates and upgrades](../README.md#updates-and-upgrades) for the index and installed Apps. |
+| Verify or upgrade an installation | [Verify a platform package](../install/README.md#release-verification) and [upgrade the core commands](../install/README.md#upgrade-and-removal). If the installer refuses to replace a command, [check the paths and receipt](../install/README.md#check-command-paths-and-the-installation-receipt). |
+| Update the Hub index or installed Apps | [Refresh the index, repair App descriptions or preview App upgrades](../README.md#updates-and-upgrades). |
 | Ask an AI assistant about tools or results | Use the [Reproducible Bioinformatics Skill](dev/en/taffish-mcp/usage.md#use-the-bundled-skill-without-client-setup) to look up a specific release, compare results or prepare a handoff. See [personal and shared Skill links](../install/README.md#agent-skill). |
 | Connect an AI client over MCP | [Configure a read-only connection](dev/en/taffish-mcp/usage.md#connect-in-read-only-mode-first) to inspect installed App help and preview a call. Running an eligible plan requires separate configuration and individual approval. |
 | Package a Tool or Flow | Read the [project specification](standards/en/taffish-project-spec.md) and try the [help-v1 examples](standards/en/help-v1-examples.md). Check [argument forwarding](standards/en/argument-passing.md) before exposing a step block. |

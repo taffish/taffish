@@ -26,7 +26,7 @@ check `git ls-files -- target/` and `git status --short --untracked-files=all --
 The commit step uses `git add -A`, and ignore rules do not remove tracked files.
 `taf install` builds the command from the published source.
 
-The candidate commit must include `docs/interface.cwl` with profile `help-v1` and status `ready`. A template or a legacy draft cannot pass this gate. Its package, command, repository, and full version (including `-rN`) must match the project. Partial coverage is allowed. Dry-run checks local eligibility. On execution or retry, the selected commit is verified before any GitHub write. A file present only in the working tree cannot qualify another commit.
+The candidate commit must include `docs/interface.cwl` with profile `help-v1` and status `ready`. A template or any other profile fails this check. Its package, command, repository, and full version (including `-rN`) must match the project. Partial coverage is allowed. Dry-run checks local eligibility. On execution or retry, the selected commit is verified before any GitHub write. A file present only in the working tree cannot qualify another commit.
 
 An App can live inside another project. To publish it from inside another Git repository, first give the App its own Git working tree rooted at the directory containing its `taffish.toml`. You can run `taf publish` from a subdirectory of that App, including from a hook that inherited another repository’s Git directory or index. New projects outside any Git repository can still initialize one during publication.
 

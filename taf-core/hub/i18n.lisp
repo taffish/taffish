@@ -495,6 +495,7 @@ Candidates: {candidates}"
          ("interface.unverified" "No verified source commit for catalog matching." "无法核实用于匹配参数库的源码提交。")
          ("interface.private" "No bundled interface in this local project." "本地项目未随包提供参数资料。")
          ("interface.invalid" "Interface unavailable [{reason}]. {detail}" "未能采用参数资料 [{reason}]。{detail}")
+         ("interface.unsupported" "Only help-v1 is supported." "只支持 help-v1 格式的参数资料。")
          ("interface.keep" "Check the stored interface and catalog." "请检查已安装的参数资料和本地库。")
          ("status.skip" "skip" "跳过")
          ("status.skipped" "skipped" "已跳过")

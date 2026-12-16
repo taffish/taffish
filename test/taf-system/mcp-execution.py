@@ -125,7 +125,7 @@ def install_tool(image):
     repo = f.root / name
     manifest = repo / "taffish.toml"
     manifest.write_text(manifest.read_text().replace("TODO --help", "echo fixed").replace("TODO", "echo"))
-    doc = json.loads(fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes())
+    doc = json.loads(fixture.catalog.CWL.read_bytes())
     doc["taffish:app"]["version"] = version
     doc["baseCommand"] = ["taf-" + name, "echo", "fixed"]
     raw = fixture.catalog.encode(doc)
@@ -164,7 +164,7 @@ def suite(root):
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(ROOT / "test/taf-hub"))
         fixture = importlib.import_module("install-interface")
-        raw = fixture.catalog.CWL.with_name("interface-v1.cwl").read_bytes()
+        raw = fixture.catalog.CWL.read_bytes()
         f = fixture.Installation("mcp-oci", bundled=raw)
         f.install(fixture.APP, fixture.VERSION)
         env.update(TAFFISH_USER_HOME=str(f.home), TAFFISH_SYSTEM_HOME=str(f.system))
@@ -423,6 +423,21 @@ def suite(root):
             assert summary["argv"] == preview["argv"]
             assert summary["program_sha256"] == preview["program_sha256"]
             assert not (state / plan["planId"]).exists()
+        if not REAL:
+            # Losing the verified copy invalidates both an unsubmitted plan
+            # and a pending request. Only the temporary engine stub is used.
+            frozen = stage(args, via=REVIEW)
+            current = tool.install_root("contract-demo", "0.1.0-r1") / "interfaces/current.json"
+            saved = current.with_suffix(".saved")
+            current.rename(saved)
+            try:
+                pending = {k: preview[k] for k in ("planId", "requestKey")}
+                c.call(REVIEW, pending, error=True)
+                c.call(START, frozen, error=True)
+                assert not (state / pending["planId"]).exists()
+                assert not (state / frozen["planId"] / "claimed").exists()
+            finally:
+                saved.rename(current)
         if REAL:
             pair = stage(args)
             c.call(RUN, pair)

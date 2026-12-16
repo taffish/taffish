@@ -7,7 +7,7 @@ import sys
 sys.dont_write_bytecode = True
 m = importlib.import_module("mcp-interface")
 catalog = m.fixture.catalog
-raw = catalog.CWL.with_name("interface-v1.cwl").read_bytes()
+raw = catalog.CWL.read_bytes()
 child = json.loads(raw)["taffish:app"]
 pinned = f"taf-{m.APP}-v{m.VERSION}"
 
@@ -222,6 +222,20 @@ def check_slot_version(f, parent, version, data, *, both=False):
         assert page["appRef"] == artifact and page["interfaceSha256"] == catalog.digest(data), page
 
 
+def check_unsupported_child():
+    doc = json.loads(raw)
+    doc["taffish:profile"] = "help-future"
+    f = m.fixture.Installation("mcp-unknown-child", bundled=catalog.encode(doc))
+    f.install(m.APP, m.VERSION)
+    parent = parent_project(f)
+    lookup, direct = m.query(f, dict(parent, slot="one"), {"target": pinned})
+    result = content(lookup)["slotResolution"]
+    assert result["target"]["command"] == child["command"]
+    assert not result["helpResolved"] and "helpQuery" not in result
+    assert not result["forwarded"] and not result["overrideProven"]
+    assert direct["isError"] and direct["structuredContent"]["issue"] == "unsupported", direct
+
+
 def check_prefixed_slots():
     # Separate homes keep the two letter cases distinct on case-insensitive filesystems.
     for case, prefix in (("lower", "v"), ("upper", "V")):
@@ -260,5 +274,6 @@ if __name__ == "__main__":
     installation.env["TMPDIR"] = str(installation.root / "no scratch")
     check_slots(installation, parent)
     check_slot_version(installation, parent, m.VERSION, raw)
+    check_unsupported_child()
     check_prefixed_slots()
     print("Flow: source, dataflow, installed child, slot identity and parent-only plans passed")

@@ -158,7 +158,7 @@ taf check
 8. The main `.taf` file references the same container image.
 9. A containerized app declares valid `[smoke]` metadata.
 10. The Flow declares every referenced command and any explicitly pinned version. If you use `taf build` to synchronize `[dependencies]`, review the changes to `taffish.toml` and rerun `taf check`.
-11. Any parameter description present matches the project and its declared profile. A local pass with a missing file, a template or a legacy draft still requires author work before publication.
+11. Each parameter description matches the project and uses exactly `help-v1`. A missing file or a valid template passes local checks. Publication requires a matching `ready` description.
 
 Maintainers should also run a minimal local smoke test:
 

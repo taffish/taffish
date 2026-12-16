@@ -211,6 +211,8 @@ evolve independently of the [MCP contract](../../../standards/en/mcp-interface-s
 2. Select an entry ID and scenario key in the verified `help-v1` document. Pass `values` as a JSON object keyed by input ID. The evaluator returns a JSON object with effective inputs, rule outcomes, logical words when known, risks, gaps and diagnostics. Missing interaction or stream information can limit the plan.
 3. Use the planner for wrapper arguments. Inspect the returned plist's `:status`, `:diagnostics`, `:assessment` and any `:collection-restriction`. A ready argument plan grants no permission and runs no command.
 
+Both calls require a previously checked `ready` document. An unknown profile string makes the evaluator signal an error and the planner return `:status "unsupported"` with an empty `:argv`. Missing or non-string profiles give the planner `:status "invalid"`. Neither call replaces full document validation.
+
 When a numerical spelling matters, wrap document and input reads and evaluation in `taf.core:with-interface-number-tokens`. Use `taf.core:parse-unique-json` for the input object. `taf.core:interface-number-lexemes` and `taf.core:interface-default-lexemes` recover recorded spellings from that read. Do not reconstruct them from a rounded number.
 
 ### `taf.core:flow-step-help`

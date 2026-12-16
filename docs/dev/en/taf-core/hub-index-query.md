@@ -26,7 +26,7 @@ Gitee site. Local indexes stay offline. Custom HTTP(S) indexes cannot direct
 catalog requests. See the [index specification](../../../standards/en/hub-index-spec.md)
 for the location, mirror and offline rules.
 
-The CLI writes the Index origin record under the same writer lock as the Index. A mismatched pair prevents new catalog adoption. Batch installs recheck the origin before reusing a verified archive. Validator 5 checks the frozen `help-v1` profile and retains support for existing `help-v1-draft5` entries. It reads digest history from validators 1 through 4 but requires full revalidation on the next sync. Receipts without `nested_bindings_checked` also require revalidation. A ZIP with matching size and SHA-256 can still be reused.
+The CLI writes the Index origin record under the same writer lock as the Index. A mismatched pair prevents new catalog adoption. Batch installs recheck the origin before reusing a verified archive. Validator 7 checks `help-v1` descriptions for blank text, including Unicode whitespace. It retains digest history from validators 1 through 6 and fully rechecks their snapshots before use, including offline lookup and fallback. Read-only checks leave receipts unchanged. Receipts without `nested_bindings_checked` also require revalidation. A ZIP with matching size and SHA-256 can still be reused.
 
 Custom HTTP(S) Index URLs use the client defaults in your curl configuration, including a site-specific user agent. A proxy may return a complete Index with HTTP 203. The same size and content checks apply as for HTTP 200. Official GitHub and Gitee requests use the built-in transport settings.
 

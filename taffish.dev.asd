@@ -70,7 +70,6 @@
        (:file "interface-metadata")
        (:file "interface-io")
        (:file "interface-form-rules")
-       (:file "interface-form")
        (:file "interface-bind-values")
        (:file "interface-bind-conditions")
        (:file "interface-bind-plan")

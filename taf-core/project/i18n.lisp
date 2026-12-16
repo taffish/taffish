@@ -22,16 +22,13 @@
          ("check.field.main" "main" "主文件")
          ("check.field.interface" "interface" "参数描述")
          ("check.interface.missing" "missing (required for publication)" "未提供（发布前须补齐）")
+         ("check.interface.profile-missing" "missing required field" "缺少必填字段 taffish:profile")
+         ("check.interface.profile-type" "expected a string" "taffish:profile 必须是字符串")
+         ("check.interface.profile-unsupported" "only help-v1 is supported" "只支持 help-v1 格式的参数描述")
          ("check.interface.template" "template (author input required before publication)"
           "template（发布前仍需填写）")
          ("check.interface.ready" "ready ({profile}, static check, entry coverage: {coverage})"
           "ready（{profile}，静态检查，入口覆盖：{coverage}）")
-         ("check.interface.translations"
-          "[TAF] Outdated translations: {count}. Use the base-language text."
-          "[TAF] 有 {count} 处译文已过期，请参考原文。")
-         ("check.interface.binding-note"
-          "[TAF] Author note at {location}: check the boolean flag prefix against its declared long or short spelling."
-          "[TAF] 作者提示（{location}）：请核对布尔开关的绑定前缀与声明的长、短选项名。")
          ("check.field.deps" "deps" "依赖")
          ("check.field.target" "target" "构建目录")
          ("check.field.image" "image" "镜像")

@@ -279,7 +279,12 @@
     (%iv-report-plan iv scope)))
 
 (defun %iv-process-for (doc entry)
-  (when (and (%cwl-nonblank-p entry) (equal "help-v1" (gethash "taffish:profile" doc))
+  ;; Binding assumes a checked document. Still require its formal identity
+  ;; before looking up a process, even when callers bypass project-check.
+  (when (and (hash-table-p doc) (%help-profile-p (gethash "taffish:profile" doc))
+             (%cwl-nonblank-p (han.json:get-json (gethash "taffish:app" doc) "appName"))
+             (%help-prose-p (gethash "taffish:entryBasis" doc))
+             (%cwl-nonblank-p entry)
              (equal "ready" (gethash "taffish:status" doc))
              (equal "v1.2" (gethash "cwlVersion" doc)))
     (let ((id (if (char= (char entry 0) #\#) entry (concatenate 'string "#" entry))))

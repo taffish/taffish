@@ -107,7 +107,11 @@ Clients that support multiple servers can connect two separate processes to the 
    If `main_analysis.status` is not `complete`, read its message. An empty argument list
    then tells you nothing about required inputs.
 
-   Follow [pagination rules](README.md#installed-app-interfaces) for long descriptions. Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
+   For long descriptions, follow the [pagination and fragment rules](../../../standards/en/mcp-interface-spec.md#installed-interface-and-invocation-plans)
+   until `nextCursor` is `null`. If a page arrives in fragments, join them in order
+   and verify `frameSha256` over the combined UTF-8 bytes before parsing the page.
+
+   Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
 
 2. **One-off script**. Open the `reference` topic with `taffish_get_help`. Look up `language`, `arguments` or `shell` as needed. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
 3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` connection to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.

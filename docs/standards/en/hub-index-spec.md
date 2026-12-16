@@ -50,7 +50,9 @@ For `locations_version: 1`, read the ZIP and App source anchors from the commit 
 
 Each catalog entry must match an independent source anchor and `packages[app].versions[version_id]` by repository, App name, full packaging version including `-rN`, command and source commit. The description revision is separate from the packaging release. The catalog may cover a subset of the index. An inconsistent entry prevents activation of the entire snapshot.
 
-Use [`help-v1`](taffish-project-spec.md#app-parameter-description) for new and revised descriptions. The catalog reader also accepts `help-v1-draft5` for older entries. The catalog entry, approved review and original CWL must agree on the profile and description revision. The CWL must pass its own profile as `ready`. Preserve the original bytes and use a higher revision when migrating an entry.
+The catalog entry, approved review and original CWL must each declare [`help-v1`](taffish-project-spec.md#app-parameter-description) and agree on the description revision. The CWL must pass the `ready` checks. One unsupported entry prevents activation of the entire snapshot. This does not undo a successful Index update. A previous snapshot must still pass verification for that source. For the same source, identity and revision, a different digest is a conflict even after a validator change.
+
+An approved `review.json` may omit the top-level `manifest_sha256`. If present, it must exactly match the SHA-256 of the frozen `help-v1/SHA256SUMS` file, `ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b`. A different value or type prevents activation of the entire catalog. In a cache or installation receipt, `manifest_sha256` identifies the snapshot manifest instead.
 
 ## Package Entry
 

@@ -7,7 +7,7 @@
         :commit (%catalog-test-hex 40)))
 
 (defun %installed-test-info (project)
-  (let* ((path (asdf:system-relative-pathname :taffish.dev "test/taf-project/interface-ready.cwl"))
+  (let* ((path (asdf:system-relative-pathname :taffish.dev "test/taf-project/interface-v1.cwl"))
          (bytes (taf.core::%read-interface-octets path)))
     (taf.core::%hub-interface-provenance
      project bytes (taf.core::%hub-interface-summary project bytes) "catalog")))

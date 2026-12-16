@@ -3,8 +3,23 @@
 ;;;; Static references, rule shapes and content obligations of help-v1.
 ;;;; Use the same evaluator as a consumer for complete examples.
 
-(defun %help-ref (ref inputs path)
-  (%form-reference ref inputs path "segments"))
+(defun %help-ref (ref inputs location)
+  "Return a list of literal name segments and the referenced parameter."
+  (%form-object ref '("input") '("segments") location)
+  (let* ((name (gethash "input" ref))
+         (node (gethash name inputs))
+         (segments (list name)))
+    (unless (and (%cwl-id-p name) node)
+      (%interface-invalid location "Unknown input ~S." name))
+    (loop for part across (%help-sequence ref "segments" location :optional t :empty t)
+          for shape = (%form-bare-shape (gethash "type" node))
+          do (unless (and (%cwl-id-p part) (%cwl-tag-p shape :record))
+               (%interface-invalid location "Invalid record field reference ~S." part))
+             (setf node (find part (gethash "fields" (second shape))
+                              :key (lambda (field) (gethash "name" field)) :test #'equal))
+             (unless node (%interface-invalid location "Unknown record field ~S." part))
+             (push part segments))
+    (values (nreverse segments) node)))
 
 (defun %help-ref-type (ref inputs path)
   (%interface-type-shape (gethash "type" (nth-value 1 (%help-ref ref inputs path)))))
@@ -126,7 +141,7 @@
                                  (%cwl-tag-p type :nullable))))))
         ((member shape '("File" "Directory") :test #'equal)
          (and example (hash-table-p value) (= 1 (hash-table-count value))
-              (%cwl-nonblank-p (gethash "resourceHint" value))))
+              (%help-prose-p (gethash "resourceHint" value))))
         (t (%cwl-shape-accepts-p shape value nil))))
 
 (defun %help-values (item inputs allowed path example)

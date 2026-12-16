@@ -170,10 +170,17 @@ export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
 export PATH="$HOME/.local/share/taffish/bin:/usr/local/bin:$PATH"
 ```
 
-检查 shell 实际使用的 `taf`。个人安装应指向 `$HOME/.local/bin/taf`，全局安装应指向 `/usr/local/bin/taf`。三个核心命令都应报告所安装的版本（本版为 `0.13.0`），离线也可以验证。
+先检查 shell 实际选中的三个命令。按默认路径安装时，个人安装的三个命令都应位于 `$HOME/.local/bin`，全局安装的三个命令都应位于 `/usr/local/bin`。
 
 ```sh
 command -v taf
+command -v taffish
+command -v taffish-mcp
+```
+
+如果路径与预期不符，或曾使用同一版本的不同构建，请先[对照安装收据核对程序文件](install/README-CN.md#核对命令路径和安装收据)。确认路径后，再检查三个命令是否都报告 `0.13.0`。离线也可以验证。
+
+```sh
 taf --version
 taffish --version
 taffish-mcp --version
@@ -205,8 +212,8 @@ FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 Fast
 | --- | --- |
 | TAFFISH 本体（`taf`、`taffish`、`taffish-mcp`） | 先按[升级指南](install/README-CN.md#升级和移除)暂停历史记录写入并检查个人 app 启动器，再运行新版安装器，沿用原来的安装范围（`--user` 或 `--system`）和路径。离线升级时，使用新版的签名平台包并加 `--local`。 |
 | 随包 Skill | 使用核心安装器，沿用原安装范围和路径。使用标准路径时，如需更新 Skill 但不新增链接，每次升级都加 `--skill-links none`。自定义路径下默认为 `none`。[Skill 选项](install/README-CN.md#agent-skill) |
-| 本地 Hub 索引 | 运行 `taf update` 刷新可用 app 及其版本。索引声明了参数库时，TAFFISH 也会尝试同步参数库。同步失败会保留上次校验通过的副本。已安装的 app 保持不变。 |
-| App 参数资料 | 新装优先采用随包的有效 `interface.cwl`，缺少时从本地参数库精确匹配。未收录参数资料的 App 仍可运行。已有版本先运行 `taf update`，再用 `taf install APP VERSION --repair --dry-run` 预览，去掉 `--dry-run` 执行。健康的 App 无需重建。 |
+| 本地 Hub 索引 | 运行 `taf update` 刷新可用 app 及其版本。索引声明了参数库时，TAFFISH 也会尝试同步参数库。同步失败时，只有仍能通过校验的快照可用。已安装的 app 保持不变。 |
+| App 参数资料 | TAFFISH 只接受 `help-v1`。新装优先采用随包的有效 `interface.cwl`，仅在文件确实缺失时从本地参数库精确匹配。未收录参数资料的 App 仍可运行。已有版本先运行 `taf update`，再用 `taf install APP VERSION --repair --dry-run` 预览，去掉 `--dry-run` 执行。健康的 App 无需重建。 |
 | 已安装的 Hub app | 刷新索引后，运行 `taf upgrade` 预览可升级项目，确认后运行 `taf upgrade --yes` 应用升级计划。 |
 
 要一次预览所有已安装版本的修复计划，可运行 `taf install --all-installed --repair`，确认后加 `--yes` 执行。

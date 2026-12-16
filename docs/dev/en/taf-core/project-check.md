@@ -10,7 +10,7 @@
 
 For `help-v1`, check English section headings, declared types, references, evidence, coverage, rules and example inputs. The same evaluator used for a request checks each complete example. A placeholder resource describes an input without opening it. Conditions that remain unknown cannot establish that a hard rule is satisfied. Review wording, actual tool behavior and file effects separately.
 
-Legacy draft2 through draft5 documents use their original checkers. `taf publish` requires a valid `ready` description under `help-v1` matching the package, command, repository and full packaging version. Publish checks the working tree during planning and verifies the description in the candidate Git commit before publication. Partial coverage is allowed. [App parameter description](../../../standards/en/taffish-project-spec.md#app-parameter-description)
+The decoded `taffish:profile` must equal `help-v1` exactly. Other strings fail at `/taffish:profile`, including in templates. `taf publish` requires a valid `ready` description under `help-v1` matching the package, command, repository and full packaging version. Publish checks the working tree during planning and verifies the description in the candidate Git commit before publication. Partial coverage is allowed. [App parameter description](../../../standards/en/taffish-project-spec.md#app-parameter-description)
 
 ## TOML Subset
 
@@ -143,7 +143,7 @@ image and record digest/platform metadata.
 | `:help-file` | `docs/help.md`. |
 | `:interface-status` | `:missing`, `:template` or `:ready`. |
 | `:interface-profile`, `:interface-revision`, `:interface-sha256` | Profile, description revision and SHA-256 of the original file bytes, when present. |
-| `:interface-entry-coverage`, `:interface-stale-translations`, `:interface-binding-notes` | Entry inventory and compatibility diagnostics. `help-v1` excludes embedded translations, so its stale count is zero. |
+| `:interface-entry-coverage`, `:interface-stale-translations`, `:interface-binding-notes` | Entry coverage and two stable result fields. The stale translation count is `0` and the binding notes are `nil`. |
 | `:target-dir` | target directory. |
 | `:runtime-pipe` | Declared pipeline support. |
 | `:runtime-command-mode` | Declared command mode support. The compiler uses the TAF block and arguments to select the mode. |

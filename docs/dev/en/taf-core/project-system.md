@@ -17,8 +17,8 @@ The project system puts a single `.taf` file into a maintainable application pro
 | `check.lisp` | Check `taffish.toml` and entry files. Hash the original bytes of `docs/interface.cwl` with `han.digest:sha256-octets` when the descriptor is present. |
 | `interface-reader.lisp` | Decode UTF-8 strictly, reject duplicate JSON keys and retain numeric spelling on request. The MCP runner also uses `decode-utf8-octets`. |
 | `interface-metadata.lisp`, `interface-io.lisp` | Check CWL metadata and input/output declarations. |
-| `interface-profile.lisp`, `interface-v1.lisp`, `interface-v1-form.lisp` | Select the profile, check identity and validate the frozen `help-v1` fields, scenarios and complete examples. |
-| `interface-form.lisp`, `interface-form-rules.lisp` | Check older forms under their original rules and provide shared validation of references, predicates and example values. |
+| `interface-profile.lisp`, `interface-v1.lisp`, `interface-v1-form.lisp` | Check identity and validate the frozen `help-v1` fields, scenarios and complete examples. |
+| `interface-form-rules.lisp` | Check objects, type shapes, equality, encoding domains and count bounds. |
 | `interface-bind-values.lisp`, `interface-bind-conditions.lisp`, `interface-bind-plan.lisp`, `interface-bind.lisp` | Assess one invocation and plan supported wrapper arguments without execution. See the [Core API](../api/taf-core-api.md#interface-api). |
 | `compile.lisp` | Compile project TAF. |
 | `build.lisp` | Build distributable artifacts. |

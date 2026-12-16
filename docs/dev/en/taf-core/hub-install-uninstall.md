@@ -58,8 +58,7 @@ The artifact launcher selects the exact version. The unversioned alias selects t
 original `docs/interface.cwl`. The source and frozen copy must agree, and
 the document must pass the shared static checks as `ready`. A template,
 invalid file or unsupported profile is reported and prevents catalog fallback.
-An installed legacy description retains its original profile. Do not reinterpret
-it as [`help-v1`](../../../standards/en/taffish-project-spec.md#app-parameter-description).
+The same checks apply to installed copies. The only supported profile is [`help-v1`](../../../standards/en/taffish-project-spec.md#app-parameter-description).
 
 For a pinned Git source, the regular file in the selected commit must match the installed bytes, even when checkout filters apply. An ignored file absent from that commit cannot qualify as bundled. A confirmed absence allows lookup in the same scope's [local catalog](hub-index-query.md). Without local Git objects, a verified legacy receipt can support this lookup only if both the source and the frozen copy lack the file. The canonical repository,
 app name, complete version including `-rN`, command and verified source commit

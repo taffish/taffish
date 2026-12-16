@@ -48,18 +48,34 @@
       (if (and bytes (plusp (length bytes))
                (eql (length bytes) (gethash "interface_bytes" info))
                (equal (han.digest:sha256-octets bytes) (gethash "interface_sha256" info)))
-          (values bytes info)
+          (values bytes info nil raw)
           (values nil info :damaged)))))
+
+(defun %installed-interface-unsupported-p (info)
+  (let ((profile (and (hash-table-p info) (gethash "profile" info))))
+    (and (stringp profile) (not (%help-profile-p profile))
+         (equal (gethash "schema" info) "taffish.interface-provenance/v1")
+         (equal (gethash "static_check" info) "ready")
+         (%catalog-hex-p (gethash "interface_sha256" info) 64)
+         (typep (gethash "interface_bytes" info) `(integer 1 ,+installed-interface-limit+)))))
 
 (defun %installed-interface-blocked-digest (dir)
   (let ((path (han.path:join-path dir "blocked.json")))
     (when (%catalog-safe-file path t)
       (let* ((marker (%installed-interface-json
                       (%catalog-read-bytes path +catalog-manifest-limit+) "interfaces/blocked.json"))
-             (digest (and (hash-table-p marker) (gethash "provenance_sha256" marker))))
+             (digest (and (hash-table-p marker) (gethash "provenance_sha256" marker)))
+             (text (and digest (gethash "unsupported_provenance" marker))))
         (%catalog-ensure (%catalog-hex-p digest 64)
                          "damaged" "Check interfaces/blocked.json and the installation backup.")
-        digest))))
+        ;; Only the exact, previously pinned receipt can carry a revision
+        ;; across a rebuild. Otherwise retain the digest-only recovery rule.
+        (if (and (stringp text) (equal digest (han.digest:sha256-string text)))
+            (let ((record (handler-case (%catalog-parse text) (%catalog-error () nil))))
+              (if (%installed-interface-unsupported-p record)
+                  (values digest record text)
+                  digest))
+            digest)))))
 
 (defun %installed-interface-orphans-p (dir)
   ;; Ignore only the private, non-published staging directories. Never infer
@@ -82,19 +98,24 @@
   "Return the original bytes and provenance, NIL if absent, or :DAMAGED as
 the third value for missing or mismatched members. The fourth value, when
 present, pins the only provenance that can restore a lost record.
-With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance of a healthy pair."
+With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance of a healthy pair.
+An unsupported record preserved without a document returns :UNSUPPORTED.
+The sixth value is the exact unsupported provenance text for a rebuild, never a document."
   (let* ((dir (han.path:join-path root "interfaces/"))
          (pointer (%installed-interface-pointer (han.path:join-path dir "current.json"))))
     (if pointer
         (let ((digest (gethash "provenance_sha256" pointer)))
-          (multiple-value-bind (bytes info damaged)
+          (multiple-value-bind (bytes info damaged raw)
               (%installed-interface-pair
                (%installed-interface-generation dir (gethash "generation" pointer)) digest)
-            (if (and with-provenance-digest info (not damaged))
-                (values bytes info nil nil digest)
-                (values bytes info damaged (unless info digest)))))
-        (let ((digest (%installed-interface-blocked-digest dir)))
-          (cond (digest (values nil nil :damaged digest))
+            (cond ((and raw (%installed-interface-unsupported-p info))
+                   (values bytes info nil nil digest (%catalog-decode raw)))
+                  ((and with-provenance-digest info (not damaged))
+                   (values bytes info nil nil digest))
+                  (t (values bytes info damaged (unless info digest))))))
+        (multiple-value-bind (digest record text) (%installed-interface-blocked-digest dir)
+          (cond (record (values nil record :unsupported nil nil text))
+                (digest (values nil nil :damaged digest))
                 ((%installed-interface-orphans-p dir)
                  (%catalog-fail "damaged" "Missing interfaces/current.json for existing generations.")))))))
 
@@ -115,7 +136,7 @@ With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance o
     (file-error () :null)
     (stream-error () :null)))
 
-(defun %installed-interface-preserve-block (previous-root root scope)
+(defun %installed-interface-preserve-block (previous-root root scope &optional unsupported-provenance)
   ;; Only current.json publishes a generation. Preserve the old revision
   ;; protection even if the new App itself can be repaired successfully.
   (let ((old (han.path:join-path previous-root "interfaces/"))
@@ -127,8 +148,20 @@ With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance o
           (%catalog-access scope "755" dir)
           (%call-with-catalog-temp-directory
            dir (lambda (stage)
-                 (let ((guard (han.path:join-path stage "blocked.json")))
-                   (%installed-interface-new-json guard (han.json:json-object (cons "provenance_sha256" pin)))
+                 (let ((guard (han.path:join-path stage "blocked.json"))
+                       (marker (han.json:json-object (cons "provenance_sha256" pin))))
+                   (when (and unsupported-provenance
+                              (equal pin (han.digest:sha256-string unsupported-provenance)))
+                     (setf (gethash "unsupported_provenance" marker) unsupported-provenance))
+                   (%installed-interface-new-json guard marker)
+                   ;; Escaping the original receipt as a JSON string can grow
+                   ;; it. Fall back to the pin instead of publishing an
+                   ;; oversized, unreadable marker.
+                   (when (with-open-file (in guard :element-type '(unsigned-byte 8))
+                           (> (file-length in) +catalog-manifest-limit+))
+                     (setf guard (han.path:join-path stage "pin.json"))
+                     (remhash "unsupported_provenance" marker)
+                     (%installed-interface-new-json guard marker))
                    (%catalog-access scope "644" guard)
                    (%catalog-replace guard (han.path:join-path dir "blocked.json"))))))))))
 

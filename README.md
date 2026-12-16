@@ -171,10 +171,17 @@ export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
 export PATH="$HOME/.local/share/taffish/bin:/usr/local/bin:$PATH"
 ```
 
-Check which `taf` your shell uses. Expect `$HOME/.local/bin/taf` for a personal installation or `/usr/local/bin/taf` for a system-wide one. All three commands should report the installed version (`0.13.0` for this release), even offline.
+Check which copies your shell selects. With the default paths, all three commands should come from `$HOME/.local/bin` for a personal installation or `/usr/local/bin` for a system-wide one.
 
 ```sh
 command -v taf
+command -v taffish
+command -v taffish-mcp
+```
+
+If you see an unexpected path or have used more than one build of the same version, [check the files against the installation receipt](install/README.md#check-command-paths-and-the-installation-receipt). Once you have confirmed the paths, check that all three commands report `0.13.0`. This works offline.
+
+```sh
 taf --version
 taffish --version
 taffish-mcp --version
@@ -206,8 +213,8 @@ FastQC prints `FastQC v0.12.1`. The first `--` passes the following option throu
 | --- | --- |
 | TAFFISH itself (`taf`, `taffish`, `taffish-mcp`) | Follow the [upgrade guide](install/README.md#upgrade-and-removal) to pause history writes and check personal app launchers. Then run the new installer with the original scope (`--user` or `--system`) and paths. For an offline upgrade, use `--local` with the new release's signed platform package. |
 | Bundled Skill | Run the core installer with the original scope and paths. To update the Skill without creating new links, repeat `--skill-links none` on each upgrade with standard paths. Custom paths default to `none`. [Skill options](install/README.md#agent-skill) |
-| Local Hub index | Run `taf update` to refresh available apps and versions. When the index advertises an interface catalog, TAFFISH also tries to sync it. A failed catalog update preserves the last verified copy. Installed apps stay unchanged. |
-| App parameter descriptions | New installs use a valid bundled `interface.cwl`. If it is missing, they look for an exact match in the local catalog. Apps can run without it. For an installed version, run `taf install APP VERSION --repair --dry-run` after `taf update`. Omit `--dry-run` to apply. Healthy apps keep their existing build. |
+| Local Hub index | Run `taf update` to refresh available apps and versions. When the index advertises an interface catalog, TAFFISH also tries to sync it. If the sync fails, only a snapshot that still passes verification can be used. Installed apps stay unchanged. |
+| App parameter descriptions | TAFFISH accepts only `help-v1`. New installs prefer a valid bundled `interface.cwl` and consult the local catalog for an exact match only when the file is absent. Apps can run without it. For an installed version, run `taf install APP VERSION --repair --dry-run` after `taf update`. Omit `--dry-run` to apply. Healthy apps keep their existing build. |
 | Installed Hub apps | After refreshing the index, run `taf upgrade` to preview available upgrades. Run `taf upgrade --yes` to apply the plan. |
 
 To preview repairs for every installed version, run `taf install --all-installed --repair`. Add `--yes` to apply the plan.

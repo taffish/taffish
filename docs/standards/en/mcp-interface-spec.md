@@ -147,12 +147,19 @@ In any mode, call `taffish_check_execution` without arguments. `disabled` means 
 2. Select an `entry`, then a `scenario` for examples, rules and expected results
    or a `parameter` for its full definition. Only a declared `#main` can serve
    as the default in `help-v1`. When `explicitEntryRequired=true`, select an
-   entry explicitly. Never infer the first entry. `query` filters entry or parameter
+   entry explicitly. Never infer the first entry. Copy the full returned ID or key
+   into `entry`, `scenario`, `parameter` or `slot`, even if it exceeds 512 characters.
+   Reassemble any fragments before copying the ID. A parameter-only reply omits
+   the scenario. To see where the parameter applies, repeat the entry lookup
+   with the same target, version if supplied, scope and `interfaceSha256`.
+   Omit `parameter` and pagination fields. Pick the relevant `scenarios[].key`
+   and send it as `scenario` together with `parameter`.
+   `query` filters entry or parameter
    lists. `limit` accepts 1–30 and defaults to 10. To continue, repeat the original
    query fields exactly, including `target`, any `slot` and `trail`, and any explicit
    defaults. Leave omitted defaults out. Pass `nextOffset` as `offset` and repeat
    the returned `interfaceSha256` (required for positive offsets).
-   For `help-v1`, also pass `nextCursor` as `cursor` within the same session.
+   Also pass `nextCursor` as `cursor` within the same session.
    Each first request gets a distinct `queryId`. Echo it to check that it matches
    the cursor or omit it. Sending just `cursor` is insufficient.
    If the cursor expires or the query, digest or provenance changes, restart
@@ -166,16 +173,19 @@ In any mode, call `taffish_check_execution` without arguments. `disabled` means 
    The planner checks supported help-v1 bindings and both
    native and scenario conditions. It MUST NOT execute description code,
    infer flags from prose, or silently supply examples. Explicit zero and
-   false values retain their types. A list of visible parameters alone
-   cannot determine required fields. Empty CWL outputs permit other file or
-   stream effects.
+   false values retain their types. Read `inputs` with `inputScope`. An unlisted input
+   is outside a `closed` scenario and unresolved for an `open` one. The `common`
+   list highlights frequent inputs. Check types, defaults and rules to determine
+   what is required. Empty CWL outputs still allow files or streams.
    Inspect `assessment` (under `binding` for a bound preview) for effective
    inputs, exact number tokens, unmet rules, missing resources, conditional
    results and risks. Logical words do not guarantee shell transport. Optional
    `context` fields (`stdin`, `available`, `occupied`, `pendingIndex`, `complete`)
    describe assumptions for a preview only. Even an empty `context` limits
    the call to preview. Omit it when making no assumptions. No tool reads protocol stdin as App
-   input. Legacy descriptions remain separate and cannot authorize execution.
+   input. Only a verified `help-v1` description can supply App bindings.
+   A different profile string returns an unsupported interface on lookup.
+   Planning stops without inferred arguments or a plan ID. Check installation separately.
 4. For saved TAF or project previews choose `kind: "file"` with `path` or
    `kind: "project"` with `startDir`. Declare `args`, `inputs`, `outputs`
    and `stdin` as needed. Stdin refers to an input file. The MCP transport

@@ -9,7 +9,8 @@
 | 我想做什么 | 建议从哪里开始 |
 | --- | --- |
 | 第一次使用 | 先[安装核心命令](../README-CN.md#快速安装)，再[试用带版本的 App](../README-CN.md#首次使用)。 |
-| 校验或升级 | 先[核验平台包](../install/README-CN.md#发布验签)，再[升级核心命令](../install/README-CN.md#升级和移除)。刷新索引与升级已安装的 App 见[更新与升级](../README-CN.md#更新与升级)。 |
+| 校验或升级 | 先[核验平台包](../install/README-CN.md#发布验签)，再[升级核心命令](../install/README-CN.md#升级和移除)。如果安装器拒绝替换命令，请[核对路径和收据](../install/README-CN.md#核对命令路径和安装收据)。 |
+| 更新 Hub 索引或已安装的 App | [刷新索引、修复 App 参数资料或预览 App 升级计划](../README-CN.md#更新与升级)。 |
 | 请 AI 助手查工具或核对结果 | 用 [Reproducible Bioinformatics Skill](dev/zh-CN/taffish-mcp/usage.md#直接使用随包-skill) 查询指定版本的用法、比对结果或整理交接材料。参见[个人和共享 Skill 链接](../install/README-CN.md#agent-skill)。 |
 | 通过 MCP 连接 AI 客户端 | [配置只读连接](dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)，查看已安装 App 的帮助并预览调用。运行符合条件的计划还需单独配置执行环境，并逐项人工批准。 |
 | 封装 Tool 或 Flow | 对照[项目规范](standards/zh-CN/taffish-project-spec.md)练习编写 [help-v1 参数描述](standards/zh-CN/help-v1-examples.md)。开放步骤参数槽前，先核对[参数转发](standards/zh-CN/argument-passing.md)。 |

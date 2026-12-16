@@ -8,7 +8,7 @@ For a combined question, use one line per exact package version and scope. Repor
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
-| Does this snapshot describe the options? | Exact Hub version's `status`, `lookup` or matching guide | `missing` concerns this description. Check publication separately. |
+| Does this snapshot describe the options? | Exact Hub version's `status` and verified `help-v1` lookup | With Markdown alone, [check the original help](hub.md#select-one-release). Only `missing` confirms a description gap. Check publication separately. |
 | Is it installed here? | `taffish_locate_app` or `taf which` with matching `version_id` and launcher evidence | A generic error leaves installation unknown. An explicit not-installed result applies only to that pin and scope. |
 | Can I query the installed options? | `taffish_get_app_interface` for the same pin and scope | `unavailable` with `reason=missing` means the local interface is missing. The launcher may still be installed. |
 
@@ -18,9 +18,9 @@ Check the returned `version_id` or `app.version` against the original ID. On con
 
 ## Resolve the exact interface
 
-1. Call `taffish_get_app_interface` with `target` and the same scope. Resolve multiple matches using the project or receipt. Confirm the returned App and keep the same selectors on follow-ups.
+1. Call `taffish_get_app_interface` with `target` and the same scope. Resolve multiple matches using the project or receipt. Confirm the returned App and keep the same selectors on follow-ups. Require `profile: "help-v1"` on the assembled response before using its fields for planning. For an unknown profile, stop typed planning and consult same-version help.
 2. When coming from the [Hub](hub.md), compare the installed origin and launcher where available. Match local `commit` to `source_commit`, then `profile`, `revision` and local `interfaceSha256` to the public `sha256`. Even the same source commit can have another description. Report missing or conflicting evidence. Keep local facts separate and drop public assumptions before planning.
-3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256`. Never construct local identifiers, digests or approval state from web pages.
+3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256`. To check a parameter against a use, select `scenarios[].key` from the entry response and send it as `scenario` with `parameter`. Never construct local identifiers, digests or approval state from web pages.
 4. Check `reason`. For `inspection-failed`, report which check is blocked and preserve any independent launcher evidence. Ask for a permitted check on the intended host. Never infer absence or damage from a probe failure. For missing descriptions try `taffish_summarize_app_usage` or pinned public help, checking truncation and version. Stop on unresolved identity. Do not refresh or repair during lookup.
 
 For a usage summary, check `main_analysis.status` even when `ok` is true. Only `complete` confirms successful static analysis. With `unavailable` or `error`, keep the help and verified metadata, describe the gap and leave arguments or Flow details unknown.
@@ -31,7 +31,7 @@ When [investigating conflicting reports](reproducibility.md#review-taffish-behav
 
 Start with the overview. On follow-ups prefer a focused `query`, entry or parameter over a large listing. The default list limit is 10, maximum 30. For a small list, a fresh query with a larger limit may suffice.
 
-For `help-v1` pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Return `nextOffset` as `offset`, `nextCursor` as `cursor`, and the matching `interfaceSha256` and `queryId`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
+For pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Return `nextOffset` as `offset`, `nextCursor` as `cursor`, and the matching `interfaceSha256` and `queryId`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
 
 After EOF, an expired cursor or changed evidence, discard `queryId`, `cursor` and `offset`. Start a fresh, narrower query. If the host cannot keep the connection or verify a split response, use matching release help and report the limitation. Never claim full coverage from a partial page.
 

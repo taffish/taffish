@@ -71,7 +71,7 @@ notes:
 - `[runtime].pipe` 和 `[runtime].command_mode` 是布尔值。
 - `docs/help.md` 存在。
 - 本地 `taf check` 允许缺少 `docs/interface.cwl` 或使用合法模板。文件存在时须通过所支持 profile 和项目身份的静态检查。
-- 新建或迁移的描述使用英文 `help-v1`。检查每个输入的五段说明，每个入口至少有一个基础用法，每个基础用法至少有一个完整示例。按对应版本复核 stdin、结果去向及潜在写入，记录覆盖缺口与核验依据。
+- 所有描述均使用英文 `help-v1`。检查每个输入的五段说明，每个入口至少有一个基础用法，每个基础用法至少有一个完整示例。按对应版本复核 stdin、结果去向及潜在写入，记录覆盖缺口与核验依据。
 - 主 `.taf` 文件可以被解析。
 - 如果存在 `[container].dockerfile`，路径必须在项目内且文件存在。
 - 如果存在 `[container].image`，image tag 必须等于 `<version>-r<release>`。

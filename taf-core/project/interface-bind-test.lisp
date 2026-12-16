@@ -1,12 +1,21 @@
 (in-package :han.test)
 
+(defun %iv-test-document ()
+  (han.json:read-json-file
+   (asdf:system-relative-pathname :taffish.dev "test/taf-project/interface-v1.cwl")))
+
+(defun %iv-test-scene (doc)
+  (aref (gethash "scenarios" (gethash "taffish:form" doc)) 0))
+
 (defun %invocation-test-document (&optional parameter)
-  (let ((doc (han.json:read-json-file
-              (asdf:system-relative-pathname :taffish.dev "test/taf-project/interface-ready.cwl"))))
+  (let ((doc (%iv-test-document)))
     (when parameter
       (let* ((extra (han.json:parse-json parameter))
+             (scene (%iv-test-scene doc))
+             (ref (han.json:json-object (cons "input" (gethash "id" extra))))
              (binding (gethash "inputBinding" extra)))
-        (setf (gethash "inputs" doc) (concatenate 'vector (gethash "inputs" doc) (vector extra)))
+        (setf (gethash "inputs" doc) (concatenate 'vector (gethash "inputs" doc) (vector extra))
+              (gethash "inputs" scene) (concatenate 'vector (gethash "inputs" scene) (vector ref)))
         (when (and binding (gethash "valueFrom" binding))
           (setf (gethash "requirements" doc)
                 (vector (han.json:json-object
@@ -41,8 +50,7 @@
       (%invocation-test-blocked (%invocation-test-plan d value) "invalid"))
     (%invocation-test-blocked (%invocation-test-plan d "{}" "not-here") "invalid")
     (%invocation-test-blocked (%invocation-test-plan d "{}" "#main" "missing") "invalid")
-    (setf (gethash "taffish:profile" d) "help-v1-draft4")
-    (%invocation-test-blocked (%invocation-test-plan d "{}") "unsupported")))
+    (%invocation-test-blocked (%invocation-test-plan d "{}" "" "") "needs_input")))
 
 (deftest test-interface-plan-scene-and-native-rules ()
   (let* ((d (%invocation-test-document))
@@ -51,7 +59,7 @@
                 "{\"key\":\"limit\",\"doc\":\"Choose at most two.\",\"severity\":\"error\",
                   \"when\":{\"op\":\"supplied\",\"ref\":{\"input\":\"quiet\"}},
                   \"assert\":{\"op\":\"le\",\"ref\":{\"input\":\"sample_count\"},\"value\":2},
-                  \"evidence\":[\"test\"]}")))
+                  \"evidence\":[\"fixture\"]}")))
     (setf (gethash "rules" scene) (vector rule))
     (check-equal "ready" (getf (%invocation-test-plan d "{\"sample_count\":3}") :status))
     (%invocation-test-blocked (%invocation-test-plan d "{\"sample_count\":3,\"quiet\":false}") "invalid")
@@ -85,8 +93,9 @@
          (p (%invocation-test-plan d "{\"src\":{\"class\":\"File\",\"path\":\"文件 A.txt\"}}")))
     (check-equal '("taf-contract-demo" "--count" "1" "'文件 A.txt'") (coerce (getf p :argv) 'list))
     (check-equal '("文件 A.txt") (coerce (getf p :input-paths) 'list))
-    (dolist (raw '("{\"src\":{\"class\":\"File\",\"location\":\"path\"}}"
-                   "{\"src\":{\"class\":\"File\",\"path\":\"-option\"}}"
+    (%invocation-test-blocked
+     (%invocation-test-plan d "{\"src\":{\"class\":\"File\",\"location\":\"path\"}}") "needs_resource")
+    (dolist (raw '("{\"src\":{\"class\":\"File\",\"path\":\"-option\"}}"
                    "{\"src\":{\"class\":\"File\",\"path\":\"a\\nb\"}}"))
       (%invocation-test-blocked (%invocation-test-plan d raw) "unsupported"))
     (setf (gethash "baseCommand" d) #("taf-contract-demo" "static|fragment"))
@@ -103,7 +112,7 @@
          (stream (aref (gethash "results" form) 0))
          (file (han.json:parse-json
                 "{\"key\":\"table\",\"kind\":\"file\",\"quantity\":\"one\",\"label\":\"table\",
-                  \"doc\":\"May truncate\",\"pathFrom\":{\"input\":\"out\"},\"evidence\":[\"test\"]}")))
+                  \"doc\":\"May truncate\",\"pathFrom\":{\"input\":\"out\"},\"evidence\":[\"fixture\"]}")))
     (setf (gethash "when" file) to-file
           (gethash "when" stream) (han.json:json-object (cons "op" "not") (cons "arg" to-file))
           (gethash "results" form) (vector stream file)
@@ -148,8 +157,11 @@
             (gethash "when" card) (han.json:parse-json
                                     "{\"op\":\"gt\",\"ref\":{\"input\":\"threshold\"},\"value\":0}"))
       (preview "{}")
-      (check-equal "unknown" (gethash "condition"
-                                      (aref (getf (%invocation-test-plan d "{}") :results) 0))))))
+      (let* ((plan (%invocation-test-plan d "{}"))
+             (report (getf plan :assessment)))
+        (check-equal 0 (length (getf plan :results)))
+        (check-equal "withheld" (gethash "prediction" report))
+        (check-true (gethash "unknown" (gethash "text" (gethash "resultStates" report))))))))
 
 (deftest test-interface-plan-unbound-and-unknown-emission ()
   (let* ((d (%invocation-test-document "{\"id\":\"extra\",\"type\":\"string?\"}"))
@@ -160,7 +172,7 @@
           (vector (han.json:parse-json
                    "{\"key\":\"not-emitted\",\"doc\":\"No flag.\",\"severity\":\"error\",
                      \"assert\":{\"op\":\"not\",\"arg\":{\"op\":\"emitted\",\"ref\":{\"input\":\"extra\"}}},
-                     \"evidence\":[\"test\"]}")))
+                     \"evidence\":[\"fixture\"]}")))
     (%invocation-test-blocked (%invocation-test-plan d "{\"extra\":\"value\"}") "unsupported")))
 
 (deftest test-interface-plan-limits-and-literal-positions ()
@@ -168,14 +180,21 @@
              "{\"id\":\"nums\",\"type\":\"int[]?\",\"inputBinding\":
               {\"position\":-2,\"prefix\":\"--n=\",\"separate\":false,\"itemSeparator\":\",\"}}"))
          (values (han.json:json-object (cons "nums" #(3 7)))))
-    (check-equal '("taf-contract-demo" "--n=3,7" "--count" "1")
-                 (coerce (getf (%invocation-test-plan d values) :argv) 'list))
+    ;; Logical words can be joined, but this wrapper transport is narrower.
+    (let ((plan (%invocation-test-plan d values)))
+      (%invocation-test-blocked plan "unsupported")
+      (check-equal '("taf-contract-demo" "--n=3,7" "--count" "1")
+                   (coerce (gethash "words" (getf plan :assessment)) 'list)))
     (setf (gethash "nums" values) (make-array 4097 :initial-element 1))
-    (%invocation-test-blocked (%invocation-test-plan d values) "unsupported")
+    (let ((plan (%invocation-test-plan d values)))
+      (%invocation-test-blocked plan "unsupported")
+      (check-false (gethash "fullWords" (getf plan :assessment))))
     (setf (gethash "nums" values) #(1 2 3)
           (gethash "itemSeparator" (gethash "inputBinding" (aref (gethash "inputs" d) 2)))
           (make-string 17000 :initial-element #\,))
-    (%invocation-test-blocked (%invocation-test-plan d values) "unsupported")))
+    (let ((plan (%invocation-test-plan d values)))
+      (%invocation-test-blocked plan "unsupported")
+      (check-false (gethash "fullWords" (getf plan :assessment))))))
 
 (deftest test-interface-plan-missing-file-vs-empty-array ()
   (let* ((d (%invocation-test-document
@@ -188,11 +207,13 @@
           (vector (han.json:parse-json
                    "{\"key\":\"files\",\"doc\":\"At least one file.\",\"severity\":\"error\",
                      \"assert\":{\"op\":\"count\",\"ref\":{\"input\":\"files\"},\"min\":1},
-                     \"evidence\":[\"test\"]}"))
+                     \"evidence\":[\"fixture\"]}"))
           (gethash "common" scene) #()
-          (gethash "inputs" scene) (han.json:parse-json "[{\"input\":\"files\"}]")
           (gethash "values" example)
           (han.json:parse-json "[{\"ref\":{\"input\":\"files\"},\"value\":[\"data.txt\"]}]"))
+    ;; The default is an empty array, which fails the hard count rule.
+    (%invocation-test-blocked (%invocation-test-plan d "{}") "invalid")
+    (remhash "default" (aref (gethash "inputs" d) 2))
     (%invocation-test-blocked (%invocation-test-plan d "{}") "needs_input")
     (%invocation-test-blocked (%invocation-test-plan d "{\"files\":[]}") "invalid")
     (%invocation-test-blocked (%invocation-test-plan d "{\"files\":[\"-\"]}") "unsupported")
@@ -209,24 +230,17 @@
           (gethash "stdin" (gethash "context" example))
           (han.json:parse-json "{\"provided\":true,\"sourceHint\":\"upstream\"}"))
     (let ((p (%invocation-test-plan d "{}")))
-      (%invocation-test-blocked p "unsupported")
-      (check-equal "stream_context" (gethash "code" (aref (getf p :diagnostics) 0))))))
+      (%invocation-test-blocked p "needs_resource")
+      (check-true (gethash "streamMissing" (getf p :assessment)))
+      (check-equal "stdin" (gethash "field" (aref (getf p :diagnostics) 0))))))
 
-;;;; Frozen help-v1. Test the transport gate with the full contract fixture.
-;;;; Other cases exercise independent layers using already located data.
-
-(defun %iv-test-document ()
-  (han.json:read-json-file
-   (asdf:system-relative-pathname :taffish.dev "test/taf-project/interface-v1.cwl")))
+;;;; These cases exercise the logical evaluator independently of wrapper transport.
 
 (defun %iv-test-assess (raw &key (doc (%iv-test-document)) context)
   (taf.core:with-interface-number-tokens
     (taf.core:evaluate-interface-invocation doc "main" "count"
                                              (taf.core:parse-unique-json raw)
                                              (when context (han.json:parse-json context)))))
-
-(defun %iv-test-scene (doc)
-  (aref (gethash "scenarios" (gethash "taffish:form" doc)) 0))
 
 (defun %iv-test-one (input &optional rule)
   (let* ((doc (%iv-test-document))
@@ -474,16 +488,70 @@
     (check-equal "unsupported" (gethash "binding" a))
     (check-false (gethash "fullWords" a))))
 
-(deftest test-interface-unsupported-profile-diagnostic ()
-  (handler-case
-      (progn
-        (taf.core::%check-interface-document
-         (han.json:json-object (cons "taffish:profile" "help-future")) nil)
-        (check-true nil))
-    (taf.core::%interface-problem (c)
-      (check-true (typep c 'simple-error))
-      (check-equal "unsupported" (taf.core::%interface-issue-name c))
-      (check-equal "/taffish:profile" (taf.core::%interface-issue-location c)))))
+(deftest test-interface-v1-unicode-whitespace ()
+  ;; All 25 White_Space scalars, including whitespace inside a prefix.
+  (let* ((doc (%iv-test-document))
+         (project '(:name "contract-demo" :command-name "taf-contract-demo"
+                    :version "0.1.0" :release 1 :repository-url "https://github.com/taffish/contract-demo"))
+         (binding (gethash "inputBinding" (aref (gethash "inputs" doc) 0))))
+    (dolist (code '(9 10 11 12 13 32 133 160 5760 8192 8193 8194 8195 8196 8197
+                    8198 8199 8200 8201 8202 8232 8233 8239 8287 12288))
+      (let ((space (string (han.host:unicode-scalar-char code))))
+        (setf (gethash "taffish:entryBasis" doc) space
+              (gethash "prefix" binding) "--count")
+        (handler-case (progn (taf.core::%check-interface-document doc project)
+                             (error "Accepted whitespace U+~4,'0X as an entry basis" code))
+          (taf.core::%interface-problem (c)
+            (check-equal "invalid" (taf.core::%interface-issue-name c))
+            (check-equal "/taffish:entryBasis" (taf.core::%interface-issue-location c))))
+        (setf (gethash "taffish:entryBasis" doc) "One entry."
+              (gethash "prefix" binding) (concatenate 'string "--co" space "unt"))
+        (let ((report (%iv-test-assess "{}" :doc doc)))
+          (check-equal "unsupported" (gethash "binding" report))
+          (check-false (gethash "fullWords" report))
+          (check-equal :null (gethash "words" report)))
+        (%invocation-test-blocked (%invocation-test-plan doc "{}") "unsupported"))))
+  ;; A literal argument or mapped filename must never be trimmed as prose.
+  (let* ((doc (%iv-test-one "{\"id\":\"f\",\"type\":\"File\",\"inputBinding\":{}}"))
+         (report (%iv-test-assess "{\"f\":{\"class\":\"File\",\"path\":\"\\u3000\"}}" :doc doc))
+         (filename (string (han.host:unicode-scalar-char #x3000))))
+    (check-equal (list "taf-contract-demo" filename) (coerce (gethash "words" report) 'list))
+    (check-equal (list filename) (coerce (gethash "inputPaths" report) 'list))))
+
+(deftest test-interface-profile-gates-check-and-both-apis ()
+  (dolist (profile (list "help-v1-draft2" "help-v1-draft3" "help-v1-draft4" "help-v1-draft5"
+                         "help-v2" "HELP-V1" " help-v1" "help-v1 " "help-v1+" "xhelp-v1" ""
+                         :absent :null #() (han.json:make-json-object) 1 t nil))
+    (let ((doc (%iv-test-document))
+          (expected (if (stringp profile) "unsupported" "invalid")))
+      (if (eq profile :absent)
+          (remhash "taffish:profile" doc)
+          (setf (gethash "taffish:profile" doc) profile))
+      (dolist (state '("ready" "template"))
+        (setf (gethash "taffish:status" doc) state)
+        (handler-case (progn (taf.core::%check-interface-document doc nil) (check-true nil))
+          (taf.core::%interface-problem (c)
+            (check-true (typep c 'simple-error))
+            (check-equal expected (taf.core::%interface-issue-name c))
+            (check-equal "/taffish:profile" (taf.core::%interface-issue-location c))))
+        (dolist (entry '("main" ""))
+          (let ((plan (%invocation-test-plan doc "{}" entry (if (equal entry "") "" "count"))))
+            (%invocation-test-blocked plan expected)
+            (check-equal "profile" (gethash "code" (aref (getf plan :diagnostics) 0)))
+            (check-equal "/taffish:profile" (gethash "field" (aref (getf plan :diagnostics) 0)))
+            (check-false (getf plan :assessment))
+            (dolist (key '(:results :input-paths :output-paths :emitted))
+              (check-equal 0 (length (getf plan key)))))
+          (check-error (error)
+            (taf.core:evaluate-interface-invocation doc entry "count" (han.json:make-json-object))))))))
+
+(deftest test-interface-plan-requires-formal-identity ()
+  (let* ((doc (%iv-test-document))
+         (app (gethash "taffish:app" doc)))
+    (setf (gethash "name" app) (gethash "appName" app))
+    (remhash "appName" app)
+    (%invocation-test-blocked (%invocation-test-plan doc "{}") "invalid")
+    (check-error (error) (%iv-test-assess "{}" :doc doc))))
 
 (deftest test-interface-plan-v1-unmapped-resources ()
   (dolist (kind '("File" "Directory"))

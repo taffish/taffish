@@ -105,7 +105,11 @@
    引用安装来源提交前先核对 `trust.source_commit_verified`。若 `main_analysis.status`
    不是 `complete`，先看原因。此时即使参数列表为空，也不能推断没有必填输入。
 
-   描述较长时按[分页规则](README.md#已安装-app-的-interface)继续查询。仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
+   描述较长时，按[分页与分片规则](../../../standards/zh-CN/mcp-interface-spec.md#已安装的-interface-和调用计划)继续查询，
+   直到 `nextCursor` 为 `null`。如果一页分多片返回，先按顺序拼接该页的所有分片，
+   用拼接后的 UTF-8 字节核对 `frameSha256`，再解析这一页。
+
+   仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
 
 2. **一次性脚本**。通过 `taffish_get_help` 查询 `reference` 目录，再按需查 `language`、`arguments`、`shell`。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
 3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时使用独立的 `execute` 连接，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。

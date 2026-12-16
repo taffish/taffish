@@ -204,6 +204,8 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 2. 在已核实的 `help-v1` 描述里选择入口 ID 和用法键。`values` 为以输入 ID 为键的 JSON 对象。判定器返回 JSON 对象，包含有效输入、规则结论、已知的逻辑命令词、风险、缺口及诊断。交互或流信息缺失时，计划可能受限。
 3. 用规划器获取封装命令参数。检查返回 plist 中的 `:status`、`:diagnostics`、`:assessment` 及可能存在的 `:collection-restriction`。参数计划就绪不授予执行权限，规划过程不运行命令。
 
+两个调用均要求事先通过校验的 `ready` 描述。遇到未知 profile 字符串，判定器报错，规划器返回 `:status "unsupported"` 和空 `:argv`。缺少 profile 或其值不是字符串时，规划器返回 `:status "invalid"`。两者均不能代替整份文件的校验。
+
 数值的原始写法影响判断时，在 `taf.core:with-interface-number-tokens` 中读取描述、输入并完成判定。用 `taf.core:parse-unique-json` 读取输入对象。`taf.core:interface-number-lexemes` 和 `taf.core:interface-default-lexemes` 可取回本次读取记录的数值原文。不能根据已舍入的数值反推原文。
 
 ### `taf.core:flow-step-help`

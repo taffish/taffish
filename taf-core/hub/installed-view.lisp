@@ -80,33 +80,6 @@
                      "path" "Main file outside the frozen snapshot.")
     (%catalog-native-name path)))
 
-(defun %view-document (project bytes info frozen)
-  (%catalog-ensure (%hub-interface-previous-p info project)
-                   "identity" "Interface provenance and installation disagree.")
-  (if (equal "bundled" (gethash "source" info))
-      (%catalog-ensure (and (equal "docs/interface.cwl" (gethash "snapshot_path" info))
-                            (%catalog-safe-file frozen)
-                            (equalp bytes (%catalog-read-bytes frozen +installed-interface-limit+)))
-                       "snapshot" "Bundled interface differs from frozen source.")
-      (let ((catalog (gethash "catalog" info)))
-        (%catalog-ensure
-         (and (getf project :commit) (hash-table-p catalog)
-              (equal "approved" (gethash "approval" catalog))
-              (%catalog-generation-p (gethash "generation" catalog))
-              (every (lambda (k) (%catalog-hex-p (gethash k catalog) 64))
-                     '("manifest_sha256" "archive_sha256" "review_sha256")))
-         "catalog" "Missing approved catalog provenance.")))
-  (let* ((*interface-member-order* (make-hash-table :test 'eq))
-         (document (%parse-interface-json (%interface-decode-utf8 bytes))))
-    (%catalog-ensure
-     (and (eq :ready (%check-interface-document document project))
-          (equal "ready" (gethash "static_check" info))
-          (equal (gethash "profile" info) (gethash "taffish:profile" document))
-          (eql (gethash "description_revision" info) (gethash "taffish:revision" document))
-          (equal (gethash "entry_coverage" info) (gethash "taffish:entryCoverage" document)))
-     "receipt" "The interface does not agree with its provenance.")
-    document))
-
 (defun %view-read-installation (entry scope)
   (let* ((path (getf entry :metadata-file))
          (receipt (%catalog-bounded-json path +catalog-manifest-limit+))
@@ -122,6 +95,10 @@
       (multiple-value-bind (bytes info damaged recovery provenance)
           (%hub-interface-read (getf entry :install-root) :with-provenance-digest t)
         (declare (ignore recovery))
+        (when (eq damaged :unsupported)
+          (%catalog-ensure (%hub-interface-previous-p info project)
+                           "identity" "Interface provenance and installation disagree.")
+          (%interface-unsupported "/taffish:profile" "~A" (%hub-message "interface.unsupported")))
         (when damaged (%catalog-fail "damaged" "Incomplete interface generation."))
         (unless bytes
           (return-from %view-read-installation
@@ -134,7 +111,7 @@
                                  "template" "not-adopted"))
                             ((getf project :private-p) "private")
                             (t "missing")))))
-        (list :status :ready :document (%view-document project bytes info frozen)
+        (list :status :ready :document (%hub-interface-document project bytes info frozen)
               :provenance-sha256 provenance
               :review (if (equal "catalog" (gethash "source" info)) "approved" "not-attested")
               :source (gethash "source" info) :sha256 (gethash "interface_sha256" info)

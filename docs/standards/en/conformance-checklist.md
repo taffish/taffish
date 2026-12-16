@@ -74,7 +74,7 @@ notes:
 - `[runtime].pipe` and `[runtime].command_mode` are booleans.
 - `docs/help.md` exists.
 - For local `taf check`, a missing `docs/interface.cwl` or a valid template is allowed. A present description must pass static checks for the supported profile and project identity.
-- New or migrated descriptions use English `help-v1`. Check the five input sections, at least one basic usage per entry and at least one complete example per basic usage. Review stdin, result destinations and potential writes against the actual release. Record coverage gaps and the evidence for those checks.
+- Every description uses English `help-v1`. Check the five input sections, at least one basic usage per entry and at least one complete example per basic usage. Review stdin, result destinations and potential writes against the actual release. Record coverage gaps and the evidence for those checks.
 - The main `.taf` file can be parsed.
 - If `[container].dockerfile` exists, the path stays inside the project and the file exists.
 - If `[container].image` exists, its image tag equals `<version>-r<release>`.

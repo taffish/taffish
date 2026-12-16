@@ -45,7 +45,6 @@ taf-core
   project/interface-metadata
   project/interface-io
   project/interface-form-rules
-  project/interface-form
   project/interface-bind-values
   project/interface-bind-conditions
   project/interface-bind-plan

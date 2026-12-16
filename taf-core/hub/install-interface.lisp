@@ -248,6 +248,33 @@
               (loop for key in '("repository" "app" "version_id" "command" "source_commit")
                     collect (%hub-json-string info key)))))
 
+(defun %hub-interface-document (project bytes info frozen)
+  (%catalog-ensure (%hub-interface-previous-p info project)
+                   "identity" "Interface provenance and installation disagree.")
+  (if (equal "bundled" (gethash "source" info))
+      (%catalog-ensure (and (equal "docs/interface.cwl" (gethash "snapshot_path" info))
+                            (%catalog-safe-file frozen)
+                            (equalp bytes (%catalog-read-bytes frozen +installed-interface-limit+)))
+                       "snapshot" "Bundled interface differs from frozen source.")
+      (let ((catalog (gethash "catalog" info)))
+        (%catalog-ensure
+         (and (getf project :commit) (hash-table-p catalog)
+              (equal "approved" (gethash "approval" catalog))
+              (%catalog-generation-p (gethash "generation" catalog))
+              (every (lambda (k) (%catalog-hex-p (gethash k catalog) 64))
+                     '("manifest_sha256" "archive_sha256" "review_sha256")))
+         "catalog" "Missing approved catalog provenance.")))
+  (let* ((*interface-member-order* (make-hash-table :test 'eq))
+         (document (%parse-interface-json (%interface-decode-utf8 bytes))))
+    (%catalog-ensure
+     (and (eq :ready (%check-interface-document document project))
+          (equal "ready" (gethash "static_check" info))
+          (equal (gethash "profile" info) (gethash "taffish:profile" document))
+          (eql (gethash "description_revision" info) (gethash "taffish:revision" document))
+          (equal (gethash "entry_coverage" info) (gethash "taffish:entryCoverage" document)))
+     "receipt" "The interface does not agree with its provenance.")
+    document))
+
 (defun %hub-interface-action (old candidate intact &optional pinned-digest)
   "A bundled definition wins. Catalog revision order applies per exact identity."
   (cond
@@ -263,7 +290,8 @@
      :downgrade)
     ((> (gethash "description_revision" candidate) (gethash "description_revision" old))
      :adopt)
-    ((not (equal (gethash "interface_sha256" old) (gethash "interface_sha256" candidate)))
+    ((or (not (equal (gethash "interface_sha256" old) (gethash "interface_sha256" candidate)))
+         (not (equal (gethash "profile" old) (gethash "profile" candidate))))
      :conflict)
     (intact :keep)
     (t :adopt)))
@@ -272,22 +300,21 @@
   (list :status status :source (gethash "source" info)
         :revision (gethash "description_revision" info)))
 
-(defun %hub-interface-retain (result previous-root project bytes info report dry-run-p)
-  ;; A real App rebuild swaps the entire root. Revalidate a matching stored
-  ;; catalog copy and carry it into the stage even if the shared ZIP is gone.
-  (when (and bytes previous-root (not dry-run-p))
-    (let ((summary (%hub-interface-summary project bytes)))
-      (%catalog-ensure
-       (and (getf project :commit)
-            (equal (gethash "source" info) "catalog")
-            (equal (getf summary :interface-profile) (gethash "profile" info))
-            (eql (getf summary :interface-revision) (gethash "description_revision" info)))
-       "receipt" "Stored description does not match its provenance.")
-      (%hub-interface-write (getf result :install-root) (getf result :scope) bytes info)))
-  (cond
-    ((not bytes) report)
-    ((eq (getf report :status) :invalid) (append report (list :retained-p t)))
-    (t (%hub-interface-report (if previous-root :retained :current) info))))
+(defun %hub-interface-retain (result previous-root project snapshot bytes info report dry-run-p)
+  ;; A digest match alone does not attest the current protocol. Check the
+  ;; same frozen source, review and document as a query, including previews.
+  (unless bytes (return-from %hub-interface-retain report))
+  (when previous-root
+    (%catalog-ensure (equal (gethash "source" info) "catalog")
+                     "receipt" "Only a verified catalog copy can be carried over."))
+  (handler-case
+      (%hub-interface-document project bytes info (han.path:join-path snapshot "docs/interface.cwl"))
+    (simple-error (e) (%catalog-fail "cwl" "~A" e)))
+  (when (and previous-root (not dry-run-p))
+    (%hub-interface-write (getf result :install-root) (getf result :scope) bytes info))
+  (if (eq (getf report :status) :invalid)
+      (append report (list :retained-p t))
+      (%hub-interface-report (if previous-root :retained :current) info)))
 
 (defun %hub-interface-snapshot (result)
   (han.path:join-path (getf result :source-dir) "target/"
@@ -308,16 +335,27 @@
                                          +catalog-manifest-limit+))
          (snapshot (%hub-interface-snapshot result))
          (project (%hub-interface-project result receipt snapshot)))
-    (multiple-value-bind (old-bytes old damaged pinned) (%hub-interface-read (or previous-root root))
+    (multiple-value-bind (old-bytes old damage pinned digest unsupported)
+        (%hub-interface-read (or previous-root root))
+      (declare (ignore digest))
       (when (and old (not (%hub-interface-previous-p old project)))
         (%catalog-fail "identity" "Stored provenance does not match this installation."))
       (multiple-value-bind (bytes info)
           (%hub-interface-guard (lambda () (%hub-interface-select project result snapshot)))
         (flet ((retain (reason)
-                 (%hub-interface-retain result previous-root project old-bytes old reason dry-run-p)))
+                 (if unsupported
+                     ;; Keep revision diagnostics, never publish or report the
+                     ;; unsupported document as current, even in a dry run.
+                     (values (if (eq (getf reason :status) :invalid)
+                                 reason
+                                 (list :status :invalid :reason "unsupported"
+                                       :detail (%hub-message "interface.unsupported")))
+                             unsupported)
+                     (%hub-interface-retain result previous-root project snapshot
+                                            old-bytes old reason dry-run-p))))
           (cond
             ((null info)
-             (retain (if (and damaged (eq (getf bytes :status) :unavailable))
+             (retain (if (and (eq damage :damaged) (eq (getf bytes :status) :unavailable))
                          (%hub-interface-failure "damaged") bytes)))
             (t
              (case (%hub-interface-action old info old-bytes pinned)
@@ -337,13 +375,13 @@
 (defun %hub-post-install (result &key dry-run-p previous-root)
   "Shared post-install checks. The caller verifies the App and owns the write
 lock unless this is a read-only preview. No App or network operations here."
-  (let ((report (%hub-interface-guard
-                 (lambda () (%hub-ensure-interface result dry-run-p previous-root)))))
+  (multiple-value-bind (report unsupported)
+      (%hub-interface-guard (lambda () (%hub-ensure-interface result dry-run-p previous-root)))
     (if (and previous-root (not dry-run-p) (eq (getf report :status) :invalid))
         (%hub-interface-guard
          (lambda ()
            (%installed-interface-preserve-block previous-root (getf result :install-root)
-                                                (getf result :scope))
+                                                (getf result :scope) unsupported)
            report))
         report)))
 

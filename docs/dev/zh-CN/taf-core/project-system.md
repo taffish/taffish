@@ -17,8 +17,8 @@
 | `check.lisp` | 检查 `taffish.toml` 和入口文件。存在 `docs/interface.cwl` 时，使用 `han.digest:sha256-octets` 计算原始字节的摘要。 |
 | `interface-reader.lisp` | 严格解码 UTF-8，拒绝重复的 JSON 键，按需保留数值原文。MCP 执行器也使用 `decode-utf8-octets`。 |
 | `interface-metadata.lisp`、`interface-io.lisp` | 检查 CWL 元数据和输入输出声明。 |
-| `interface-profile.lisp`、`interface-v1.lisp`、`interface-v1-form.lisp` | 选择 profile，核实身份，检查已冻结的 `help-v1` 字段、用法和完整示例。 |
-| `interface-form.lisp`、`interface-form-rules.lisp` | 按原规则检查旧表单，提供共用的引用、条件表达式和示例值校验。 |
+| `interface-profile.lisp`、`interface-v1.lisp`、`interface-v1-form.lisp` | 核实身份，检查已冻结的 `help-v1` 字段、用法和完整示例。 |
+| `interface-form-rules.lisp` | 检查对象、类型结构、相等性、编码值域和计数边界。 |
 | `interface-bind-values.lisp`、`interface-bind-conditions.lisp`、`interface-bind-plan.lisp`、`interface-bind.lisp` | 判定一次调用，规划可支持的封装命令参数，不执行。见 [Core API](../api/taf-core-api.md#interface-api)。 |
 | `compile.lisp` | 编译项目 TAF。 |
 | `build.lisp` | 构建可分发产物。 |

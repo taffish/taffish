@@ -133,13 +133,11 @@
           (gethash "issues" result) (coerce (nreverse issues) 'vector))
     (%action-result result)))
 
-(defun %app-preview-context (args doc values process)
+(defun %app-preview-context (args values process)
   ;; Environment assumptions can illustrate constraints, never authorize,
   ;; map a real resource or supply the spelling of a number.
   (let ((input (gethash "context" args)) (ctx (%json-object)))
     (when input
-      (unless (equal "help-v1" (gethash "taffish:profile" doc))
-        (error "Preview assumptions require help-v1."))
       (maphash
        (lambda (key value)
          (unless
@@ -157,11 +155,10 @@
            (error "Invalid preview assumption: ~A" key))
          (setf (gethash key ctx) value))
        input))
-    (when (equal "help-v1" (gethash "taffish:profile" doc))
-      (setf (gethash "lexemes" ctx)
-            (or *replay-number-tokens* (taf.core:interface-number-lexemes values))
-            (gethash "defaultLexemes" ctx)
-            (taf.core:interface-default-lexemes process)))
+    (setf (gethash "lexemes" ctx)
+          (or *replay-number-tokens* (taf.core:interface-number-lexemes values))
+          (gethash "defaultLexemes" ctx)
+          (taf.core:interface-default-lexemes process))
     ctx))
 
 (defun %prepare-app (args limits)
@@ -177,16 +174,14 @@
     (unless (and (equal ref (getf view :artifact))
                  (equal (getf view :sha256) (gethash "interfaceSha256" args)))
       (error "App identity or interface changed. Query the installed version again."))
-    (let* ((doc (getf view :document))
+    (let* ((doc (%interface-document view))
            (values (gethash "values" args (%json-object)))
-           (process (when (equal "help-v1" (gethash "taffish:profile" doc))
-                      (%interface-selection (gethash "$graph" doc (vector doc)) args t)))
-           ;; Freeze the same entry ID used for binding, including an
-           ;; implicit #main. Legacy previews retain the caller's selector.
-           (entry (if process (gethash "id" process) (gethash "entry" args)))
+           (process (%interface-selection (gethash "$graph" doc (vector doc)) args))
+           ;; Freeze the same entry ID used for binding, including an implicit #main.
+           (entry (and process (gethash "id" process)))
            (binding (taf.core:plan-interface-invocation
                      doc entry
-                     (gethash "scenario" args) values (%app-preview-context args doc values process)))
+                     (gethash "scenario" args) values (%app-preview-context args values process)))
            (argv (getf binding :argv)))
       (unless (equal (getf binding :status) "ready")
         (let ((response (%mcp-json-value binding)))
@@ -212,9 +207,6 @@
                    (progn
                      (when (gethash "context" args)
                        (error "Assumed resources are for preview only. Omit context when no assumptions are needed."))
-                     (when (and (%mcp-execution-enabled-p)
-                                (not (equal (getf view :profile) "help-v1")))
-                       (error "Legacy App descriptions support preview only."))
                      (when (getf binding :collection-restriction)
                        (error "~A" (getf binding :collection-restriction)))
                      (taf.core:compile-isolated-invocation

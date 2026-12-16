@@ -152,8 +152,8 @@
                   (member key '("prefix" "position" "separate" "itemSeparator" "valueFrom")
                           :test #'equal))
                 (han.json:json-keys binding))
-         (or (not prefix) (and (%cwl-nonblank-p prefix) (%iv-text-ok iv path prefix)
-                               (notany (lambda (c) (member c '(#\Tab #\Space))) prefix)))
+         (or (not prefix) (and (stringp prefix) (plusp (length prefix))
+                               (%iv-text-ok iv path prefix) (notany #'%help-whitespace-p prefix)))
          (or prefix (not (%cwl-present-p binding "separate")))
          (typep split 'boolean)
          (or (not sep) (and array-p (stringp sep) (plusp (length sep)) (%iv-text-ok iv path sep)))
@@ -199,9 +199,8 @@
         ((%cwl-tag-p shape :record) (hash-table-p value))
         ((and (%iv-option iv "example") (member shape '("File" "Directory") :test #'equal))
          (and (hash-table-p value) (= (hash-table-count value) 1)
-              (%cwl-nonblank-p (gethash "resourceHint" value))))
+              (%help-prose-p (gethash "resourceHint" value))))
         ;; A typed, unselected resource in a live preview still needs mapping.
-        ;; Keep the stricter authoring, default and legacy validators intact.
         ((and (member shape '("File" "Directory") :test #'equal)
               (hash-table-p value) (= 1 (hash-table-count value))
               (equal shape (gethash "class" value))) t)

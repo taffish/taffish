@@ -169,7 +169,9 @@ revision, coverage and local static check, and binds the exact bytes of
 `interface.cwl` by length and SHA-256. Catalog records also identify the
 snapshot, manifest, ZIP, member and approved review digest.
 
-The profile in the provenance record identifies how to interpret the installed copy. Retain the recorded draft identifier for older descriptions. A local `ready` check alone provides neither catalog approval nor execution permission.
+The provenance and the checked original must both identify `help-v1`. An unsupported description cannot supply options or a plan. A local `ready` check alone provides neither catalog approval nor execution permission.
+
+When rebuilding an App with an intact but unsupported copy, `interfaces/blocked.json` can retain the original provenance as `unsupported_provenance`. Its bytes must match `provenance_sha256`. This evidence protects the source and revision against replacement with conflicting bytes. It cannot activate a description. Missing or damaged evidence remains subject to the existing recovery checks.
 
 The writer publishes the pair before replacing the pointer. Use
 `taf install APP VERSION --repair` for existing versions. A data-only repair
