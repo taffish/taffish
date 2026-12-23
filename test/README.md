@@ -15,8 +15,7 @@ tracked Bash, Zsh and Fish completion fixtures.
 
 Run [signed package preparation](ci-release-payloads.sh) as a non-root user.
 It checks personal Skill links that the installer skips when root selects user scope.
-On Linux the script passes `--accept-runtime-license`. Read and accept the
-[LispWorks runtime terms](../licenses/LISPWORKS-RUNTIME.txt) before running it.
+On Linux, read the [LispWorks runtime terms](../licenses/LISPWORKS-RUNTIME.txt) first. Under revision 2, installing or using TAFFISH means you accept the terms. Run the checks only if you agree and are authorized to accept them.
 
 From the repository root, verify the signed platform archives and run the full suite against the installed native commands.
 
@@ -393,8 +392,7 @@ The suite covers GitHub Release downloads and raw fallback, Gitee/macOS part rea
 both archive formats, dry runs, local package selection and renamed archives.
 Missing, damaged, reordered or mismatched parts must be rejected before installation.
 Failure at either verification layer must preserve the existing installation.
-The tests also cover platform notices, runtime terms displayed before running any program,
-explicit Linux acceptance, terminal refusal or EOF, recorded terms and license rollback.
+The tests cover the Linux notice before program execution, installation without a terminal under revision 2, explicit acceptance, refusal or EOF under older terms, `--show-runtime-license`, receipt fields and license rollback.
 Repeat the 0.12.0 to 0.13.0 upgrade with the signed release packages on both platforms.
 
 In a temporary home, check each command path with an unrelated namesake and a misleading version prefix. Rejection must preserve the original bytes. Remove execute permissions from a managed binary and reinstall. All three commands must report the expected version. Parse receipts, including those for paths containing spaces, non-ASCII text or a literal backslash. Exercise system-directory creation under different masks with and without the Skill. Verify that existing permissions survive, and test access as an ordinary account separately.
@@ -406,14 +404,19 @@ test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
 For 0.12.0 and later, preparation reads `target/packages-<version>/`, verifies both archive digests
-against the signed manifest and installs the native package using `--local --verify gpg --accept-runtime-license`. The external suite receives the installed
+against the signed manifest and installs the native package using `--local --verify gpg`. The external suite receives the installed
 programs together with their original signed inner manifest. For 0.13.0,
 [the transport check](verify-release-parts.py) verifies the Gitee part names,
 order and hashes. Each part must match its byte range in the authenticated
 macOS archive. The 0.11.0 branch checks all six raw binaries.
 
+On Linux, the 0.13.0 custom prefix check requires revision 2 and verifies
+`runtime_license_acceptance = "installation"`. The 0.12.0 check still uses
+`--accept-runtime-license`.
+
 For 0.13.0, preparation also installs the package into a second temporary
-home using the Gitee installer in local mode. It checks both personal
+home using the Gitee installer in local mode with `--accept-runtime-license`.
+On Linux this records `flag` in the receipt. The script checks both personal
 discovery links, the installed files and executable bits, and the
 [Skill helpers and MCP launcher](#bundled-skill).
 

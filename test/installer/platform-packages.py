@@ -25,6 +25,8 @@ PROVIDERS = {
 GITHUB_RELEASE = "https://github.com/taffish/taffish/releases/download"
 ARCHIVE_SIDECARS = ("ARCHIVE-SHA256SUMS", "ARCHIVE-SHA256SUMS.asc", "TAFFISH-RELEASE-KEY.asc")
 RUNTIME_FILES = {"darwin": "SBCL-NOTICES.txt", "linux": "LISPWORKS-RUNTIME.txt"}
+LEGACY_TERMS = b"TAFFISH Linux runtime terms\nAgreement ID TAFFISH-LW-RUNTIME-1\nExplicit acceptance required.\n"
+INSTALL_NOTICE = "Installing or using TAFFISH means you accept the LispWorks runtime terms"
 PART_SIZE = 8 * 1024 * 1024
 SKILL = "reproducible-bioinformatics"
 REFRESH_HINT = "refresh its Skill list or restart it"
@@ -337,10 +339,13 @@ cp "$source_file" "$out"
                     marker = home / "kept.txt"
                     marker.write_text("user data")
                     for version, use_default in (("0.12.0", False), ("0.13.0", True)):
-                        name = self.release(osname, version)
+                        legacy = osname == "linux" and version == "0.12.0"
+                        name = self.release(osname, version, extra_files=(
+                            {"licenses/LISPWORKS-RUNTIME.txt": LEGACY_TERMS} if legacy else None))
                         output, requests = self.install(provider, osname, version, prefix, "--verify", "gpg",
-                                                        use_default_version=use_default)
+                                                        use_default_version=use_default, accept=legacy)
                         self.assertIn("update=ok", output)
+                        self.assertEqual(INSTALL_NOTICE in output, osname == "linux" and not legacy)
                         directory_url = PROVIDERS[provider][1] + f"/v{version}/target/packages-{version}/"
                         if provider == "github":
                             directory_url = GITHUB_RELEASE + f"/v{version}/"
@@ -354,7 +359,8 @@ cp "$source_file" "$out"
                                           f'provider = "{provider}"', f'archive_asset = "{name}"'):
                             self.assertIn(statement, receipt.read_text())
                         self.assertEqual(marker.read_text(), "user data")
-                        self.assert_installed_licenses(prefix, osname)
+                        self.assert_installed_licenses(prefix, osname, "flag" if legacy else "installation",
+                                                       LEGACY_TERMS if legacy else None)
                         if version == "0.13.0":
                             self.assert_skill(home, prefix / "bin")
                         else:
@@ -872,13 +878,15 @@ stat() {
             self.assertIn("skill", output.lower())
             self.assertEqual(requests, [])
         self.release("linux", "0.13.0")
-        for args, ok in ((("--show-runtime-license",), True), ((), False)):
-            self.install("github", "linux", "0.13.0", None, *args, accept=False, success=ok)
+        self.install("github", "linux", "0.13.0", None, "--show-runtime-license", accept=False)
         for fault in ("missing-skill", "empty-skill", "foreign-skill"):
             with self.subTest(fault=fault):
                 self.release("linux", "0.13.0", fault=fault)
-                output, requests = self.install("github", "linux", "0.13.0", None, success=False)
+                output, requests = self.install("github", "linux", "0.13.0", None, accept=False, success=False)
                 self.assertIn("skill", output.lower())
+                # A verified bundle with a bad Skill stops before any candidate can run.
+                self.assertIn(INSTALL_NOTICE, output)
+                self.assertEqual((self.case / "program-invocations").read_text(), "")
                 self.assertTrue(requests and all(r.startswith(GITHUB_RELEASE) for r in requests))
         for path in (".local", ".agents", ".claude"):
             self.assertFalse((self.case / path).exists())
@@ -1227,7 +1235,7 @@ stat() {
                 self.assertFalse((licenses / "CCL-NOTICES.txt").exists())
                 self.assertEqual(marker.read_text(), "user notice")
 
-    def assert_installed_licenses(self, prefix, osname, acceptance="flag"):
+    def assert_installed_licenses(self, prefix, osname, acceptance="flag", terms=None):
         home = prefix / "share/taffish"
         licenses = home / "share/licenses"
         expected = {"TAFFISH-LICENSE.txt": ROOT / "LICENSE",
@@ -1236,7 +1244,8 @@ stat() {
         for name, source in expected.items():
             path = licenses / name
             self.assertFalse(path.is_symlink())
-            self.assertEqual(path.read_bytes(), source.read_bytes())
+            self.assertEqual(path.read_bytes(), terms if terms is not None and name == RUNTIME_FILES[osname]
+                             else source.read_bytes())
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
         receipt = (home / "install-receipt.toml").read_text()
         if osname == "linux":
@@ -1257,6 +1266,7 @@ stat() {
                                              "--verify", "gpg", "--show-runtime-license", accept=False)
                     text = (ROOT / "licenses" / RUNTIME_FILES[osname]).read_text()
                     self.assertIn(text, output)
+                    self.assertNotIn(INSTALL_NOTICE, output)
                     self.assertFalse(prefix.exists())
                     self.assertEqual((self.case / "program-invocations").read_text(), "")
                     self.release(osname, fault="bad-inner-signature")
@@ -1273,8 +1283,23 @@ stat() {
         self.assertFalse(prefix.exists())
         self.assertEqual((self.case / "program-invocations").read_text(), "")
 
-    def test_linux_requires_explicit_acceptance_before_installing_or_running(self):
-        self.release("linux")
+    def test_linux_notice_without_confirmation(self):
+        name = self.release("linux", "0.13.0")
+        archive = self.mirror / "release/v0.13.0" / name
+        for provider in PROVIDERS:
+            prefix = self.case / provider
+            for flag, terminal in ((False, None), (False, b"no\n"), (True, None)):
+                with self.subTest(provider=provider, flag=flag, terminal=terminal):
+                    output, _ = self.install(provider, "linux", "0.13.0", prefix, "--local", "--archive", str(archive),
+                                             "--verify", "gpg", accept=flag, terminal=terminal)
+                    self.assertEqual(output.count(INSTALL_NOTICE), 1)
+                    self.assertLess(output.index(INSTALL_NOTICE), output.index("installed binaries:"))
+                    self.assertIn("--show-runtime-license", output)
+                    self.assertNotIn("Type yes to install", output)
+                    self.assert_installed_licenses(prefix, "linux", "flag" if flag else "installation")
+
+    def test_legacy_linux_requires_explicit_acceptance_before_installing_or_running(self):
+        self.release("linux", extra_files={"licenses/LISPWORKS-RUNTIME.txt": LEGACY_TERMS})
         for provider in PROVIDERS:
             with self.subTest(provider=provider):
                 prefix = self.case / provider
@@ -1284,7 +1309,7 @@ stat() {
                 self.assertFalse(prefix.exists())
                 self.assertEqual((self.case / "program-invocations").read_text(), "")
                 self.install(provider, "linux", "0.12.0", prefix, "--local")
-                self.assert_installed_licenses(prefix, "linux")
+                self.assert_installed_licenses(prefix, "linux", terms=LEGACY_TERMS)
                 home = prefix / "share/taffish"
                 marker = home / "kept.txt"
                 marker.write_text("kept user data")
@@ -1296,8 +1321,16 @@ stat() {
                 self.assertEqual(marker.read_text(), "kept user data")
                 self.assertEqual((self.case / "program-invocations").read_text(), "")
                 self.install(provider, "linux", "0.12.0", prefix, "--local")
-                self.assert_installed_licenses(prefix, "linux")
+                self.assert_installed_licenses(prefix, "linux", terms=LEGACY_TERMS)
                 self.assertIn('binary_action = "unchanged"', receipt.read_text())
+
+    def test_linux_unknown_terms_do_not_imply_acceptance(self):
+        self.release("linux", "0.13.0", extra_files={"licenses/LISPWORKS-RUNTIME.txt": b"Other terms\n"})
+        prefix = self.case / "unknown"
+        output, _ = self.install("github", "linux", "0.13.0", prefix, accept=False, success=False)
+        self.assertNotIn(INSTALL_NOTICE, output)
+        self.assertIn("--accept-runtime-license", output)
+        self.assertFalse(prefix.exists())
 
     def test_incomplete_license_materials_fail_before_install(self):
         for osname in RUNTIME_FILES:
@@ -1310,17 +1343,17 @@ stat() {
                     self.assertFalse(prefix.exists())
                     self.assertEqual((self.case / "program-invocations").read_text(), "")
 
-    def test_terminal_acceptance_requires_yes(self):
-        self.release("linux")
+    def test_legacy_terminal_acceptance_requires_yes(self):
+        self.release("linux", extra_files={"licenses/LISPWORKS-RUNTIME.txt": LEGACY_TERMS})
         for label, reply, accepted in (("no", b"no\n", False), ("short-y", b"y\n", False),
                                        ("eof", b"\x04", False), ("yes", b"yes\n", True)):
             with self.subTest(reply=label):
                 prefix = self.case / label
                 output, _ = self.install("github", "linux", "0.12.0", prefix, "--local",
                                          accept=False, terminal=reply, success=accepted)
-                self.assertIn((ROOT / "licenses/LISPWORKS-RUNTIME.txt").read_text(), output)
+                self.assertIn(LEGACY_TERMS.decode(), output)
                 if accepted:
-                    self.assert_installed_licenses(prefix, "linux", acceptance="terminal")
+                    self.assert_installed_licenses(prefix, "linux", "terminal", LEGACY_TERMS)
                 else:
                     self.assertFalse(prefix.exists())
                     self.assertEqual((self.case / "program-invocations").read_text(), "")

@@ -76,8 +76,7 @@ and Linux/LispWorks release builds, and retain CCL/ECL compatibility coverage fo
 Changes to the installer template, generator, download/verification behavior,
 transaction handling, paths, or permissions also require the [installer checks](install/README.md#testing-the-installer).
 Use a non-root account for signed package preparation so the installer creates
-the personal Skill links. On Linux the script passes `--accept-runtime-license`.
-Read and accept the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt) before running it.
+the personal Skill links. On Linux, read the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt) first. Under revision 2, installing or using TAFFISH means you accept the terms. Run the checks only if you agree and are authorized to accept them.
 
 ```sh
 qa=$(mktemp -d) &&

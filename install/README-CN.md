@@ -37,6 +37,8 @@ Gitee 通过所选标签的 `target/packages-<version>/` 提供下载。
 
 ### 0.12.0 起的本地安装
 
+**Linux 安装前请先阅读 [LispWorks 运行时条款](#运行时许可)。** 对于随附第 2 版条款的包，安装或使用 TAFFISH 即表示接受条款。如不同意，请勿安装或使用。
+
 如果通过浏览器下载压缩包，**macOS** 可能在安装或升级时阻止程序启动。即使 SHA-256 校验和 GPG 验签均已通过，安装器仍可能提示 `candidate smoke test failed: taf --version`。仅凭这条提示无法确定原因。请查看 macOS 是否有拦截提示，并遵守所在机构的软件部署要求。
 
 Mac 能联网时，建议按[终端安装步骤](#安装入口)操作。如果目标 Mac 离线，可在可信的联网电脑上用 `curl` 从官方发布页下载完整压缩包，将压缩包、安装脚本和三个验签文件一起传到目标 Mac。请确保五个文件来自同一版本，并保留安装校验。
@@ -314,7 +316,9 @@ TAFFISH_SYSTEM_BIN_DIR
 
 ## 安装入口
 
-用于自动化时，请执行完整代码块，遇到非零退出状态就停止后续步骤。以下命令将安装器下载至临时文件，仅在 `curl` 成功后才执行，退出时清理临时文件。直接使用 `curl | sh` 可能掩盖下载失败或执行不完整的脚本。Linux 上请先阅读[运行时条款](#运行时许可)，仅在有权且同意接受时添加 `--accept-runtime-license`。
+用于自动化时，请执行完整代码块，遇到非零退出状态就停止后续步骤。以下命令将安装器下载至临时文件，仅在 `curl` 成功后才执行，退出时清理临时文件。直接使用 `curl | sh` 可能掩盖下载失败或执行不完整的脚本。
+
+**在 Linux 上**，若包内附有[第 2 版运行时条款](#运行时许可)，安装或使用 TAFFISH 即表示接受条款。请先阅读所选包的条款，仅在同意且有权接受时继续。旧包可能需要显式确认。
 
 GitHub 个人安装
 
@@ -408,19 +412,20 @@ sh install/install-taffish.sh --local --show-runtime-license
 待安装程序或写入安装目录。可加 `--verify gpg` 严格验签。在线查看时去掉
 `--local`，版本、下载来源及验证选项照常生效。
 
-选用含 `licenses/LISPWORKS-RUNTIME.txt` 的 Linux 安装包时，每次安装、重装或升级
-都需确认接受该包的条款。交互式安装会在控制终端显示条款，要求输入 `yes`。
-拒绝或输入结束会停止安装。脚本和 CI 安装请先阅读条款，仅在有权且同意接受时传入以下选项。
+在 Linux 上安装、重装或升级时，安装器根据所选包内的 `licenses/LISPWORKS-RUNTIME.txt` 判断接受方式。仅凭 TAFFISH 版本号无法确定条款版本。
+
+- **`TAFFISH-LW-RUNTIME-2`。安装或使用 TAFFISH 即表示接受条款。** 如不同意，请勿安装或使用。安装器会在安装前提示，不读取终端输入。已有脚本可保留 `--accept-runtime-license`。
+- **`TAFFISH-LW-RUNTIME-1`（含 0.12.0）或无法识别的条款。** 未传入 `--accept-runtime-license` 时，安装器会在控制终端显示条款，要求输入 `yes`。输入其他内容或遇到文件结束符都会停止安装。没有控制终端时必须传入 `--accept-runtime-license`。请先阅读包内条款，仅在同意且有权接受时使用该选项。
+
+例如，自动安装本地 0.12.0 包前，先用 `--local --version 0.12.0 --show-runtime-license` 查看其条款。同意后再运行以下命令。
 
 ```sh
-sh install/install-taffish.sh --local --accept-runtime-license
+sh install/install-taffish.sh --local --version 0.12.0 --accept-runtime-license
 ```
 
-该选项也适用于 `--user`、`--system` 和在线安装。安装这类包时，若没有控制终端，
-必须显式传参。接受条款后，收据记录 `runtime_license_file`、
-`runtime_license_sha256` 和 `runtime_license_acceptance`（`flag` 或 `terminal`）。
-共享安装应安排使用者阅读、接受条款，或由具有相应授权的管理员代为接受。
-macOS 安装无需运行时接受操作。旧版与自定义包按各自随附的许可材料使用。
+这类 Linux 包的安装收据记录 `runtime_license_file`、`runtime_license_sha256` 和 `runtime_license_acceptance`。最后一项在第 2 版下默认为 `installation`，显式传参时为 `flag`，在终端输入 `yes` 时为 `terminal`。
+
+共享安装应安排使用者阅读并接受条款，或由具有相应授权的管理员代为接受。macOS 会忽略 `--accept-runtime-license`，仍可使用 `--show-runtime-license` 查看 SBCL 声明。
 
 ## 常用选项
 
@@ -534,7 +539,7 @@ fi
 
 修改安装器后，按 [CI 工作流](../.github/workflows/ci.yml)中的 **Check installer scripts** 步骤检查。运行 `install/generate-installers.sh --check`，再对生成器、模板和两份生成的安装脚本分别运行 `sh -n` 和 `shellcheck -s sh`。对两份生成的安装脚本还要运行 `bash -n`。
 
-仓库中备有签名平台包时，请以**普通账户**运行下列命令。[准备脚本](../test/ci-release-payloads.sh)会核验整包与 macOS 分片，再在临时目录里检查自定义前缀和个人安装的默认 Skill 链接。root 以个人范围安装时会跳过 Skill。Linux 上，脚本会传入 `--accept-runtime-license`。请先阅读[运行时条款](#运行时许可)，仅在有权且同意接受时运行。
+仓库中备有签名平台包时，请以**普通账户**运行下列命令。[准备脚本](../test/ci-release-payloads.sh)会核验整包与 macOS 分片，再在临时目录里检查自定义前缀和个人安装的默认 Skill 链接。root 以个人范围安装时会跳过 Skill。Linux 上请先阅读[运行时条款](#运行时许可)，仅在同意且有权接受时运行。验收 0.13.0 时，脚本用自定义前缀测试默认接受方式，再用 Gitee 安装器加 `--accept-runtime-license` 测试个人安装。
 
 ```sh
 scratch=$(mktemp -d) &&

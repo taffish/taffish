@@ -50,7 +50,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 <a name="标准安装"></a>
 
-以下安装命令包含 `--accept-runtime-license`：在 Linux 上表示你明确接受 [LispWorks 运行时条款](licenses/LISPWORKS-RUNTIME.txt)，无需中途输入 `yes`；请先阅读并接受条款再执行。如希望安装时手动确认，去掉该参数即可。macOS 无需此确认，会忽略该参数。
+**Linux 安装前请先阅读 [LispWorks 运行时条款](licenses/LISPWORKS-RUNTIME.txt)。** 对于随附第 2 版条款的包，安装或使用 TAFFISH 即表示接受条款。安装器会先提示，无需输入 `yes`。如不同意，请勿安装或使用。加 `--show-runtime-license` 可查看所选包的条款全文，不会安装。[旧包确认与自动化安装](install/README-CN.md#运行时许可)
 
 按需要选择个人或全局安装，执行其中一种即可。全局安装需要管理员权限，`sudo` 仍可能要求输入密码。
 
@@ -69,7 +69,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sh "$installer" --user --accept-runtime-license
+    sh "$installer" --user
 )
 ```
 
@@ -80,7 +80,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sudo sh "$installer" --system --accept-runtime-license
+    sudo sh "$installer" --system
 )
 ```
 
@@ -99,7 +99,7 @@ macOS 安装时会自动下载并合并压缩包分片；GitHub 和 Linux 下载
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sh "$installer" --user --accept-runtime-license
+    sh "$installer" --user
 )
 ```
 
@@ -110,7 +110,7 @@ macOS 安装时会自动下载并合并压缩包分片；GitHub 和 Linux 下载
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sudo sh "$installer" --system --accept-runtime-license
+    sudo sh "$installer" --system
 )
 ```
 
@@ -127,13 +127,13 @@ macOS 安装时会自动下载并合并压缩包分片；GitHub 和 Linux 下载
 **个人安装：**
 
 ```sh
-sh install/install-taffish.sh --local --user --accept-runtime-license
+sh install/install-taffish.sh --local --user
 ```
 
 **全局安装：**
 
 ```sh
-sudo sh install/install-taffish.sh --local --system --accept-runtime-license
+sudo sh install/install-taffish.sh --local --system
 ```
 
 <a name="release-接口"></a>
@@ -143,13 +143,13 @@ sudo sh install/install-taffish.sh --local --system --accept-runtime-license
 **个人安装：**
 
 ```sh
-sh install-taffish.sh --local --user --accept-runtime-license
+sh install-taffish.sh --local --user
 ```
 
 **全局安装：**
 
 ```sh
-sudo sh install-taffish.sh --local --system --accept-runtime-license
+sudo sh install-taffish.sh --local --system
 ```
 
 `--local` 先在安装脚本旁找包，再查找相对于脚本的 `../target/packages-0.13.0/`，并跳过联网更新索引。如果压缩包已移动或改名，加 `--archive /实际路径/包文件`，三个验签文件留在包旁。要在离线环境运行容器化 app，还需提前准备好相应的 app、依赖和容器镜像。[离线安装选项](install/README-CN.md#0120-起的本地安装)

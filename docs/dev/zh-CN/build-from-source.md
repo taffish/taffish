@@ -145,7 +145,7 @@ target/taffish-mcp
 
 ## 二进制冒烟测试
 
-请用**普通账户**验收签名平台包。脚本需要检查个人 Skill 链接，而 root 以个人范围安装时会跳过 Skill。Linux 上脚本会传入 `--accept-runtime-license`，请先阅读并同意 [LispWorks 运行时条款](../../../licenses/LISPWORKS-RUNTIME.txt)再运行。
+请用**普通账户**验收签名平台包。脚本需要检查个人 Skill 链接，而 root 以个人范围安装时会跳过 Skill。Linux 上请先阅读 [LispWorks 运行时条款](../../../licenses/LISPWORKS-RUNTIME.txt)。根据第 2 版条款，安装或使用 TAFFISH 即表示接受条款。仅在同意且有权接受时运行测试。验收 0.13.0 时，脚本用自定义前缀测试默认行为，再用 Gitee 安装器加 `--accept-runtime-license` 测试个人安装。
 
 在仓库根目录校验两个平台包，将本机对应的包安装到临时目录，再运行冒烟测试。
 

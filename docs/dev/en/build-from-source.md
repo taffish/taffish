@@ -147,7 +147,7 @@ renamed/copied to versioned file names such as
 
 ## Binary Smoke Test
 
-Run the signed package checks as a **non-root user**. The installer skips the Skill for root in personal scope, and these checks require personal discovery links. On Linux the script passes `--accept-runtime-license`. Run it only after reading and accepting the [LispWorks runtime terms](../../../licenses/LISPWORKS-RUNTIME.txt).
+Run the signed package checks as a **non-root user**. The installer skips the Skill for root in personal scope, and these checks require personal discovery links. On Linux, read the [LispWorks runtime terms](../../../licenses/LISPWORKS-RUNTIME.txt) first. Under revision 2, installing or using TAFFISH means you accept the terms. Run the checks only if you agree and are authorized to accept them. For 0.13.0 the script tests the default behavior in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
 
 From the repository root, verify both archives, install the native package in a temporary directory and run the smoke test.
 

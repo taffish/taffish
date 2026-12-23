@@ -61,6 +61,14 @@ shasum -a 256 -c ARCHIVE-SHA256SUMS
 # Both runners check the actual Gitee transport files against the trusted full archive.
 python3 -I "$root/test/verify-release-parts.py" "$mac_archive"
 
+# Reject a stale signed Linux archive before an old agreement can prompt on a TTY.
+prefix_args=(--local --version "$version" --verify gpg --config-profile none --no-doctor)
+if [[ $version == 0.13.0 ]]; then
+  tar -xOf "$linux_archive" licenses/LISPWORKS-RUNTIME.txt | cmp - "$root/licenses/LISPWORKS-RUNTIME.txt"
+else
+  prefix_args+=(--accept-runtime-license)
+fi
+
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) platform=darwin-arm64; archive=$mac_archive ;;
   Linux/x86_64) platform=linux-amd64; archive=$linux_archive ;;
@@ -71,7 +79,7 @@ mkdir "$work/home"
 unset TAFFISH_USER_HOME TAFFISH_SYSTEM_HOME TAFFISH_SYSTEM_BIN_DIR TAFFISH_MCP_BIN \
   TAFFISH_INSTALL_HOME TAFFISH_INSTALL_PREFIX TAFFISH_INSTALL_BIN_DIR
 HOME="$work/home" "$root/install/install-taffish.sh" --user --prefix "$work/installed" \
-  --local --accept-runtime-license --version "$version" --verify gpg --config-profile none --no-doctor
+  "${prefix_args[@]}"
 receipt=$work/installed/share/taffish/install-receipt.toml
 grep -Fx 'verification = "gpg"' "$receipt"
 grep -Fx 'archive_verification = "gpg"' "$receipt"
@@ -107,7 +115,12 @@ case "$platform" in
   darwin-arm64) cmp "$root/licenses/SBCL-NOTICES.txt" "$license_dir/SBCL-NOTICES.txt" ;;
   linux-amd64)
     cmp "$root/licenses/LISPWORKS-RUNTIME.txt" "$license_dir/LISPWORKS-RUNTIME.txt"
-    grep -Fx 'runtime_license_acceptance = "flag"' "$receipt"
+    if [[ $version == 0.13.0 ]]; then
+      grep -Fx 'runtime_license_acceptance = "installation"' "$receipt"
+      grep -Fx 'runtime_license_acceptance = "flag"' "$personal/.local/share/taffish/install-receipt.toml"
+    else
+      grep -Fx 'runtime_license_acceptance = "flag"' "$receipt"
+    fi
     grep -Fx "runtime_license_sha256 = \"$(shasum -a 256 "$license_dir/LISPWORKS-RUNTIME.txt" | awk '{print $1}')\"" "$receipt"
     ;;
 esac

@@ -2261,6 +2261,14 @@ taffish_prepare_runtime_license() {
     fi
     [ "$TAFFISH_RUNTIME_NOTICE" = LISPWORKS-RUNTIME.txt ] || return 0
     TAFFISH_RUNTIME_LICENSE_SHA256=$(taffish_sha256_file "$_taf_terms")
+    # Use the agreement shipped with this package, even on a same-version reinstall.
+    if [ "$(sed -n '2p' "$_taf_terms")" = "Agreement ID TAFFISH-LW-RUNTIME-2" ]; then
+        taffish_info "Installing or using TAFFISH means you accept the LispWorks runtime terms in licenses/LISPWORKS-RUNTIME.txt. Use --show-runtime-license to read them without installing." >&2
+        if [ "$TAFFISH_ACCEPT_RUNTIME_LICENSE" = 0 ]; then
+            TAFFISH_RUNTIME_LICENSE_ACCEPTANCE=installation
+            return
+        fi
+    fi
     if [ "$TAFFISH_ACCEPT_RUNTIME_LICENSE" = 1 ]; then
         TAFFISH_RUNTIME_LICENSE_ACCEPTANCE=flag
         taffish_info "LispWorks runtime terms accepted with --accept-runtime-license"
@@ -2700,6 +2708,10 @@ Usage:
 
 Install TAFFISH from a fixed git tag.
 
+Linux: Read the bundled LispWorks runtime terms with --show-runtime-license.
+Under revision 2, installing or using TAFFISH means you accept those terms.
+Older terms still require explicit acceptance.
+
 Default online mode (no --local, --archive or --url):
   - 0.12.0 and later: download one platform package with programs and share files
   - earlier releases: download individual binaries and share files from the tag
@@ -2738,7 +2750,7 @@ EOF
   --verify MODE             Payload verification: auto, sha256, gpg, or none
                             [auto; official packages require SHA256 at both layers]
   --show-runtime-license    Verify the bundle, print its runtime text, and exit
-  --accept-runtime-license  Accept the Linux LispWorks runtime terms after reading
+  --accept-runtime-license  Explicitly accept Linux runtime terms (optional for revision 2)
   --checksum-file FILE      Use a local SHA256SUMS manifest
   --checksum-url URL        Download SHA256SUMS from an explicit URL
   --signature-file FILE     Use a local detached checksum signature

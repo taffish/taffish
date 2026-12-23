@@ -39,6 +39,8 @@ Default Gitee/macOS downloads use the adjacent `.tar.xz.parts` manifest and `.pa
 
 ### Local installation with 0.12.0 and later
 
+**Before installing on Linux**, read the [LispWorks runtime terms](#runtime-licenses). For packages with revision 2, installing or using TAFFISH means you accept those terms. If you disagree, do not install or use TAFFISH.
+
 If you download the archive in a browser, **macOS** may block a command from starting during installation or upgrade. The installer may report `candidate smoke test failed: taf --version` even after the checksum and GPG signature checks pass. This message alone does not identify the cause. Check for a macOS alert and follow your organization’s software policy.
 
 If the Mac is online, use the [terminal installation instructions](#install-from-raw-installer). For an offline Mac, use `curl` on a trusted computer with internet access to download the complete archive from the official release. Transfer it with the matching installer and all three verification files. Keep verification enabled.
@@ -354,7 +356,9 @@ If you download the three executables individually, a successful installation st
 
 ## Install From Raw Installer
 
-For automation, run one complete block and stop on a nonzero exit status. Each block downloads the installer to a temporary file, runs it only after `curl` succeeds and removes the file on exit. A pipeline such as `curl | sh` can hide a failed download or execute a partial script. On Linux, read the [runtime terms](#runtime-licenses) and add `--accept-runtime-license` only if you accept them and are authorized to do so.
+For automation, run one complete block and stop on a nonzero exit status. Each block downloads the installer to a temporary file, runs it only after `curl` succeeds and removes the file on exit. A pipeline such as `curl | sh` can hide a failed download or execute a partial script.
+
+**On Linux**, read the [runtime terms](#runtime-licenses) in the selected package first. Under revision 2, installing or using TAFFISH means you accept the terms. Proceed only if you agree and have authority to accept them. Older packages may require explicit acceptance.
 
 Default GitHub install:
 
@@ -455,23 +459,20 @@ runtime text and exits before executing the programs or writing an installation.
 Add `--verify gpg` for strict signature verification. For an online download,
 omit `--local`; source, version and verification options apply as usual.
 
-When the selected Linux package includes `licenses/LISPWORKS-RUNTIME.txt`,
-each installation, reinstall or upgrade requires acceptance of that text.
-The interactive installer displays the terms on the controlling terminal and
-asks you to type `yes`. Declining or reaching EOF stops the installation.
-For scripts and CI, read the terms first and pass the acceptance option if authorized.
+For Linux installs, reinstalls and upgrades, the installer checks the text in the selected package’s `licenses/LISPWORKS-RUNTIME.txt`. The TAFFISH version alone does not identify the agreement.
+
+- **`TAFFISH-LW-RUNTIME-2`. Installing or using TAFFISH means you accept the terms.** If you disagree, do not install or use TAFFISH. The installer displays a notice before installation and continues without reading from a terminal. Existing scripts can keep `--accept-runtime-license`.
+- **`TAFFISH-LW-RUNTIME-1` (including 0.12.0) or unrecognized terms.** Unless you pass `--accept-runtime-license`, the installer displays the terms on the controlling terminal and requires `yes`. Any other answer or EOF stops installation. Without a controlling terminal, you must pass `--accept-runtime-license`. Use it only after reading the package’s terms and confirming you are authorized to accept them.
+
+To automate a local 0.12.0 install, first review the terms with `--local --version 0.12.0 --show-runtime-license`. If you agree, use the following command.
 
 ```sh
-sh install/install-taffish.sh --local --accept-runtime-license
+sh install/install-taffish.sh --local --version 0.12.0 --accept-runtime-license
 ```
 
-The option also works with `--user`, `--system` and online installation.
-Without a controlling terminal, the explicit option is required for these packages.
-When the terms are accepted, the receipt records `runtime_license_file`, `runtime_license_sha256` and
-`runtime_license_acceptance` (`flag` or `terminal`).
-For a shared installation, arrange for its users to read and accept the runtime
-terms, or accept on their behalf when authorized. macOS requires no runtime
-acceptance. Older and custom bundles follow their included licensing materials.
+For these packages, the Linux receipt records `runtime_license_file`, `runtime_license_sha256` and `runtime_license_acceptance`. The last field is `installation` for revision 2 by default, `flag` when you pass the option or `terminal` when you type `yes`.
+
+For a shared installation, arrange for users to read and accept the terms or accept on their behalf if authorized. macOS ignores `--accept-runtime-license`. You can still use `--show-runtime-license` to read the SBCL notices.
 
 ## Useful Options
 
@@ -596,7 +597,7 @@ Confirm the receipt's `scope` (`user` or `system`) before comparing the three fi
 
 After editing the installer, follow the **Check installer scripts** step in the [CI workflow](../.github/workflows/ci.yml). Run `install/generate-installers.sh --check`, then `sh -n` and `shellcheck -s sh` on the generator, template and both generated installers. Run `bash -n` on both generated installers as well.
 
-With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux the script passes `--accept-runtime-license`. Read the [runtime terms](#runtime-licenses) first and run the script only if you accept them and are authorized to do so.
+With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux, read the [runtime terms](#runtime-licenses) first. Run the script only if you agree and are authorized to accept them. For 0.13.0 it tests the default acceptance method in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
 
 ```sh
 scratch=$(mktemp -d) &&

@@ -1,5 +1,5 @@
 TAFFISH Linux runtime terms
-Agreement ID TAFFISH-LW-RUNTIME-1
+Agreement ID TAFFISH-LW-RUNTIME-2
 
 These terms are offered by Kaiyuan Han, the TAFFISH distributor, for the
 LispWorks runtime incorporated in the official Linux editions of taf,
@@ -14,12 +14,15 @@ by their own licenses. These terms apply to the proprietary Runtime.
 
 1. Reading and acceptance
 
-Read this file before accepting the Runtime terms. The installer option
---show-runtime-license displays the terms in the selected package and
-exits. Accept by answering yes to the installer's terminal prompt, or by
-providing --accept-runtime-license after reading the terms. When acting
-for an organization, you must have authority to accept on its behalf.
-If you decline, stop the installation. A copy of these terms is installed
+Read these terms before installing or using TAFFISH. By installing or
+using TAFFISH, you accept these Runtime terms. If you do not agree,
+do not install or use TAFFISH. When acting for an organization, you
+must have authority to accept on its behalf.
+
+The installer option --show-runtime-license displays the terms in the
+selected package and exits without installing. No separate confirmation
+is required. Existing scripts may still pass --accept-runtime-license
+to indicate explicit acceptance. A copy of these terms is installed
 in share/licenses/LISPWORKS-RUNTIME.txt under the TAFFISH home directory.
 The installation receipt records the text's SHA-256 and acceptance method.
 
@@ -96,5 +99,5 @@ https://www.lispworks.com/products/lw-eula.txt
 https://www.lispworks.com/products/runtimes.html
 
 The vendor's developer-license agreement provides the basis for the
-Runtime restrictions. Your acceptance through the TAFFISH installer
-applies to the Runtime terms in this file.
+Runtime restrictions. Your acceptance applies to the Runtime terms
+in this file.

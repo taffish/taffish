@@ -45,7 +45,7 @@ Choose [GitHub](#github), [Gitee](#gitee) or [local/offline installation](#local
 | <a name="macos-dependencies"></a>Apple Silicon macOS 15 or later | `taffish-0.13.0-darwin-arm64.tar.xz` | None | [SBCL](https://www.sbcl.org/) 2.4.9 |
 | <a name="linux-dependencies"></a>Linux x86-64, glibc 2.17 or later | `taffish-0.13.0-linux-amd64.tar.gz` | `tar`, `gzip` and [kernel support for process startup](install/README.md#linux-runtime-requirements) | [LispWorks](https://www.lispworks.com/) |
 
-The installation commands below include `--accept-runtime-license`. On Linux, this explicitly accepts the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt) without an interactive `yes` prompt; read and accept the terms before running a command. Omit the option if you prefer to confirm during installation. macOS does not require this confirmation and ignores the option.
+**Before installing on Linux, read the [LispWorks runtime terms](licenses/LISPWORKS-RUNTIME.txt).** For packages with revision 2 of the terms, installing or using TAFFISH means you accept them. The installer displays a notice without asking you to type `yes`. If you disagree, do not install or use TAFFISH. Use `--show-runtime-license` to read the selected package’s terms without installing. [Older packages and automation](install/README.md#runtime-licenses)
 
 <a name="macos-says-libzstd1dylib-is-missing"></a><a name="project-status"></a>
 
@@ -70,7 +70,7 @@ Run one complete block below. It starts the installer only after the download su
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sh "$installer" --user --accept-runtime-license
+    sh "$installer" --user
 )
 ```
 
@@ -81,7 +81,7 @@ Run one complete block below. It starts the installer only after the download su
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sudo sh "$installer" --system --accept-runtime-license
+    sudo sh "$installer" --system
 )
 ```
 
@@ -100,7 +100,7 @@ On macOS, this installer downloads and reassembles archive parts automatically; 
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sh "$installer" --user --accept-runtime-license
+    sh "$installer" --user
 )
 ```
 
@@ -111,7 +111,7 @@ On macOS, this installer downloads and reassembles archive parts automatically; 
   installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
   trap 'rm -f "$installer"' EXIT
   curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sudo sh "$installer" --system --accept-runtime-license
+    sudo sh "$installer" --system
 )
 ```
 
@@ -128,13 +128,13 @@ If you have a 0.13.0 checkout containing the signed platform packages, choose on
 **Personal installation:**
 
 ```sh
-sh install/install-taffish.sh --local --user --accept-runtime-license
+sh install/install-taffish.sh --local --user
 ```
 
 **System-wide installation:**
 
 ```sh
-sudo sh install/install-taffish.sh --local --system --accept-runtime-license
+sudo sh install/install-taffish.sh --local --system
 ```
 
 <a name="release-interface"></a>
@@ -144,13 +144,13 @@ For an offline machine, place these **five files from the same version** in one 
 **Personal installation:**
 
 ```sh
-sh install-taffish.sh --local --user --accept-runtime-license
+sh install-taffish.sh --local --user
 ```
 
 **System-wide installation:**
 
 ```sh
-sudo sh install-taffish.sh --local --system --accept-runtime-license
+sudo sh install-taffish.sh --local --system
 ```
 
 Local mode checks beside the installer first, then in `../target/packages-0.13.0/` relative to the installer. It skips the network index update. For a moved or renamed archive, add `--archive /path/to/package` and keep its verification files beside it. An offline run of a containerized app also needs the app, its dependencies and its image available locally. [Offline installation options](install/README.md#local-installation-with-0120-and-later)
