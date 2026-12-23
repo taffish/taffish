@@ -41,8 +41,9 @@
 | `[runtime]` | `pipe` | boolean。 |
 | `[runtime]` | `command_mode` | boolean。 |
 
-可选字段包括 license、container image、dockerfile、build platforms、smoke 元数据、
-dependencies，以及 `[meta]`、`[upstream]` 这类生态元数据。
+许可证、容器镜像、Dockerfile、构建平台、`[meta]` 和 `[upstream]` 均可选。
+一旦在 `[container]` 中声明 `image` 或 `dockerfile`，就必须提供 `[smoke]`。
+Flow 必须在 `[dependencies]` 中声明引用的命令及其指定的版本。
 
 ## 可选生态元数据
 

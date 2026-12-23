@@ -19,9 +19,10 @@
             (cons "cursor" (%schema-string "Repeat nextCursor and the same query within this session."))
             (cons "queryId" (%schema-string "Optional on continuation. Still repeat the query and digest with the next cursor and offset. Omit queryId, cursor and offset on a new selection."))
             (cons "limit" (%schema-integer "1 to 30, default 10."))
-            (cons "interfaceSha256" (%schema-string "Require this installed description digest."))))
+            (cons "interfaceSha256" (%schema-string "Require this installed description digest."))
+            (cons "provenanceSha256" (%schema-string "Pin the installed source and review evidence, even if the text is unchanged."))))
          (tool (%tool "taffish_get_app_interface" "Read Installed App Interface"
-                      "Start here for installed App options, defaults and rules. List entries by target, then send target and entry to list scenarios. Never guess IDs. Read only."
+                      "Installed App options, defaults and rules. For TAF syntax use taffish_get_help topic=flow. List entries by target, then send target and entry to list scenarios. Keep both digests. Never guess IDs. Offline and read-only."
                       schema)))
     ;; These IDs come from the verified document. Any ASCII ID that fits in
     ;; the original must also fit when the client copies it back verbatim.
@@ -202,6 +203,7 @@
     (%interface-issue
      (%json-object
       (cons "status" "fragment") (cons "interfaceSha256" (gethash "interfaceSha256" data))
+      (cons "provenanceSha256" (gethash "provenanceSha256" data))
       (cons "queryId" (gethash "queryId" data))
       (cons "frameSha256" (han.digest:sha256-string text))
       (cons "frameBytes" length) (cons "part" part) (cons "fragment" (subseq text part end))
@@ -247,6 +249,7 @@
                 (cons "profile" (getf view :profile)) (cons "entryCoverage" (gethash "taffish:entryCoverage" doc))
                 (cons "provenanceSha256" (getf view :provenance-sha256))
                 (cons "review" (getf view :review))
+                (cons "reviewSha256" (or (getf view :review-sha256) :null))
                 (cons "baseLanguage" (gethash "taffish:baseLanguage" doc))
                 (cons "entryBasis" (gethash "taffish:entryBasis" doc)))))
     (setf (gethash "notice" data)
@@ -257,7 +260,7 @@
                 (process
                  "Description only. Select scenario by scenarios[].key or parameter by parameters[].id. Empty outputs can still produce files or streams.")
                 (t
-                 "Description only. Query taffish_get_app_interface again with target and entry from entries[].id. Keep scope and interfaceSha256. Drop pagination fields.")))
+                 "Description only. Query taffish_get_app_interface again with target and entry from entries[].id. Keep scope, interfaceSha256 and provenanceSha256. Drop pagination fields.")))
     (if process
         (setf (gethash "evidence" data) (gethash "taffish:evidence" doc))
         (setf (gethash "navigation" data) (gethash "taffish:navigation" doc #())
@@ -292,11 +295,14 @@
                            "Use a consumer supporting the declared profile or feature. Do not guess bindings.")
                           ((equal issue "invalid")
                            "Check the indicated field against the exact App release. Do not infer a command.")
-                          ((member reason '("missing" "private" "template") :test #'equal)
-                           (format nil "~A No typed plan. Read same-version help. With exact user argv, local Index and source, taffish_compile_app_invocation can preview the wrapper only."
-                                   (cond ((equal reason "missing") "Ask before running taf update and taf install APP VERSION --repair in the CLI. Use the exact installed version and original scope. For system installs add --system to both commands. To preview the repair, add --dry-run to the install command only.")
+                          ((member reason '("missing" "not-adopted" "private" "template") :test #'equal)
+                           (format nil "~A No typed plan. Read same-version help or use taffish_summarize_app_usage when available. With exact user argv, local Index and source, taffish_compile_app_invocation can preview the wrapper only."
+                                   (cond ((member reason '("missing" "not-adopted") :test #'equal)
+                                          "Check taffish_check_outdated for the exact installed release. A recommendation can be missing, unknown or in conflict. Preview with taf upgrade --interfaces APP VERSION-ID --dry-run in the original scope. Add --system for system installs. Ask before any update.")
                                          ((equal reason "private") "Check the private project's bundled interface.")
                                          (t "A template has no verified usage."))))
+                          ((equal reason "damaged")
+                           "Check the installed generation with taffish_check_environment using check=hub. Preserve its provenance and recovery evidence.")
                           ((equal reason "inspection-failed")
                            "Check scope, read access and permission to start local probes. Installation state is unknown. Do not repair on this evidence.")
                           ((equal reason "not-installed") "Check installed versions and scope.")
@@ -310,5 +316,9 @@
                                       :detail (getf view :detail)))))))
       ((and digest (not (equal digest (getf view :sha256))))
        (%tool-error "Interface changed. Restart the query." '(:ok nil :reason "interface-changed")))
+      ((and (gethash "provenanceSha256" arguments)
+            (not (equal (gethash "provenanceSha256" arguments) (getf view :provenance-sha256))))
+       (%tool-error "Interface provenance changed. Restart the query and re-plan."
+                    '(:ok nil :reason "provenance-changed")))
       (t (let ((data (%interface-data view arguments)))
            (%tool-success (%compact-json data) data))))))

@@ -50,6 +50,7 @@ def check_compile_context(f):
         step, = query_tool("summarize")["flow"]["steps"]
         assert step["arguments"][0]["name"] == 1
         assert step["redirects"][0]["kind"] == "parameter"
+        assert step["streams"] is None
         assert query_tool("validate", args=args)["ok"]
         assert not query_tool("validate", args=[])["ok"]
         assert cpu in query_tool("compile", args=args)["shell"].splitlines()
@@ -117,6 +118,9 @@ RUN
     assert a["explicit_compile"] and a["pipe_to"] == 2 and b["pipe_from"] == 1
     assert [r["effect"] for r in b["redirects"]] == ["truncate", "duplicate"]
     assert b["redirects"][0]["target"] == "out file"
+    assert a["streams"] is None and a["shell"] == "partial"
+    target = dict(kind="file", path="out file", effect="truncate")
+    assert b["streams"] == dict(stdin=dict(kind="pipe"), stdout=target, stderr=target)
     assert c["after"] == d["before"] == "||" and d["pipe_from"] is None
     local, exact, missing, partial = [content(r)["flow"]["child"] for r in rows[1:5]]
     assert local["version_source"] == "local-alias" and local["app_ref"] == pinned, local
@@ -136,7 +140,106 @@ RUN
     flow = content(row)["flow"]
     second = flow["steps"][1]
     assert second["pipe_from"] is None and second["redirects"][0]["target"] == "other.txt"
+    assert flow["steps"][0]["streams"]["stdout"] == dict(kind="pipe")
+    assert second["streams"]["stdin"] == dict(kind="file", path="other.txt", effect="read")
     assert "stdin" in flow["notice"] and "Static" in row["content"][0]["text"]
+
+
+def check_step_homes(f):
+    path = f.root / "child home.taf"
+    source = f"<taffish>\n[[taf: {pinned} --count 1 ]]\n"
+    path.write_text(source)
+    other = f.root / "other home"
+    receipt = other / "apps" / m.APP / m.VERSION / "install.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text("{")
+    for name, fields in (("taffish_summarize_source", dict(source=source)),
+                         ("taffish_summarize_file", dict(path=str(path)))):
+        args = dict(fields, step=1)
+        roots = dict(userHome=str(f.system), systemHome=str(other))
+        rows = m.tool_calls(f, name, args, dict(args, **roots), dict(args, scope="system"),
+                            dict(args, scope="system", **roots), mode="classic")
+        default, user, system, changed = [content(r)["flow"]["child"] for r in rows]
+        assert default["app_ref"] == pinned and user.get("reason") == "not-installed", user
+        assert system["reason"] == "not-installed" and changed.get("reason") == "installation", changed
+        for mode in ("readonly", "execute"):
+            denied, = m.tool_calls(f, name, dict(args, **roots), mode=mode)
+            assert denied["isError"] and "classic" in denied["content"][0]["text"], denied
+
+
+def check_streams(f):
+    source = """<taffish>
+[[taf: taf-first ]] 2>&1 >> log
+[[taf: taf-second ]] >> log 2>&1
+[[taf: taf-third ]] 2>&1 >> log | [[taf: taf-fourth ]] < other
+[[taf: taf-fifth ]] > "$OUT"
+[[taf: taf-sixth ]] 2>&3
+"""
+    row, = m.tool_calls(f, "taffish_summarize_source", dict(source=source))
+    a, b, c, d, dynamic, unsupported = content(row)["flow"]["steps"]
+    log = dict(kind="file", path="log", effect="append")
+    assert a["streams"] == dict(stdin=dict(kind="inherited", channel="stdin"),
+                                stdout=log, stderr=dict(kind="inherited", channel="stdout"))
+    assert b["streams"]["stdout"] == b["streams"]["stderr"] == log
+    assert c["streams"]["stdout"] == log and c["streams"]["stderr"] == dict(kind="pipe")
+    assert c["pipe_to"] is None and d["pipe_from"] is None
+    assert d["streams"]["stdin"] == dict(kind="file", path="other", effect="read")
+    assert d["streams"]["stderr"] == dict(kind="inherited", channel="stderr")
+    assert dynamic["streams"] is None and unsupported["streams"] is None
+    assert not (f.root / "log").exists()
+
+    source = r"""<taffish>
+[[taf: taf-a ]] > 'log\[1\].txt'
+[[taf: taf-b ]] > "log\[2\].txt"
+[[taf: taf-a ]] |
+  [[taf: taf-b ]]
+printf a | \
+  [[taf: taf-c ]]
+cat <<'EOF'
+[[taf: taf-d ]] > ghost
+EOF
+[[taf: taf-e ]]2>log
+[[taf: taf-f ]]>last
+"""
+    summary, = m.tool_calls(f, "taffish_summarize_source", dict(source=source))
+    preview, = m.tool_calls(f, "taffish_compile_source", dict(source=source))
+    view = content(preview)
+    flow = content(summary)["flow"]
+    assert view["ok"] and view["summary"]["flow"] == flow
+    steps = flow["steps"]
+    assert len(steps) == 8
+    for number, quote in enumerate(("'", '"'), 1):
+        path = f"log[{number}].txt"
+        step = steps[number - 1]
+        assert f"> {quote}{path}{quote}" in view["shell"]
+        assert step["redirects"][0]["target"] == path
+        assert step["streams"]["stdout"] == dict(kind="file", path=path, effect="truncate")
+    for step in steps[3:7]:
+        assert step["shell"] == "partial" and step["streams"] is None, step
+        assert not step["redirects"] and step["pipe_from"] is None
+    assert steps[-1]["streams"]["stdout"]["path"] == "last"
+
+
+def check_heredocs(f):
+    for body in ("cat <<'EOF' |\ndata\nEOF\n[[taf: taf-a ]] > out\n",
+                 "cat <<EOF\nfirst \\\nEOF\n[[taf: taf-a ]] > ghost\nEOF\n"):
+        body += "[[taf: taf-b ]] > last\n"
+        args = dict(source="<taffish>\n" + body)
+        summary, = m.tool_calls(f, "taffish_summarize_source", args)
+        preview, = m.tool_calls(f, "taffish_compile_source", args)
+        view = content(preview)
+        flow = content(summary)["flow"]
+        assert view["ok"] and view["summary"]["flow"] == flow and not flow["issues"]
+        a, b = flow["steps"]
+        assert (a["id"], a["command"], b["id"], b["command"]) == (1, "taf-a", 2, "taf-b")
+        assert a["shell"] == "partial" and a["streams"] is None and not a["redirects"], a
+        assert all(s["pipe_from"] is None and s["pipe_to"] is None for s in (a, b))
+        assert b["shell"] == "simple" and b["redirects"][0]["target"] == "last"
+        assert b["streams"]["stdin"] == dict(kind="inherited", channel="stdin")
+        assert b["streams"]["stdout"] == dict(kind="file", path="last", effect="truncate")
+        expected = body.replace("[[taf: taf-a ]]", '"$taffish_step_1"')
+        expected = expected.replace("[[taf: taf-b ]]", '"$taffish_step_2"')
+        assert view["shell"].endswith(expected)
 
 
 def parent_project(f, target=child):
@@ -178,10 +281,12 @@ def check_slots(f, args):
     assert foreign["reason"] == "target-mismatch" and typo["reason"] == "provided-mismatch"
     assert bad_entry["reason"] == "target-mismatch" and "helpQuery" not in bad_entry
     assert cycle["cycle"] and not cycle["helpResolved"]
-    child_page, repeated, bad, no_hash = m.query(
-        f, one["helpQuery"], dict(args, slot="one", trail=one["trail"]), dict(args, slot="absent"),
+    child_page, misplaced, repeated, bad, no_hash = m.query(
+        f, one["helpQuery"], dict(one["helpQuery"], trail=one["trail"]),
+        dict(args, slot="one", trail=one["trail"]), dict(args, slot="absent"),
         dict(target="parent", entry="#main", scenario="count", slot="one"))
     assert content(child_page)["appRef"] == pinned
+    assert misplaced["isError"] and "slot" in misplaced["content"][0]["text"]
     assert content(repeated)["slotResolution"]["cycle"] and bad["isError"] and no_hash["isError"]
     plan = dict(kind="app", appRef=view["appRef"], interfaceSha256=args["interfaceSha256"],
                 entry="#main", scenario="count", values={"sample_count": 3})
@@ -220,6 +325,58 @@ def check_slot_version(f, parent, version, data, *, both=False):
     for row in (*pages[:2], followed):
         page = content(row)
         assert page["appRef"] == artifact and page["interfaceSha256"] == catalog.digest(data), page
+
+
+def check_slot_changes():
+    f = m.fixture.Installation("mcp-slot-changes", bundled=raw)
+    f.cli("install", m.APP, m.VERSION)
+    parent = parent_project(f)
+    request = dict(parent, slot="one")
+
+    def resolve(args):
+        row, = m.query(f, args)
+        view = content(row)
+        slot = view["slotResolution"]
+        assert view["appRef"] == "taf-parent-v1.0.0-r1" and slot["helpResolved"], view
+        assert not slot["forwarded"] and not slot["overrideProven"] and len(slot["trail"]) == 1
+        query = slot["helpQuery"]
+        assert query["target"] == pinned and query["provenanceSha256"] == slot["provenanceSha256"]
+        child_page, = m.query(f, query)
+        child_view = content(child_page)
+        assert child_view["appRef"] == pinned and child_view["app"]["version"] == m.VERSION
+        assert query["interfaceSha256"] == child_view["interfaceSha256"]
+        for field in ("review", "reviewSha256", "source", "revision", "provenanceSha256"):
+            assert child_view[field] == slot[field], (field, slot)
+        return view, query
+
+    first, bundled = resolve(request)
+    request["provenanceSha256"] = first["provenanceSha256"]
+    assert first["slotResolution"]["review"] == "not-attested"
+    last_query = bundled
+    for revision, reason in ((1, "provenance-changed"), (2, "interface-changed")):
+        f.sync(revision)
+        f.cli("upgrade", "--interfaces", m.APP, m.VERSION, "--yes")
+        updated, child_query = resolve(request)
+        assert updated["provenanceSha256"] == first["provenanceSha256"]
+        assert updated["slotResolution"]["review"] == "verified"
+        assert child_query["interfaceSha256"] == catalog.digest(f.raw)
+        old, = m.query(f, last_query)
+        assert old["isError"] and old["structuredContent"]["reason"] == reason, old
+        last_query = child_query
+
+    # Replacing the private parent invalidates its old request independently
+    # of the still-valid child. A new lookup preserves the child's identity.
+    project = f.root / "parent"
+    path = project / "docs/interface.cwl"
+    doc = json.loads(path.read_bytes())
+    doc["taffish:revision"] = 2
+    path.write_bytes(catalog.encode(doc))
+    f.cli("install", "--from", str(project), "--force")
+    stale, = m.query(f, request)
+    assert stale["isError"] and stale["structuredContent"]["reason"] == "interface-changed", stale
+    current, resolved = resolve(dict(parent, slot="one", interfaceSha256=catalog.digest(path.read_bytes())))
+    assert current["revision"] == 2 and current["provenanceSha256"] != first["provenanceSha256"]
+    assert resolved == last_query
 
 
 def check_unsupported_child():
@@ -271,9 +428,13 @@ if __name__ == "__main__":
     check_compile_context(installation)
     check_container_tags(installation)
     check_steps(installation)
+    check_step_homes(installation)
+    check_streams(installation)
+    check_heredocs(installation)
     installation.env["TMPDIR"] = str(installation.root / "no scratch")
     check_slots(installation, parent)
     check_slot_version(installation, parent, m.VERSION, raw)
+    check_slot_changes()
     check_unsupported_child()
     check_prefixed_slots()
     print("Flow: source, dataflow, installed child, slot identity and parent-only plans passed")

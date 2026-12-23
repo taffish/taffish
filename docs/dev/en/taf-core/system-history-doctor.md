@@ -244,6 +244,8 @@ Unreadable or unsafe paths produce an incomplete-inspection notice; enumerated
 counts are not a claim of complete verification. `--verbose` and JSON retain
 full evidence. A missing legacy build manifest means unverified, not damaged.
 
+For verified software, `taf doctor hub` checks the installed description separately. In `--json` output, look for a diagnostic with `id` set to `hub_interface`. Its `status` is `error` for an invalid copy or `unknown` if the check could not finish. Missing optional data alone is harmless. Preserve the local files and inspect [`taf which APP VERSION-ID --json`](hub-list-which.md#hubwhich) before deciding how to proceed.
+
 To include historical versions in a repair preview, use
 `taf install --all-installed --repair --user` (or `--system`). Add `--yes` only
 after reviewing the complete plan. `--all --repair` still selects installed

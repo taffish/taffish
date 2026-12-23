@@ -10,11 +10,13 @@
 (defun %flow-query (view process)
   (han.json:json-object
    (cons "target" (getf view :artifact)) (cons "scope" (string-downcase (getf view :scope)))
-   (cons "interfaceSha256" (getf view :sha256)) (cons "entry" (gethash "id" process))))
+   (cons "interfaceSha256" (getf view :sha256)) (cons "provenanceSha256" (getf view :provenance-sha256))
+   (cons "entry" (gethash "id" process))))
 
-(defun %flow-child (command version-id scope)
+(defun %flow-child (command version-id scope &key user-home system-home)
   (let ((view (installed-interface-view command :version (%hub-version-selector version-id)
-                                                :scope scope)))
+                                                :scope scope :user-home user-home
+                                                :system-home system-home)))
     (cond ((not (eq :ready (getf view :status))) (values nil (getf view :reason)))
           ((not (%help-profile-p (getf view :profile))) (values nil "unsupported"))
           (t view))))
@@ -67,6 +69,7 @@ excluding this parent. Provided fields are declarations, not overrides."
                   (gethash "revision" result) (getf local :revision)
                   (gethash "source" result) (getf local :source)
                   (gethash "review" result) (getf local :review)
+                  (gethash "reviewSha256" result) (or (getf local :review-sha256) :null)
                   (gethash "provenanceSha256" result) (getf local :provenance-sha256))
             result))))))
 
@@ -140,13 +143,14 @@ excluding this parent. Provided fields are declarations, not overrides."
                              :words (coerce (reverse words) 'vector))))
                    inputs))))))
 
-(defun flow-step-help (step &key (scope :user) entry scenario)
+(defun flow-step-help (step &key (scope :user) entry scenario user-home system-home)
   "Describe a source step in a selected local scope. A matched launcher
 does not prove what a later shell will resolve or what an App will accept."
   (let ((command (getf step :command)) (args (getf step :arguments)))
     (unless (and (stringp command) (%string-prefix-p "taf-" command))
       (return-from flow-step-help (list :status "dynamic")))
-    (multiple-value-bind (view reason) (%flow-child command nil scope)
+    (multiple-value-bind (view reason)
+        (%flow-child command nil scope :user-home user-home :system-home system-home)
       (unless view (return-from flow-step-help (list :status "unavailable" :reason reason)))
       (let* ((matches (%flow-matching-entries view args))
              (process (if entry (find entry matches :key (lambda (p) (gethash "id" p)) :test #'equal)
@@ -155,6 +159,9 @@ does not prove what a later shell will resolve or what an App will accept."
              (use (and scenario form (%iv-find scenario (gethash "scenarios" form))))
              (identity (list :app-ref (getf view :artifact)
                              :interface-sha256 (getf view :sha256)
+                             :provenance-sha256 (getf view :provenance-sha256)
+                             :source (getf view :source) :revision (getf view :revision)
+                             :review (getf view :review)
                              :version-source (if (equal command (getf view :artifact)) "explicit" "local-alias"))))
         (unless process
           (return-from flow-step-help

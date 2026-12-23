@@ -22,15 +22,28 @@
                      (subseq source (if at (1+ at) start) end)))
       source))
 
-(defun %catalog-location-url (site location)
+(defun %catalog-fetch-location (location)
   (destructuring-bind (commit path) location
+    (%catalog-ensure (%catalog-hex-p commit 40) "location" "Invalid Catalog commit.")
+    (values commit (%catalog-location-path path))))
+
+(defun %catalog-encoded-path (path)
+  ;; Validated v2 segments contain only URL-unreserved ASCII and literal +.
+  ;; Preserve separators and encode + only for HTTP, never for a local mirror.
+  (with-output-to-string (out)
+    (loop for ch across path
+          do (if (char= ch #\+) (write-string "%2B" out) (write-char ch out)))))
+
+(defun %catalog-location-url (site location)
+  (multiple-value-bind (commit path) (%catalog-fetch-location location)
     (ecase site
-      (:github (format nil "~A~A/~A" +catalog-url-prefix+ commit path))
+      (:github (format nil "~A~A/~A" +catalog-url-prefix+ commit (%catalog-encoded-path path)))
       (:gitee (format nil "https://~A/~A/interface-catalog/raw/~A/~A"
-                      *default-gitee-host* *default-gitee-owner* commit path)))))
+                      *default-gitee-host* *default-gitee-owner* commit (%catalog-encoded-path path))))))
 
 (defun %catalog-local-asset (index-source location)
-  (destructuring-bind (commit path) location
+  (%catalog-ensure (eq :local (%catalog-site index-source)) "location" "Expected a local Index.")
+  (multiple-value-bind (commit path) (%catalog-fetch-location location)
     (let* ((index (or (%hub-file-url-path index-source) index-source))
            (mirror (han.path:parent-directory-pathname (han.path:absolute-pathname index))))
       (han.path:join-path (%hub-selected-root mirror) "interface-catalog/" commit path))))
@@ -112,6 +125,10 @@
           (return destination))
         (when (%catalog-safe-file destination t) (delete-file destination))
         (cond
+          ;; curl can stop at Content-Length before writing any bytes. A
+          ;; successful HTTP response over the cap contradicts the binding.
+          ((and (not index-p) (eql code 63) (equal status "200"))
+           (%catalog-fail "size" "Response exceeds ~D bytes." limit))
           ((and (eql code 0) (equal status "302") (eq site :gitee)
                 (not redirected) (%catalog-gitee-redirect-p url target))
            (setf current target redirected t))
@@ -183,41 +200,10 @@
                                         :if-exists :error :if-does-not-exist :create)
          (%catalog-copy-bounded (%catalog-local-asset index-source location) out limit)))
       ((:github :gitee)
-       ;; A signed redirect can have a larger HTML body than the small parts
-       ;; table. Its data is discarded and never treated as the requested file.
+       ;; The discarded Gitee redirect body can be larger than an empty
+       ;; catalog.json. The final file still has to match its declared length.
        (%catalog-download (%catalog-location-url site location) destination
                           (if (eq site :gitee) (max 4096 limit) limit) site)))
     (let ((n (%catalog-check-fetched destination limit bytes sha)))
       (unless (eq site :local) (incf *catalog-transferred-bytes* n)))
     destination))
-
-(defun %catalog-fetch-parts (site index-source manifest destination)
-  (let* ((parts (getf manifest :parts))
-         (source (getf parts :source))
-         (directory (han.path:parent-directory-pathname destination))
-         (table (han.path:join-path directory "interface-catalog.zip.parts"))
-         (prefix (subseq (second source) 0 (1+ (position #\/ (second source) :from-end t)))))
-    (%catalog-fetch site index-source source table 16384
-                    :bytes (getf parts :bytes) :sha (getf parts :sha))
-    (let ((rows (%catalog-part-rows manifest (%catalog-read-bytes table 16384))))
-      (with-open-file (out destination :direction :output :element-type '(unsigned-byte 8)
-                                       :if-exists :error :if-does-not-exist :create)
-        (loop for (name size sha) in rows
-              for location = (list (first source) (concatenate 'string prefix name))
-              for file = (han.path:join-path directory name)
-              do (%catalog-fetch site index-source location file size :bytes size :sha sha)
-                 (%catalog-copy-bounded file out size)
-                 (delete-file file))))
-    (%catalog-check-fetched destination +catalog-zip-limit+
-                            (getf manifest :zip-bytes) (getf manifest :zip-sha))
-    destination))
-
-(defun %catalog-fetch-archive (site index-source manifest destination)
-  (let ((source (getf manifest :zip-source)))
-    (if (and (getf manifest :parts)
-             (or (eq site :gitee)
-                 (and (eq site :local)
-                      (not (%catalog-safe-file (%catalog-local-asset index-source source) t)))))
-        (%catalog-fetch-parts site index-source manifest destination)
-        (%catalog-fetch site index-source source destination +catalog-zip-limit+
-                        :bytes (getf manifest :zip-bytes) :sha (getf manifest :zip-sha)))))

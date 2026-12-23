@@ -14,7 +14,7 @@ _taf() {
     'info:Show app information'
     'install:Install apps from TAFFISH-HUB'
     'outdated:Show installed apps older than local index'
-    'upgrade:Install newer indexed versions'
+    'upgrade:Upgrade apps or update interface descriptions'
     'prune:Remove older local app versions'
     'uninstall:Uninstall local apps'
     'list:List installed or indexed apps'
@@ -144,19 +144,25 @@ _taf() {
         '*:app or command:'
       ;;
     upgrade)
+      local -a upgrade_options
+      upgrade_options=('(-f --force -a --all -k --kind --tools --flows --prune-old --prompt)--interfaces[update interface descriptions only]')
+      if (( $words[(Ie)--interfaces] )); then
+        upgrade_options+=('--all-installed[select all installed versions in this scope]')
+      fi
       _arguments \
         '(-h --help)'{-h,--help}'[show help]' \
         '(-u --user -s --system)'{-u,--user}'[upgrade user home]' \
         '(-u --user -s --system)'{-s,--system}'[upgrade system home]' \
         '(-n --dry-run -y --yes)'{-n,--dry-run}'[print plan only]' \
         '(-n --dry-run -y --yes)'{-y,--yes}'[apply upgrade plan]' \
-        '(-f --force)'{-f,--force}'[replace existing paths]' \
-        '(-a --all)'{-a,--all}'[upgrade all installed apps]' \
-        '(-k --kind)'{-k,--kind}'[filter by kind]:kind:(tool flow all)' \
-        '--tools[filter by tool]' \
-        '--flows[filter by flow]' \
-        '--prune-old[remove older versions after upgrade]' \
-        '--prompt[allow git credential prompts]' \
+        "${upgrade_options[@]}" \
+        '(--interfaces --all-installed -f --force)'{-f,--force}'[replace existing paths]' \
+        '(--interfaces --all-installed -a --all)'{-a,--all}'[upgrade all installed apps]' \
+        '(--interfaces --all-installed -k --kind)'{-k,--kind}'[filter by kind]:kind:(tool flow all)' \
+        '(--interfaces --all-installed)--tools[filter by tool]' \
+        '(--interfaces --all-installed)--flows[filter by flow]' \
+        '(--interfaces --all-installed)--prune-old[remove older versions after upgrade]' \
+        '(--interfaces --all-installed)--prompt[allow git credential prompts]' \
         '(-j --json)'{-j,--json}'[print JSON]' \
         '*:app or command:'
       ;;

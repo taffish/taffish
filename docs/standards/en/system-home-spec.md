@@ -112,41 +112,17 @@ Snapshot files:
 
 The timestamp uses UTC with `:` and `-` removed. A numeric suffix such as
 `.1` before `.json` distinguishes snapshots written in the same second.
-Writers use `<home>/index/.update.lock` when switching the active index or catalog.
-
-When the CLI syncs a catalog, `<home>/index/catalog-source.json` records the raw Index SHA-256 and its source class. The receipt uses `taffish.catalog-source/v1`. It stores no credentials or source URLs. If it is missing or out of sync with an existing catalog, run `taf update` again in the same scope before requesting a new copy.
+Writers use `<home>/index/.update.lock` when switching the Index and origin. The `taffish.catalog-source/v2` record at `<home>/index/catalog-source.json` binds the raw Index SHA-256, installation scope, site and trust class. Only a local mirror stores an absolute Index path. Network credentials and signed redirect URLs stay out of the record.
 
 ## Optional Interface Catalog Cache
 
-`taf update` creates this cache on demand in the selected user or system home.
-
 ```text
-<home>/interface-catalog/
-  current.json
-  history-anchor.json
-  snapshots/<snapshot-id>/
-    snapshot.json
-    app-source-anchors.json
-    history.json
-    receipt.json
-  objects/<archive-sha256>.zip
-  staging/
+<home>/interface-catalog/manifests/<manifest-sha256>.json
+<home>/interface-catalog/objects/<archive-sha256>.zip
+<home>/interface-history/<identity-and-revision-key>.json
 ```
 
-`current.json` identifies a local snapshot and the digest of its receipt.
-The receipt records the source, pinned manifest, hashes, coverage counts and
-validator version. Each ZIP holds `catalog.json` and the original CWL and review
-files. Multiple snapshots can share the same ZIP. Temporary downloads and parts
-stay in the staging area.
-
-Each receipt pins `history.json`, the cumulative manifest and description digests for each source class. Immediately before switching `current.json`, the updater saves a second pointer in `history-anchor.json`. Install and repair use only `current.json`.
-
-If the current pointer is missing or its JSON file is truncated, preserve the cache and the history anchor. Run `taf update` in the original scope using the source class and pinned manifest named in the warning. The updater checks the selected snapshot again before restoring access, including after an interrupted first activation. If the source has already advanced, restore `current.json` and its referenced files from a known-good backup of this home, then run `taf update` against the current Index. A pre-anchor development cache which already lost its pointer has no evidence identifying an activated snapshot. Restore its known-good backup to preserve that history. The updater never selects an orphan directory by date.
-
-The catalog pointer changes only after verification. An index update can
-therefore succeed while the previous catalog remains active. System metadata
-and ZIPs are readable by users and writable by the administrator. See the
-[index specification](hub-index-spec.md) for the separate offline input layout.
+The CLI refresh fetches only `catalog.json` alongside the Index. Each on-demand ZIP is at most 8 MiB and holds only `interface.cwl` followed by `review.json`, up to 32 MiB each. The client verifies each object before use. A `.rejected` marker records mismatched manifest bytes until the correct document is obtained. History survives cache removal. A verified revision is immutable for its trust class and release identity. GitHub and Gitee share official history. Local mirrors have separate history. Legacy bulk caches supply historical evidence only. System data is administrator-written and user-readable. See the [Index specification](hub-index-spec.md).
 
 ## App Installation Layout
 
@@ -164,13 +140,14 @@ install.json
 interfaces/current.json
 interfaces/generations/<id>/interface.cwl
 interfaces/generations/<id>/provenance.json
+interfaces/generations/<id>/review.json  # v2 catalog only
 ```
 
 `source/` stores the cloned or copied taf-app source. `install.json` stores install metadata; see [TAFFISH Install Metadata Specification](install-metadata-spec.md).
 
 The optional `interfaces/` directory belongs to this installation. The pointer
-selects a complete pair of files. Removing the shared catalog does not remove
-an adopted copy. Neither file changes the source tree or its build snapshot.
+selects the original, its provenance and any required review. Removing the shared catalog does not remove
+an adopted copy. Adoption leaves intact the source tree or its build snapshot.
 
 ## Command Bin
 

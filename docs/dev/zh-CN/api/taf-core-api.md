@@ -11,7 +11,7 @@
 | `*default-github-host*` | 默认 GitHub host，当前 `github.com`。 |
 | `*default-github-owner*` | 默认 GitHub owner，当前 `taffish`。 |
 | `*default-container-registry*` | 默认容器 registry，当前 `ghcr.io`。 |
-| `*default-docker-base-image*` | `taf new --docker` 的默认 base image。 |
+| `*default-docker-base-image*` | `taf new NAME --tool --docker` 的默认 base image。 |
 | `*default-index-repository*` | 默认 index repository。 |
 | `*default-index-branch*` | 默认 index branch。 |
 
@@ -58,7 +58,7 @@
 :dependencies :smoke :dockerfile :container-build-platforms
 ```
 
-始终返回 `:interface-status`（`:missing`、`:template` 或 `:ready`）。文件存在时，还会返回 profile、描述修订号、覆盖情况、诊断及 SHA-256。[项目检查结果](../taf-core/project-check.md#输出-project-plist)
+检查通过时，`:interface-status` 为 `:missing`、`:template` 或 `:ready`。文件存在且有效时，还会返回 profile、描述修订号、入口覆盖情况和 SHA-256。两个保留字段 `:interface-stale-translations` 和 `:interface-binding-notes` 分别固定为 `0` 和 `nil`。检查失败时会报错。[项目检查结果](../taf-core/project-check.md#输出-project-plist)
 
 副作用：默认 verbose 时打印摘要，不修改文件。
 
@@ -200,9 +200,11 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 (taf.core:plan-interface-invocation document entry scenario values &optional context)
 ```
 
-1. 先读取选定的安装版本。仅 `:status :ready` 返回经过本机核验的 `:document`。同时保留该安装的 profile、描述修订、来源、SHA-256 与审核状态。读取不更新参数库，也不修复安装。
+1. 先读取选定的安装版本。仅 `:status :ready` 返回经过本机核验的 `:document`。同时保留该安装的 profile、描述修订、来源、`:sha256` 和 `:provenance-sha256`。来源记录变化时 CWL 摘要可能相同。读取全程离线，不修复安装。
 2. 在已核实的 `help-v1` 描述里选择入口 ID 和用法键。`values` 为以输入 ID 为键的 JSON 对象。判定器返回 JSON 对象，包含有效输入、规则结论、已知的逻辑命令词、风险、缺口及诊断。交互或流信息缺失时，计划可能受限。
 3. 用规划器获取封装命令参数。检查返回 plist 中的 `:status`、`:diagnostics`、`:assessment` 及可能存在的 `:collection-restriction`。参数计划就绪不授予执行权限，规划过程不运行命令。
+
+资料可用时，`:review` 的 `"verified"` 表示已核验 v2 库审核原件，`"approved"` 表示旧版库凭据记录了通过审核，`"not-attested"` 表示随包文件没有这项证明。有审核摘要时可读取 `:review-sha256`。
 
 两个调用均要求事先通过校验的 `ready` 描述。遇到未知 profile 字符串，判定器报错，规划器返回 `:status "unsupported"` 和空 `:argv`。缺少 profile 或其值不是字符串时，规划器返回 `:status "invalid"`。两者均不能代替整份文件的校验。
 
@@ -211,12 +213,13 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 ### `taf.core:flow-step-help`
 
 ```lisp
-(taf.core:flow-step-help step &key (scope :user) entry scenario)
+(taf.core:flow-step-help step &key (scope :user) entry scenario user-home system-home)
 ```
 
 从 [`analyze-taf-flow`](taffish-core-api.md#taffishcoreanalyze-taf-flow) 的结果中取一个
 步骤的 plist，指定本地安装范围（`:user` 或 `:system`），可选传子 App 的入口 ID
-和用法键。根据返回 plist 的 `:status` 判断下一步。
+和用法键。查询时会将 `:user-home` 和 `:system-home` 传给 `installed-interface-view`。
+未指定所选范围的根目录时，进程按原有规则选择目录。根据返回 plist 的 `:status` 判断下一步。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -277,7 +280,7 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 
 读取远端或本地索引，写入 `index/current.json` 及快照，返回 `:scope`、`:home`、`:source`、`:current-file`、`:snapshot-file`、`:timestamp` 和 `:bytes`。
 
-关键字参数 `:sync-interface-catalog` 默认为 `nil`。CLI 的 `taf update` 显式传入 `t`，同步索引声明的可选参数库，可能下载文件并更新本地参数库缓存。启用后，返回值另含 `:interface-catalog` plist，其中的 `:status` 单独记录参数库同步结果。[interface 参数库](../taf-core/hub-index-query.md#interface-参数库)
+索引和来源记录（`index/catalog-source.json`）共用写锁。关键字参数 `:sync-interface-catalog` 默认为 `nil`。CLI 的 `taf update` 显式传入 `t`，只核验和缓存可选的[参数库清单](../taf-core/hub-index-query.md#interface-参数库)。启用后，返回值另含 `:interface-catalog` plist，其中的 `:status` 单独记录清单同步结果。此操作不下载逐版 ZIP，也不改动已安装的资料。
 
 ### `taf.core:hub-info` / `hub-info-many`
 
@@ -287,7 +290,9 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 
 副作用：默认 verbose 时打印结果，不修改文件。
 
-返回：解析结果 plist，包含 `:package-name`、`:version-id`、`:record` 等。
+`hub-info` 返回解析结果 plist，包含 `:package-name`、`:version-id` 和 `:record`。`hub-info-many` 返回含 `:targets`、`:target-count` 与 `:results` 的汇总。
+
+`:version-id` 始终指定精确 ID。`hub-info-many` 和普通的 `hub-install-many` 默认将 `:targets` 视为独立请求。CLI 传入 `:positionals-p t` 启用[两个位置参数的选版规则](../../../standards/zh-CN/hub-index-spec.md#查询解析)，该选项默认为 `nil`。
 
 ### `taf.core:hub-search`
 
@@ -301,7 +306,7 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 
 稳定性：稳定。
 
-作用：安装 hub app。
+`hub-install-many` 在写入前解析全部直接目标并检查路径冲突。选版和依赖解析共用同一份索引快照。后续获取源码或构建失败时，已成功安装的版本可能保留。
 
 副作用：
 
@@ -311,15 +316,16 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 4. 写 launcher。
 5. 写 install metadata。
 6. 递归安装依赖。
+7. 准备并采用[指定版本的资料](../taf-core/hub-install-uninstall.md#安装后的参数资料检查)。实际安装时可能获取单件 ZIP 并写入缓存和历史。可选的 `:interface` 字段独立报告资料处理结果。
 
-支持 `dry-run-p`。dry-run 不应写文件。
+传入 `:dry-run-p t` 时离线预演，不写入文件。
 
 可选 `:repair-p` 默认为 `nil`。为 `t` 时，先对全部选中对象只读预检，仅重建来源、身份、
-受管理路径及固定源码 commit 均通过修复检查的已有索引身份。verified 目标跳过；任一
+受管理路径及固定源码 commit 均通过修复检查的已有索引身份。已验证的构建保留，资料仍可更新。任一
 blocked 目标阻断整批写入。显式目标缺失、未知 schema、私有来源及自定义 launcher 均受阻。
 repair 不递归安装依赖，拒绝 `:force-p`；单项 API 的 repair 模式也拒绝调用方提供
 `:record`。用 `:dry-run-p t` 预览，否则显式单项/多项 repair 会执行。
-opt-in 返回 `taffish.repair-plan/v1`，普通调用的返回结果不变。暂存、备份、验证、回滚和
+启用后返回 `taffish.repair-plan/v1`，`:items` 的每项可单独报告 `:interface`。暂存、备份、验证、回滚和
 中断 journal 限制见[修复策略](../taf-core/hub-maintenance.md#显式修复)。不新增 MCP
 repair 参数或执行入口。
 
@@ -358,7 +364,7 @@ app/依赖。一个旧身份可通过 `hub-install` 的显式 `:version-id` 指�
 `:all-installed-p` 默认为 `nil`，必须配合 `:repair-p t`。为真时从本地全部已安装版本
 选择目标，而非 index.latest；缺失或无法解析的记录保持受阻。类型/作用域筛选、
 预览/yes 和既有安全预检仍适用。修复结果新增 `selection`：`index-latest`、
-`installed-all-versions` 或 `explicit`；已有字段和普通安装结果不变。
+`installed-all-versions` 或 `explicit`。已有软件字段不变。
 
 ### `taf.core:hub-outdated`
 
@@ -368,6 +374,8 @@ app/依赖。一个旧身份可通过 `hub-install` 的显式 `:version-id` 指�
 ahead、missing-index、local-project 或 not-installed 状态。
 
 副作用：默认 verbose 时打印，不修改文件。
+
+`:items` 的软件比较与 `:interfaces` 的资料比较相互独立。后者为向量，每个选中的已安装版本对应一项，包含 `:active`，并在可判断时给出 `:recommended`、`:cached` 和 `:requires-fetch`。查询不下载缺失资料。
 
 ### `taf.core:hub-upgrade`
 
@@ -379,6 +387,17 @@ ahead、missing-index、local-project 或 not-installed 状态。
 本地/私有 `local-project` 安装会被跳过。
 
 支持 `dry-run-p`；dry-run 不应写文件。
+
+### `taf.core:hub-upgrade-interfaces`
+
+```lisp
+(taf.core:hub-upgrade-interfaces &key targets all-installed-p (scope :user)
+  user-home system-home system-bin-dir dry-run-p yes-p json-p (verbose t))
+```
+
+精确指定一个目标，例如 `:targets '((:query "agat" :version-id "1.7.0-r1"))` 或 `:targets '("taf-agat-v1.7.0-r1")`。要选择全部已安装版本，省略 `:targets` 并传入 `:all-installed-p t`。
+
+[单独更新资料](../taf-core/hub-maintenance.md#单独更新已安装版本的说明)默认离线预演。只有 `:yes-p t` 允许取件和启用，不能与 `:dry-run-p t` 同用。该操作不修复或升级软件。返回的 plist 包含 `:schema "taffish.interface-upgrade/v1"`、`:summary`、`:items` 向量和 `:exit-code`。任一项失败则退出码为 1，保留已成功的变更。如需只取返回值，传入 `:verbose nil`。
 
 ### `taf.core:hub-prune`
 
@@ -414,7 +433,7 @@ package-plan 结构。JSON 输出保留每个 item。默认文本只隐藏状态
 
 稳定性：稳定。
 
-作用：卸载本地 app。
+`hub-uninstall-many` 在删除前检查所选作用域的本地目标。可选参数 `:positionals-p` 默认为 `nil`。CLI 传入 `t` 以[拦截有歧义的卸载](../taf-core/hub-install-uninstall.md#query-匹配)，即使传入 `:force-p t` 仍会检查。两个卸载接口均不根据上游版本自动选择包装。
 
 副作用：
 
@@ -445,7 +464,9 @@ mode：
 
 作用：定位已安装 app 的 launcher、command file、source、metadata 等路径。
 
-支持 JSON 输出，JSON schema 为 `taffish.which/v1`。
+`hub-which-many` 默认将目标逐项独立处理。CLI 传入 `:positionals-p t`，按本地收据区分完整版本 ID 和第二个已安装产物。
+
+`taffish.which/v1` JSON 输出中的 [`interface` 字段](../taf-core/hub-list-which.md#hubwhich)报告本地实际启用的资料，无需索引。
 
 ## System API
 
@@ -552,11 +573,12 @@ scope init 需要 root。它不修改 shell/editor 配置或权限，不启动�
 | `project-run` | 执行生成 shell。 |
 | `project-build` | 可能改写 Flow 依赖、替换 target 产物或构建镜像。 |
 | `project-publish` | git/gh 发布操作。 |
-| `hub-update` | 写入索引，可能访问网络。启用 `:sync-interface-catalog` 时还可更新参数库缓存。 |
-| `hub-install` | clone/copy/build/write launcher。 |
+| `hub-update` | 写入索引与来源。可联网获取索引，启用 `:sync-interface-catalog t` 时还可获取清单。 |
+| `hub-install` | 克隆或复制源码、构建并写入启动器，可能获取并启用选中的资料。 |
 | `hub-install-from-project` | 复制和构建本地项目，写入安装记录和启动器。 |
 | `hub-install-all` | `yes-p` 为真时可能批量 clone/copy/build/write launcher。 |
 | `hub-upgrade` | `yes-p` 为真时可能安装新版本 app。 |
+| `hub-upgrade-interfaces` | `:yes-p t` 时可下载所选 ZIP，写入缓存与历史，切换已安装的资料。 |
 | `hub-prune` | `yes-p` 为真时删除旧本地安装目录和 launcher。 |
 | `hub-uninstall` | 删除安装目录和 launcher。 |
 | `system-config-init` | 写 config。 |

@@ -109,11 +109,11 @@ exec <command_file> "$@"
 
 ## command alias 刷新
 
-当同一 command 安装多个版本时，unversioned alias 应指向最新 version id。
+在同一安装范围和 bin 目录内，同一个 App 的多个版本可共用默认命令，指向该 App 已装的最新版本。替换或删除已有命令前，TAFFISH 会按安装收据核对启动器内容。若命令属于其他 App 或已被手动修改，即使加上 `--force`，操作也会停止。
 
 所选 home（包括默认用户 home）可以是目录软链接。0.12.0 收据可能保留链接路径，新收据可能记录物理路径。两者指向同一 bin 目录时，共同参与默认命令的版本选择和卸载后的回选。PATH 检查也识别这两种写法。已有收据保留原路径。
 
-个人安装的 home/bin 也可链接至同一 home 内独立的命令目录。目标须已存在，且位于 TAFFISH 管理的数据目录之外。新收据记录物理目录，安装、修复和卸载也识别旧收据中的链接路径。TAFFISH 替换或删除该目录内的已有命令前，须核实它与已装 App 的启动器一致。
+个人安装的 home/bin 也可链接至同一 home 内独立的命令目录。目标须已存在，且位于 TAFFISH 管理的数据目录之外。新收据记录物理目录，安装、修复和卸载也识别旧收据中的链接路径。
 
 如果 0.12.0 个人安装的 home/bin 指向 home 外部，升级前可先在 home 内建立专用目录，将旧 install.json 收据列出的版本启动器和默认启动器中属于本次安装的普通文件复制进去，并保留可执行权限。随后将 home/bin 链接指向新目录，通过 home/bin 核对带版本的命令和默认命令。核对完前保留原文件。原本记录 home/bin 的收据可继续使用。
 
@@ -140,35 +140,26 @@ install metadata。
 5. `taf prune` 只删除旧 TAFFISH install root 和 launcher，不能删除共享的
    Docker/Podman/Apptainer 镜像、cache 或 SIF 文件。
 
-机器可读维护输出使用：
+读取[维护计划](../../dev/zh-CN/taf-core/hub-maintenance.md)时，先按操作识别 JSON 格式。即使只做预览，也要检查退出码和各项结果。
 
-```text
-taffish.package-plan/v1
-```
+| 预览示例 | JSON 字段 | 格式标识 |
+| --- | --- | --- |
+| `taf upgrade --all --dry-run --json` | `schema_version` | `taffish.package-plan/v1` |
+| `taf install --all --repair --dry-run --json` | `schema_version` | `taffish.repair-plan/v1` |
+| `taf upgrade --interfaces --all-installed --json` | `schema` | `taffish.interface-upgrade/v1` |
 
-JSON package plan 保留完整 item 列表，包括 current 和 skipped items。面向人的
+普通软件计划（`taffish.package-plan/v1`）保留完整 item 列表，包括 current 和 skipped items。面向人的
 文本输出可以隐藏 skipped items，并在没有本地状态变化计划时报告 `no changes`。
 
 ## 可选参数资料
 
-本体收据沿用 `taffish.install/v1`。新装成功后核对冻结的 `docs/interface.cwl`。
-仅原件缺失时，才在同一 home 的本地库中离线查询。规范仓库、包名、包含 `-rN` 的完整版本、
-命令和已核实的源码提交必须完全一致。私有项目只采用随包文件。资料缺失或被拒用不影响健康的 App。
+本体收据沿用 `taffish.install/v1`。安装软件后核对仓库、来源提交、包名和完整包装版本。Index 明确指定来源时只用该来源。`bundled` 核验冻结的 `docs/interface.cwl` 是否符合绑定，`catalog` 获取并验证对应单件和审核记录。显式 null 表示没有推荐。私有项目或缺少该字段的旧条目可用项目自己的原文。资料无效或暂不可用不影响本体安装成功。预演不下载单件。
 
-安装副本须非空且不超过 32 MiB，修复预览与写入使用同一限制。
-版本根下的 `interfaces/current.json` 使用 `taffish.installed-interface/v1`。
-`generation` 选择 `interfaces/generations/` 下的目录，`provenance_sha256` 绑定其中的
-`provenance.json`。这份 `taffish.interface-provenance/v1` 记录包含 App 身份、经核实的来源提交
-（如有）、`bundled` 或 `catalog` 来源、profile、描述修订、覆盖情况和本机静态检查结论，
-并用字节数及 SHA-256 绑定 `interface.cwl` 原文。库来源另记快照、清单、ZIP、成员和已批准的审核记录摘要。
+版本根下的 `interfaces/current.json`（`taffish.installed-interface/v1`）以 `generation` 选中 `interfaces/generations/` 中的一代，以 `provenance_sha256` 绑定 `provenance.json`。来源记录保存 App 身份、来源、协议、修订、`interface.cwl` 的长度与 SHA-256。按 Index 采用的 `taffish.interface-provenance/v2` 另存范围与 Index 摘要。库来源还保存 `review.json` 原文、所选条目、站点、仓库、提交、清单摘要和核验状态。仍能读取本地及历史 v1 记录。随包资料不附带库审核。
 
-来源记录与经核验的原文均须标明 `help-v1`。不支持的描述不能用于提供参数或生成计划。本机静态检查为 `ready` 不能证明已获参数库审核批准，也不授予执行权限。
+只有核实的英文 `help-v1` 可以提供参数。凭据可核实的开发期 `help-v1-draft5` 可换成正式描述，两个协议的修订号不作比较。其他不支持的资料不能据此授权切换。重建时可将完整但不受支持的旧凭据存入 `interfaces/blocked.json` 的 `unsupported_provenance`，以摘要绑定。
 
-重建 App 时，若原副本完整但协议不受支持，`interfaces/blocked.json` 可用 `unsupported_provenance` 保留原来源记录，原始字节须与 `provenance_sha256` 匹配。此证据用于保护来源和修订，防止同号异文替换，不能据此启用描述。证据缺失或损坏时仍按原恢复规则检查。
-
-写入方准备好整对文件后再原子切换指针。已有版本用 `taf install APP VERSION --repair`。
-仅补资料时保留 `install.json`、构建产物和启动器。显式修复可采用同一身份的更高库修订，
-禁止以较低修订或同修订的不同原文替换当前副本。
+同一安装版本拒绝降级和同号异文。失败时保留已核实的当前代。健康安装只换说明，不重建、不更新依赖、不改启动器。单件获取在安装锁外，切换指针前持 Index 锁复核索引身份和来源站点。
 
 对于索引指向的本地 Git linked worktree，安装收据可含 `linked_worktree_interface_blob`。提交内有普通描述时记录其 Git blob ID，路径不存在时为 JSON null，无法核实的条目记为 `unverified`。离线修复用收据核对原文字节，无须访问原工作树，也不跟随复制后的 Git 指针。旧收据没有这项依据时，App 仍可使用，参数资料可能提示无法核实。
 

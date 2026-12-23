@@ -111,6 +111,14 @@ Safety:
       ((stringp value) value)
       (t (princ-to-string value)))))
 
+(defun %home-override (arguments key)
+  ;; Only an omitted override may fall back to the server's home.
+  (multiple-value-bind (value present-p) (gethash key arguments)
+    (when present-p
+      (unless (and (stringp value) (plusp (length value)))
+        (error "~A must be a nonempty directory path." key))
+      value)))
+
 (defun %json-bool (object key &optional default)
   (multiple-value-bind (value present-p)
       (%json-get object key)
@@ -239,7 +247,7 @@ Safety:
                 (cons "version" *taffish-mcp-version*)))
 
 (defun %mode-instructions ()
-  (format nil "TAFFISH MCP (~A). This connection: ~A Check taffish_get_version and tools/list per connection. Recheck workspace, scope, installation and exact version after management changes. Keep cursors and plans on the issuing connection. For syntax use taffish_get_help topic reference. For installed options start with taffish_get_app_interface(target), then select returned IDs. Never invent IDs or hashes. Use taffish_plan_invocation with kind=app and typed values to check a scenario. For exact raw argv and a shell preview only, use taffish_compile_app_invocation even without an interface. Compilation cannot validate App options or authorize a run. Publishing, arbitrary shell and image builds are unavailable."
+  (format nil "TAFFISH MCP (~A). This connection: ~A Check taffish_get_version and tools/list per connection. Recheck workspace, scope, installation and exact version after management changes. Keep cursors and plans on the issuing connection. For TAF syntax use taffish_get_help topic flow, section Quick start. Preview drafts with taffish_compile_source and sample args. For installed options start with taffish_get_app_interface(target), then select returned IDs. Never invent IDs or hashes. Use taffish_plan_invocation with kind=app and typed values to check a scenario. For exact raw argv and a shell preview only, use taffish_compile_app_invocation even without an interface. Compilation cannot validate App options or authorize a run. Publishing, arbitrary shell and image builds are unavailable."
           (%mcp-mode)
           (cond ((%mcp-execution-enabled-p)
                  "Management writes are disabled. Check taffish_check_execution, then executionEligible on the exact plan. Use taffish_request_run_review for independent human review and taffish_start_approved_run only after approval of that plan. Check taffish_get_run_result before retrying. Never approve for the user.")

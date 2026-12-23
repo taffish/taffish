@@ -13,14 +13,16 @@ It delegates TAF compilation to `taffish-core`.
 | File | Role |
 | --- | --- |
 | `i18n.lisp` | Register Hub/package human messages and map stable plan/status values to localized presentation. |
-| `update.lisp` | Update the local Index and optionally synchronize the interface catalog. |
-| `catalog-common.lisp`, `catalog-manifest.lisp`, `catalog-fetch.lisp` | Share bounded I/O and locking, check manifest and part metadata, and fetch archives. |
-| `catalog-verify.lisp`, `catalog-cache.lisp` | Verify releases, source anchors, approvals and archive contents before switching the [active catalog](hub-index-query.md#interface-catalog). |
+| `update.lisp` | Save the local Index and its origin, then optionally sync the [catalog manifest](hub-index-query.md#interface-catalog). |
+| `catalog-common.lisp`, `catalog-manifest.lisp`, `catalog-fetch.lisp` | Bound I/O, validate declarations and fetch the manifest or a single version ZIP. |
+| `catalog-cache.lisp`, `catalog-object.lisp` | Recheck Index authorization and cache the manifest and individual ZIPs by digest. |
+| `catalog-verify.lisp`, `catalog-history.lisp` | Check the ZIP, release identity, CWL and review, then guard against changes at the same revision. |
 | `info.lisp` | Load index and resolve package, command, artifact, version. |
 | `search.lisp` | Search index. |
 | `install.lisp` | Install Hub packages. |
-| `install-interface.lisp` | Select and validate a bundled or catalog interface after installation or during repair. |
-| `install-interface-store.lisp` | Read and publish the installed version's interface and provenance together. |
+| `install-interface.lisp` | Prepare and validate the bundled file or ZIP selected for the exact release. |
+| `install-interface-store.lisp` | Read and publish an installed generation with its provenance and any review. |
+| `interface-status.lisp`, `interface-upgrade.lisp` | Compare active and recommended descriptions, then preview or apply [description updates](hub-maintenance.md#updating-only-installed-descriptions). |
 | `installed-view.lisp` | Resolve an installed version or verified alias in one scope and check the receipt, launcher, snapshot and active description. |
 | `flow-help.lisp` | Look up one child by source step or declared slot using local `help-v1` descriptions. |
 | `invocation.lisp` | Compile a local file, project or frozen App source for an isolated MCP plan. See the [interface API](../api/taf-core-api.md#interface-api). |
@@ -50,9 +52,12 @@ Online selection and local ordering are separate:
 - By default a package name selects `packages[name].latest`. A command name
   uses `commands[command].version` when set, falling back to the package
   default if missing or null. An artifact name pins its exact version.
+- For a specific upstream version, `taf info APP VERSION` and ordinary
+  `taf install APP VERSION` select the highest numeric packaging release
+  for that exact version, including prereleases. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
 - With `latest: null`, the package has no default. Select a version explicitly
-  or use an exact artifact. Batch install, outdated and upgrade follow the
-  package default and never infer one from the largest indexed version.
+  or use an exact artifact. For software selection, `taf install --all`,
+  `taf outdated` and `taf upgrade` follow the package default and never infer one from the largest indexed version.
 - If that exact target is installed, maintenance considers its version current;
   separate validation evidence determines warnings or blocked writes.
   Otherwise a newer local version is kept; bulk maintenance never downgrades it.
@@ -83,7 +88,8 @@ explicit exact-version `install --repair --dry-run` plan; back up local changes
 and confirm the source. Repair is opt-in and never triggered by doctor. `--all --repair`
 selects installed index.latest only. `--all-installed --repair` selects all local
 installed versions, including historical versions. Neither selector installs
-missing versions/dependencies or upgrades; verified targets are skipped. Any blocked target stops
+missing versions or dependencies, or upgrades software. Verified builds stay in place
+but their descriptions can change. Any blocked target stops
 the whole batch before writes. See [repair policy](hub-maintenance.md#explicit-repair).
 
 `--prune-old` applies this policy only within the selected batch after successful

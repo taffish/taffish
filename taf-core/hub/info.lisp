@@ -63,13 +63,38 @@
                  :command label
                  :target (%hub-repr target)))))
 
-(defun %hub-normalize-targets (targets label)
+(defun %hub-positional-version-id-p (word)
+  ;; A complete ID may itself look like a versioned command. Defer only
+  ;; that form until the Index or installed receipts are available.
+  (and (%version-id-info word)
+       (not (and (%hub-string-prefix-p "taf-" word)
+                 (let ((split (search "-v" word :start2 4)))
+                   (and split (%version-id-info (subseq word (+ split 2)))))))))
+
+(defun %hub-positional-pair-p (items positionals-p)
+  (and positionals-p (= 2 (length items))
+       (notany (lambda (item) (getf item :version-id)) items)))
+
+(defun %hub-id-or-artifact (items label artifact-p exact-p)
+  (let ((query (getf (first items) :query))
+        (value (getf (second items) :query)))
+    (cond
+      ((and artifact-p exact-p)
+       (%hub-error "ambiguous-artifact" :command label :query query :value value))
+      (artifact-p items)
+      (t (list (list :query query :version-id value))))))
+
+(defun %hub-normalize-targets (targets label &optional positionals-p)
   (let ((items (mapcar (lambda (target)
                          (%hub-normalize-target target label))
                        targets)))
     (unless items
       (%hub-error "target-missing" :command label))
-    items))
+    (if (and (%hub-positional-pair-p items positionals-p)
+             (%hub-positional-version-id-p (getf (second items) :query)))
+        (list (list :query (getf (first items) :query)
+                    :version-id (getf (second items) :query)))
+        items)))
 
 (defun %hub-json-array-from-list (items)
   (coerce items 'vector))
@@ -177,13 +202,11 @@
      packages)
     found))
 
-(defun %hub-resolve-info-target
-    (index query requested-version-id &optional (label "info"))
+(defun %hub-info-package (index query label)
   (unless (%hub-non-empty-string-p query)
     (%hub-error "target-missing" :command label))
-  (let* ((packages (%hub-json-ref index "packages"))
-         (commands (%hub-json-ref index "commands"))
-         (normalized-version-id (%hub-normalize-version-id requested-version-id)))
+  (let ((packages (%hub-json-ref index "packages"))
+        (commands (%hub-json-ref index "commands")))
     (unless (han.json:json-object-p packages)
       (%hub-error "index-missing-object" :command label :field "packages"))
     (unless (han.json:json-object-p commands)
@@ -224,46 +247,96 @@
           (%hub-error "package-entry"
                       :command label
                       :package package-name))
-        (when (and (eq query-kind :artifact)
-                   normalized-version-id
-                   default-version-id
-                   (not (string= normalized-version-id default-version-id)))
-          (%hub-error "exact-version-conflict"
-                      :command label
-                      :query query
-                      :exact default-version-id
-                      :requested normalized-version-id))
-        (let* ((versions (%hub-json-ref package-entry "versions"))
-               (version-id (or normalized-version-id
-                               default-version-id
-                               (%hub-json-string package-entry "latest"))))
+        (let ((versions (%hub-json-ref package-entry "versions")))
           (unless (han.json:json-object-p versions)
             (%hub-error "package-no-versions"
                         :command label
                         :package package-name))
-          (unless (%hub-non-empty-string-p version-id)
-            (%hub-error "package-no-latest"
-                        :command label
-                        :package package-name))
-          (multiple-value-bind (record present-p)
-              (han.json:get-json versions version-id)
-            (unless present-p
-              (%hub-error "package-version-missing"
-                          :command label
-                          :package package-name
-                          :version version-id
-                          :available (%hub-object-keys-string versions)))
-            (unless (han.json:json-object-p record)
-              (%hub-error "version-record"
-                          :command label
-                          :package package-name
-                          :version version-id))
-            (list :query query
-                  :query-kind query-kind
-                  :package-name package-name
-                  :package-entry package-entry
-                  :version-id version-id
-                  :record record)))))))
+          (values package-name package-entry versions query-kind default-version-id))))))
+
+(defun %hub-missing-version (label package version versions)
+  (%hub-error "package-version-missing" :command label :package package
+              :version version :available (%hub-object-keys-string versions)))
+
+(defun %hub-check-index-identity (record package id label)
+  ;; A redundant version_id must never redirect a selected key to another
+  ;; installation. Older indexes can omit it or use a decimal release string.
+  (let ((version (%hub-json-ref record "version"))
+        (release (%hub-json-ref record "release")))
+    (unless (and (equal id (%hub-json-ref record "version_id" id))
+                 (equal package (%hub-json-ref record "name" package))
+                 (or (null version) (null release)
+                     (equal id (format nil "~A-r~A" version release))))
+      (%hub-error "index-identity" :command label :package package :version id))))
+
+(defun %hub-resolve-info-target
+    (index query requested-version-id &optional (label "info"))
+  (multiple-value-bind (package entry versions kind default)
+      (%hub-info-package index query label)
+    (let ((id (or (%hub-normalize-version-id requested-version-id)
+                  default (%hub-json-string entry "latest"))))
+      (when (and (eq kind :artifact) (not (equal id default)))
+        (%hub-error "exact-version-conflict" :command label :query query
+                    :exact default :requested id))
+      (unless (%hub-non-empty-string-p id)
+        (%hub-error "package-no-latest" :command label :package package))
+      (multiple-value-bind (record present-p) (han.json:get-json versions id)
+        (unless present-p
+          (%hub-missing-version label package id versions))
+        (unless (han.json:json-object-p record)
+          (%hub-error "version-record" :command label :package package :version id))
+        (%hub-check-index-identity record package id label)
+        (list :query query :query-kind kind :package-name package
+              :package-entry entry :version-id id :record record)))))
+
+(defun %hub-upstream-version-id (versions package value label)
+  (let ((best nil) (highest 0))
+    (maphash
+     (lambda (id record)
+       (when (and (han.json:json-object-p record)
+                  (equal value (%hub-json-ref record "version")))
+         (%hub-check-index-identity record package id label)
+         (let* ((raw (%hub-json-ref record "release"))
+                (release (cond ((integerp raw) raw)
+                               ((%publish-digit-string-p raw) (parse-integer raw)))))
+           (unless (and release (plusp release)
+                        (equal id (format nil "~A-r~D" value release)))
+             (%hub-error "index-identity" :command label :package package :version id))
+           (when (> release highest)
+             (setf highest release best id)))))
+     versions)
+    best))
+
+(defun %hub-index-targets (index items label positionals-p &key exact-only-p)
+  ;; Only the CLI's two unqualified words need disambiguation. Arrays of
+  ;; independent targets (including MCP requests) retain their exact meaning.
+  (unless (%hub-positional-pair-p items positionals-p)
+    (return-from %hub-index-targets items))
+  (let ((query (getf (first items) :query))
+        (value (getf (second items) :query)))
+    (multiple-value-bind (package entry versions kind)
+        (%hub-info-package index query label)
+      (declare (ignore entry))
+      (when (eq kind :artifact)
+        (return-from %hub-index-targets items))
+      (when (%version-id-info value)
+        ;; Never retry an ID as an upstream version, even if absent.
+        (return-from %hub-index-targets
+          (%hub-id-or-artifact items label
+                               (%hub-find-artifact-target (%hub-json-ref index "packages") value)
+                               (nth-value 1 (gethash value versions)))))
+      (when exact-only-p (return-from %hub-index-targets items))
+      (let* ((packages (%hub-json-ref index "packages"))
+             (target-p (or (nth-value 1 (gethash value packages))
+                           (nth-value 1 (gethash value (%hub-json-ref index "commands")))
+                           (%hub-find-artifact-target packages value)))
+             (id (%hub-upstream-version-id versions package value label)))
+        (cond
+          ((and target-p id)
+           (%hub-error "ambiguous-version" :command label :query query :value value))
+          (target-p items)
+          (id (list (list :query query :version-id (%hub-version-selector id))))
+          (t (%hub-missing-version label package value versions)))))))
 
 (defun %print-hub-info-field (label value)
   (when (and value (not (eq value :null)))
@@ -319,7 +392,8 @@
     (%print-hub-info-field "kind" (%hub-json-string record "kind"))
     (%print-hub-info-field "version" (%hub-json-string record "version"))
     (%print-hub-info-field "release" (%hub-json-integer-string record "release"))
-    (%print-hub-info-field "version id" (%hub-json-string record "version_id"))
+    (%print-hub-info-field "version id" (getf result :version-id))
+    (%print-hub-info-field "interface recommendation" (getf result :interface-recommendation))
     (%print-hub-info-field "tag" (%hub-json-string record "tag"))
     (%print-hub-info-field "license" (%hub-json-string record "license"))
     (%print-hub-info-field "command"
@@ -370,6 +444,21 @@
       (%print-hub-info-field "source url" (%hub-json-string source "html_url")))
     nil))
 
+(defun %hub-info-result (index scope home query version-id)
+  (let ((target (%hub-resolve-info-target index query version-id)))
+    (append (list :scope scope :home (%directory-namestring home)
+                  :index-file (han.path:->namestring (%hub-index-file home))
+                  :interface-recommendation (%hub-recommendation-text index (getf target :record)))
+            target)))
+
+(defun %hub-info-json-record (result)
+  (let ((record (getf result :record)))
+    (if (gethash "version_id" record)
+        record
+        (let ((copy (han.json:json-object (cons "version_id" (getf result :version-id)))))
+          (maphash (lambda (key value) (setf (gethash key copy) value)) record)
+          copy))))
+
 (defun hub-info (&key
                    query
                    version-id
@@ -384,37 +473,33 @@
          (home (%taffish-home :scope normalized-scope
                               :user-home user-home-path
                               :system-home system-home-path))
-         (index-file (%hub-index-file home))
-         (index (%hub-load-index home))
-         (resolved (%hub-resolve-info-target index query version-id))
-         (result (append (list :scope normalized-scope
-                               :home (%directory-namestring home)
-                               :index-file (han.path:->namestring index-file))
-                         resolved)))
+         (result (%hub-info-result (%hub-load-index home) normalized-scope
+                                   home query version-id)))
     (when verbose
       (if json-p
-          (format t "~A" (han.json:encode-json (getf result :record)
+          (format t "~A" (han.json:encode-json (%hub-info-json-record result)
                                                :indent 2))
           (%print-hub-info-result result)))
     result))
 
 (defun hub-info-many (&key
                         targets
+                        positionals-p
                         (scope :user)
                         user-home
                         system-home
                         json-p
                         (verbose t))
-  (let* ((items (%hub-normalize-targets targets "info"))
+  (let* ((normalized (%hub-normalize-targets targets "info" positionals-p))
+         (normalized-scope (%normalize-taffish-scope scope))
+         (home (%taffish-home :scope normalized-scope :user-home user-home
+                              :system-home system-home))
+         (index (%hub-load-index home))
+         (items (%hub-index-targets index normalized "info" positionals-p))
          (results
            (mapcar (lambda (target)
-                     (hub-info :query (getf target :query)
-                               :version-id (getf target :version-id)
-                               :scope scope
-                               :user-home user-home
-                               :system-home system-home
-                               :json-p nil
-                               :verbose nil))
+                     (%hub-info-result index normalized-scope home
+                                       (getf target :query) (getf target :version-id)))
                    items))
          (summary (list :scope scope
                         :target-count (length results)
@@ -425,10 +510,9 @@
       (if json-p
           (format t "~A"
                   (han.json:encode-json
-                   (%hub-json-array-from-list
-                    (mapcar (lambda (result)
-                              (getf result :record))
-                            results))
+                   (if (and positionals-p (null (rest results)))
+                       (%hub-info-json-record (first results))
+                       (%hub-json-array-from-list (mapcar #'%hub-info-json-record results)))
                    :indent 2))
           (loop for result in results
                 for first-p = t then nil do

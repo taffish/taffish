@@ -1,5 +1,32 @@
 # TAF scripts and Flows
 
+## Write and check a Flow
+
+Start from the [two-step example](../SKILL.md#draft-or-read-a-taf-flow). Put a pinned launcher and its arguments between `[[taf:` and `]]`. Put the pipe and file redirects **outside** the calls. Do not add a closing tag. For one required path use `"::$1::"` directly. Use `ARGS` when declaring options and defaults. In a `<shell>` block, shell expressions belong to the generated script.
+
+For example, `left | right < file > log 2>&1` gives `right` its input from `file`. Opening `log` with `>` can truncate it before the command succeeds. Only the second command's stderr joins its stdout. Reversing the last two redirects changes the destination of stderr. Check every stage separately, including redirects that can fail before a later file opens.
+
+For source text use `taffish_compile_source` with `source` and `args` (one string per argument). Compare the generated step calls, pipeline, target path and words with the request. No App installation is needed to draft a pinned example. A missing launcher still blocks a real run. If the same failure recurs, stop permuting syntax. Separate a compiler diagnostic from a host permission failure.
+
+### Shell lines and named options
+
+A plain shell block needs only `RUN`, a line with `<shell>` and the command. Use `ARGS` before `RUN` to give a named option a default.
+
+```taf
+ARGS
+<(--/-n)name>
+World
+RUN
+<shell>
+echo "::name::"
+```
+
+Preview with no arguments and with `["--name","Blue Sky"]`. Expect `World` and `Blue Sky` respectively. For a required named option use `<!(--/-n)name>` and omit the default line. For positions use `::$1::` directly. Passing `["one path"]` supplies one value. Include neither the executable name nor shell quoting in that JSON string.
+
+### Read a Flow before changing it
+
+Ignore comment lines. `&&` gates the next command on success and `||` on failure. A child may be compiled before the body reaches that condition. Pipe endpoints are assigned before redirects. Read `2>&1` as copying the **current** stdout. Keep earlier file opens in view even if a later redirect wins. A null `streams` or partial step requires source review. For forwarding, see [wrapper boundaries](#wrapper-arguments-and-mounts).
+
 ## Wrapper arguments and mounts
 
 Read the actual TAF at each hop. Preserve the user's exact launcher and filenames. For an authorized preview on a verified standard launcher put `--compile` **first**. Examples below illustrate a simple space only.
@@ -25,7 +52,7 @@ Inspect existing files and project instructions first. Keep the user's orchestra
 
 For a [mixed workflow](environments.md#keep-a-mixed-workflow-coherent), TAF can express ordinary shell lines with `<shell>`, TAFFISH composition with `<taffish>` and image-based steps with `<container:IMAGE>`. Preserve existing boundaries. Check external requirements separately. Under the current isolated MCP policy, nested `[[taf:...]]` calls are limited to compilation previews. Do not assume access to a host environment inside an isolated plan.
 
-- With [MCP](mcp.md), use `taffish_get_help` with topic `reference` for syntax, then `language`, `arguments` or `shell` as needed. Validate and compile drafts with `taffish_validate_source` and `taffish_compile_source` using the intended arguments. After an authorized save, reread and check the actual file with `taffish_validate_file`.
+- With [MCP](mcp.md), use `taffish_get_help` topic `flow` for inline calls, `arguments` for binding or `language` for file structure. Topic `reference` lists headings for targeted requests. Validate and compile drafts with `taffish_validate_source` and `taffish_compile_source` using the intended arguments. After an authorized save, reread and check the actual file with `taffish_validate_file`.
 - With CLI only, verify the file exists before `taffish FILE.taf [ARGS...]`. A missing file selects stdin. For a project, run `taf check` and `taf compile` from the intended directory. Review the generated shell without executing it. If syntax is uncertain, open the [TAF specification](https://github.com/taffish/taffish/blob/main/docs/standards/en/taf-language-spec.md) and select the matching release tag.
 
 ## Make a reusable Flow
@@ -34,11 +61,13 @@ For an existing public Flow, follow the [version guide](hub.md#select-one-releas
 
 Consult `flow` and `project-spec` when available. Inspect the current project before creating another. With authorization, confirm the parent directory, use `taf new NAME --flow` or the `classic` MCP tool `taffish_create_project` with `kind=flow`, and use the created directory as `startDir`. Preserve unrelated edits. Show a patch if the host cannot save.
 
-For child calls inspect `taffish_summarize_source` or `taffish_summarize_file` with a one-based `step`. Check redirects and `flow.child.help_query`. Keep the complete ancestry for nested lookups. Static pipes and provided inputs do not establish runtime transfer or permission to override a child.
+For child calls inspect `taffish_summarize_source` or `taffish_summarize_file` with a one-based `step`. Check redirects and follow `flow.child.help_query` on a server using the same installation directory. For a declared slot, send `helpQuery` unchanged for child help. Pass `trail` only when selecting the next slot. Static pipes and provided inputs do not establish runtime transfer or permission to override a child.
 
 Pin dependencies. Document parameters and outputs in `docs/help.md` and complete `docs/interface.cwl` before sharing. Use `taffish_check_project`. If dependency synchronization is needed, `taffish_build_project` requires authorization for the wrapper, snapshot and possible `taffish.toml` rewrites, including removal of stale entries and comments. Recheck and compile the saved project. Record a clean reproduction separately. Sharing needs separate authorization.
 
 ## Reviewed execution
+
+Resolve each child independently. Slot help identifies the child and its description, but cannot verify the shell argument transfer. Recheck the parent and child evidence after any switch. A replacement receipt requires fresh planning and approval even if the description bytes match.
 
 For a preview, stop before requesting review. For a requested run, [verify the execution connection](mcp.md#check-the-connection), preflight, available launch and receipt tools, and independent human approval path. Require `mode=execute` and `execution_enabled=true`. If a prerequisite is missing or the agent can issue arbitrary commands as the approving account, control its terminal or change approvals, policies or trusted programs, provide a preview only. Never switch to host execution or change the client's permissions.
 

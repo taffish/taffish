@@ -4,6 +4,8 @@ Use [MCP](mcp.md) for structured lookups. With CLI access alone, use the [instal
 
 ## Keep evidence with its release
 
+For writing a pinned inline call, use the [TAF syntax guide](workflows.md) first. A draft does not require the App to be installed. For a local check start with `taffish_locate_app` or `taf which --json APP VERSION`. Check the versioned launcher's presence separately from PATH visibility. Read the interface status, reason and source. A repository URL, installation receipt or help file alone cannot establish structured help. A null source cannot identify a provider. For parameter questions query the active interface.
+
 For a combined question, use one line per exact package version and scope. Report only the requested facts. Cite the returned field or file for each one.
 
 | Question | Evidence | Limit |
@@ -20,7 +22,7 @@ Check the returned `version_id` or `app.version` against the original ID. On con
 
 1. Call `taffish_get_app_interface` with `target` and the same scope. Resolve multiple matches using the project or receipt. Confirm the returned App and keep the same selectors on follow-ups. Require `profile: "help-v1"` on the assembled response before using its fields for planning. For an unknown profile, stop typed planning and consult same-version help.
 2. When coming from the [Hub](hub.md), compare the installed origin and launcher where available. Match local `commit` to `source_commit`, then `profile`, `revision` and local `interfaceSha256` to the public `sha256`. Even the same source commit can have another description. Report missing or conflicting evidence. Keep local facts separate and drop public assumptions before planning.
-3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256`. To check a parameter against a use, select `scenarios[].key` from the entry response and send it as `scenario` with `parameter`. Never construct local identifiers, digests or approval state from web pages.
+3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256` and `provenanceSha256` together for follow-up queries and typed previews when supported. Restart on either mismatch. To check a parameter against a use, select `scenarios[].key` from the entry response and send it as `scenario` with `parameter`. Never construct local identifiers, digests or approval state from web pages.
 4. Check `reason`. For `inspection-failed`, report which check is blocked and preserve any independent launcher evidence. Ask for a permitted check on the intended host. Never infer absence or damage from a probe failure. For missing descriptions try `taffish_summarize_app_usage` or pinned public help, checking truncation and version. Stop on unresolved identity. Do not refresh or repair during lookup.
 
 For a usage summary, check `main_analysis.status` even when `ok` is true. Only `complete` confirms successful static analysis. With `unavailable` or `error`, keep the help and verified metadata, describe the gap and leave arguments or Flow details unknown.
@@ -31,14 +33,14 @@ When [investigating conflicting reports](reproducibility.md#review-taffish-behav
 
 Start with the overview. On follow-ups prefer a focused `query`, entry or parameter over a large listing. The default list limit is 10, maximum 30. For a small list, a fresh query with a larger limit may suffice.
 
-For pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Return `nextOffset` as `offset`, `nextCursor` as `cursor`, and the matching `interfaceSha256` and `queryId`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
+For pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Pass `nextOffset` as `offset` and `nextCursor` as `cursor`. Repeat the returned `queryId`, `interfaceSha256` and, when supported, `provenanceSha256`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
 
 After EOF, an expired cursor or changed evidence, discard `queryId`, `cursor` and `offset`. Start a fresh, narrower query. If the host cannot keep the connection or verify a split response, use matching release help and report the limitation. Never claim full coverage from a partial page.
 
 ## Check an invocation
 
-Use `taffish_plan_invocation` with `kind=app`, the returned `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by declared input IDs. Omit unspecified inputs, retain types including `0` and `false`, and separate files from stdin and stdout from file writes. Examples are not defaults. Preserve argument boundaries.
+Use `taffish_plan_invocation` with `kind=app`, the returned `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by declared input IDs. When supported, pass `provenanceSha256` from the same local response to pin the source and review evidence. Omit unspecified inputs, retain types including `0` and `false`, and separate files from stdin and stdout from file writes. Examples are not defaults. Preserve argument boundaries.
 
-Inspect the outer status, diagnostics and assessment for missing resources, conditions and overwrite risks. A hypothetical `context`, even empty, limits a call to preview. Omit it when making no assumptions. Stop on unresolved inputs or a rejected plan.
+Check `status` and `executionEligible`. Read `binding.diagnostics` and `binding.assessment.effects`, or `diagnostics` and any `assessment.effects` when binding is blocked. Missing evidence cannot exclude overwrite risks. A hypothetical `context`, even empty, limits a call to preview. Omit it when making no assumptions. Stop on unresolved inputs or a rejected plan.
 
 Never prequote typed `values`. For an explicit [wrapper preview](workflows.md#wrapper-arguments-and-mounts), `taffish_compile_app_invocation` needs an indexed App and installed source. Supply `target` and the actual post-shell string array as `args`. Keep literal characters. Omit terminal syntax quotes and launcher controls such as `--compile`. Compilation checks TAF binding only. Upstream option validity remains unknown. Never bypass a failed plan.

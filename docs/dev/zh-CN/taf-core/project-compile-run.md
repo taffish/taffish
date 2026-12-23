@@ -6,13 +6,14 @@
 
 `project-compile` 的职责是：
 
-1. 定位项目根。
-2. 调用 `project-check` 获取项目元数据。
-3. 读取 main TAF。
-4. 构造 `taffish-core` context。
-5. 调用 `taffish.core:taffish-to-shell`。
+1. 调用 `%read-checked-project` 定位项目根目录，检查项目元数据、帮助文件和主 TAF。
+2. 读取项目声明的主 TAF 源码。
+3. 构造 `taffish-core` 上下文。
+4. 调用 `taffish.core:taffish-to-shell`。
 
-它不执行 shell，只返回 shell 字符串。
+编译只返回 shell 字符串，不执行脚本，也不检查 `docs/interface.cwl`。
+[`project-check`](project-check.md) 会检查已有的参数描述。
+`taf publish` 要求候选提交包含有效的 `ready` 描述。
 
 ## context 构造
 
@@ -65,9 +66,8 @@ project compile/run 还会转发本机 backend runtime args：
 1. 调用 `project-compile`。
 2. 创建临时目录。
 3. 写入 `run.sh`。
-4. chmod 可执行。
-5. 执行 shell。
-6. 清理临时目录。
+4. 将 `run.sh` 的路径传给 `/bin/sh` 执行。
+5. 清理临时目录。
 
 返回：
 

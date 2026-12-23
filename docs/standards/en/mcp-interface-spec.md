@@ -68,13 +68,18 @@ the same mode. Clients cannot change it with tool arguments.
 | `readonly` or unknown value | Disabled | Enabled | Disabled |
 | `execute` | Disabled | Enabled | Require a configured local runner |
 
+Only `classic` advertises and accepts home overrides on tools that support them.
+
+`taffish_list_history` reads private user history, including runs of system-installed
+Apps. Ask permission before reading it. Omit `scope` or use `user`. The tool rejects
+`scope=system` and `systemHome` before reading the log. Only `classic` accepts a
+`userHome` override. Installation scope does not filter events.
+
 The five management tools retain their existing local effects in `classic`.
-Only this mode advertises and accepts `userHome` and `systemHome` overrides
-on tools that support them.
 
 | Tool | Local effect |
 | --- | --- |
-| `taffish_update_index` | Updates the local Index. Set `syncInterfaceCatalog: true` to also sync the interface catalog. The default is false. |
+| `taffish_update_index` | Refreshes the local Index. Set `syncInterfaceCatalog: true` to also cache the small v2 manifest. The default is false. No App ZIP is fetched here. |
 | `taffish_create_project` | Creates project files under the server's current working directory. `repo` accepts the same Git URLs as `taf new`. |
 | `taffish_build_project` | Builds the command wrapper and source snapshot. For a Flow, it can rewrite `[dependencies]` in the project's `taffish.toml`. It does not build images or run the project. |
 | `taffish_install_app` | Defaults to `dryRun: true`; explicit `dryRun: false` installs local apps and, unless disabled, their dependencies. |
@@ -94,7 +99,15 @@ can be `up_to_date` even when the manifest changed.
 
 `taf install --repair` remains a separately authorized CLI operation. Use the
 original installation scope for both update and repair. An Index or catalog
-update MUST NOT implicitly repair installed Apps.
+update MUST NOT implicitly repair installed Apps. The CLI alone supports separately authorized `taf upgrade --interfaces`. Actual installation may fetch a selected description archive. Previews never fetch it.
+
+Use `taffish_get_app_info` for the Index recommendation and `taffish_locate_app` for the installed release. Compare their exact identity before inspecting fields. The `interfaces` rows of outdated checks and software upgrade plans describe installed releases separately from software changes. A cached archive alone does not establish an active description.
+
+Use the local `taffish_get_app_interface` response for planning. Preserve `scope`, `appRef`, `interfaceSha256` and `provenanceSha256`. Pass both digests when continuing a pinned query or planning a call. On change, query again and obtain a new plan and review. A v2 catalog review marked `verified` identifies checked public evidence. Older catalog records may report `approved`. A bundled source reports `not-attested`. None grants permission to execute.
+
+When present, `reviewSha256` identifies the review bytes recorded for this source. A bundled file has no catalog review digest. The frozen plan summary uses `interface_sha256`, `provenance_sha256` and `review_sha256`. Use the returned child query for a Flow slot. Its digests belong to the child. Successful lookup does not verify argument forwarding.
+
+Selected install items can report the description source, revision and whether a ZIP still needs fetching. A software skip does not apply a pending description change.
 
 ### Package previews
 
@@ -106,11 +119,13 @@ For `taffish_plan_install`, `taffish_plan_uninstall` and their `classic` counter
 
 MCP checks argument types, blank values and selector combinations before processing any target. A later failure during a batch does not roll back earlier changes.
 
+After an actual installation, check `installed_p` in each result. For an installation pinned to a source commit, `source_commit_verified_p` and `actual_source_commit` report the verification outcome and observed commit. The `interface` field reports description adoption separately.
+
 In a successful installation preview, check each item in `results` before approving a change.
 
 - `path_effects` reports `create`, `replace` or `unverified` for the installation directory (`install_root`), versioned launcher (`launcher_file`) and command alias (`command_launcher_file`). Refreshing an existing alias need not make this version the default.
 - `install_dependencies_p` reports whether dependency installation is enabled. `dependency_preview` lists direct declarations only. Each item includes `query`, the requested `version_id` (null for the default) and `status`. Resolved items include `package_name`, `resolved_version_id` and `artifact_name`.
-- `skipped` means dependency installation was disabled. `unresolved` means the local index could not resolve the declaration. `missing` means both the installation directory and versioned launcher were absent. `present` means the directory, receipt file and versioned launcher were found. `unverified` means the evidence is incomplete. The preview does not verify installation health, recurse into dependencies or guarantee a successful install.
+- `skipped` means dependency installation was disabled. `unresolved` means the local index could not resolve the declaration. `missing` means both the installation directory and versioned launcher were absent. `present` requires a directory, a versioned launcher and a receipt matching the package, full version ID, artifact and installation paths. `unverified` means the evidence is incomplete or inconsistent. The preview checks for path conflicts across resolvable dependencies. It reports only direct dependencies and does not guarantee installation health or success.
 
 ### Connection and capability checks
 
@@ -192,7 +207,10 @@ In any mode, call `taffish_check_execution` without arguments. `disabled` means 
    stream is reserved for protocol traffic.
 5. Planning MUST NOT run the target App, TAF or container job. In execute
    mode it may inspect the local engine and image without pulling images.
-   When a `help-v1` binding is blocked, inspect `status` and `diagnostics`.
+   For App plans, check the outer `status` and `executionEligible`. If `binding` is present,
+   inspect `binding.diagnostics` and `binding.assessment.effects`. When binding is blocked,
+   inspect `diagnostics` and any `assessment.effects` directly on the result.
+   Missing information does not rule out side effects.
    Possible statuses include `descriptor_error`, `invalid`, `needs_input`,
    `needs_resource`, `unsupported` and `unknown`. A valid
    `preview_only` result grants no execution rights. Clients MUST check
@@ -224,7 +242,9 @@ can share a name with a private App. An Index-only lookup cannot verify local fi
 App previews follow the installed project's `[package].main`. Conflicting
 entry paths in the installation snapshot or matching Index record stop the
 preview. The URI `taffish://project/current/src/main.taf` always names that
-literal file. Use `taffish_inspect_project` for the declared entry path.
+literal file. In `taffish_inspect_project`, check `project.ok` before using
+`paths.main_file` as the declared entry. If the project check failed, read
+`taffish.toml` directly. The fallback path only identifies a file to inspect.
 In usage summaries check `main_analysis.status` even when `ok` is true.
 Only `complete` means static analysis succeeded. For `unavailable` or `error`,
 read `message` and treat arguments and Flow details as unknown.
@@ -236,6 +256,26 @@ Only a single explicit backend sets `backend` to a name. These fields do not
 establish runtime availability.
 
 ## Inspecting Flow steps
+
+Read `taffish_get_help` with `topic=flow` and `section=Quick start` for a short
+example. Use `taffish_summarize_source` or `taffish_summarize_file` for static
+inspection. Use `validate` to check compilation and `compile` to inspect the
+generated shell. A validation failure can return `isError=false` with a
+falsey `structuredContent.ok`. Check both fields. A recognized native error
+may include `error.hint` alongside its message. Use any available line and
+column to locate the problem. No script runs.
+
+A step's `streams` describes its local stdin, stdout and stderr after applying
+the pipeline, then redirects in order. Destinations can be inherited
+(`channel`), a pipe, or a file (`path` and `effect` of `read`, `truncate` or
+`append`). A missing or null map leaves the routing unconfirmed. Inspect
+`redirects` for earlier opens and possible truncation. A pipe endpoint alone
+cannot prove delivery to another step.
+
+For literal redirect paths, read the filename after TAF bracket escapes have
+been decoded. Cross-line pipelines and here-document bodies can still list
+inline calls with `shell=partial` and `streams=null`. Check the compiled shell
+before drawing conclusions about input or file truncation in these cases.
 
 `taffish_summarize_source` and `taffish_summarize_file` report `flow.steps` in source order
 within static `<taffish>` blocks. App and project usage summaries also expose this view
@@ -251,6 +291,9 @@ Step numbers identify source occurrences and cannot predict the runtime branch o
   unproven. Treat `shell=partial` conservatively.
 - Repeat a source or file summary with a one-based `step` and optional `scope`, exact
   `entry` and `scenario`. Inspect `flow.child.status` before using `help_query`.
+  In `classic`, the selected scope uses `userHome` or `systemHome` if supplied.
+  These overrides apply only to this request. Follow `help_query` on a server
+  configured for the same home. `taffish_get_app_interface` uses the server's homes.
   A verified local alias reflects only the selected installation. Choose from
   `candidates` if ambiguous. `inputs` lists the declared child fields.
   Check each field’s `source` and `words` for observations from the recognized argument prefix.

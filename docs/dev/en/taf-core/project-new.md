@@ -36,7 +36,7 @@ The generated `.gitignore` ignores `/target/*` and keeps `!/target/.gitkeep`. Th
 | `--license` / `-l` | `Apache-2.0` | License template. |
 | `--repo` / `-g` | default GitHub URL | Repository URL. |
 | `--image` / `-i` | nil | Explicit container image. |
-| `--docker` / `-d` | false | Generate Dockerfile and default GHCR image. |
+| `--docker` / `-d` | false | Write a Dockerfile and set the image reference in `taffish.toml`. |
 | `--no-actions` | false | Do not generate GitHub Actions. |
 
 If neither tool nor flow is specified, flow is created by default.
@@ -50,7 +50,7 @@ If neither tool nor flow is specified, flow is created by default.
 3. `[command]`
 4. `[runtime]`
 5. Optional `[container]`
-6. Optional `[smoke]` for containerized projects
+6. `[smoke]`, generated and required when `[container]` declares `image` or `dockerfile`
 
 It intentionally does not generate optional ecosystem metadata sections such as
 `[meta]` and `[upstream]`. The default skeleton should stay small and locally
@@ -93,11 +93,13 @@ If image is set, the tool entry becomes `taf-app:container:<image>`.
 
 ## Docker And Actions
 
-If `--docker` is enabled:
+`taf new My_Tool --tool --docker` writes `docker/Dockerfile` and, unless you pass
+`--no-actions`, `.github/workflows/build-image.yml`. It does not build an image.
 
-1. Generate `docker/Dockerfile`.
-2. Default image is derived as `ghcr.io/taffish/<name>:<version>-r<release>`.
-3. Generate GitHub Actions workflow by default, unless `--no-actions` is passed.
+The default repository and image names use lowercase letters and replace underscores
+with hyphens. The project keeps the name `My_Tool`. Its default image reference is
+`ghcr.io/taffish/my-tool:0.1.0-r1`. Use `--image` to change the reference.
+Setting `--repo` alone changes only the source repository.
 
 The Actions workflow reads and validates `taffish.toml`, then builds every
 declared platform on a native GitHub-hosted runner. The generated template maps
@@ -122,9 +124,9 @@ exist = ["TODO"]
 test = ["TODO --help"]
 ```
 
-The template is intentionally a TODO placeholder. `taf check` rejects these
-default values, so maintainers must replace them with app-specific checks before
-the project is considered valid for publish/index.
+Before running `taf check`, replace all `TODO` placeholders with real checks.
+Keep at least one entry in `exist` or `test`. The check validates these declarations
+without starting a container.
 
 ## License
 

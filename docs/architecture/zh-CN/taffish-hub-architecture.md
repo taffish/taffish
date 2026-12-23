@@ -32,6 +32,7 @@ taffish-hub/
     README.md
     .github/
     taffish-index/
+    interface-catalog/
     taffish.github.io/
     taffish-docs/
     apps/
@@ -78,6 +79,7 @@ update = "update"
 | `repos/` | GitHub-facing 仓库源码区 | 子目录会分别发布。 |
 | `repos/apps/` | taf-app staging 区 | app 子目录会发布为独立 app 仓库。 |
 | `repos/taffish-index/` | 静态 index 仓库源码 | 发布为 `taffish/taffish-index`。 |
+| `repos/interface-catalog/` | 参数库 v2 清单和各版本的英文描述压缩包 | 发布为 `taffish/interface-catalog`。 |
 | `repos/taffish.github.io/` | Web Hub 源码 | 发布为 `taffish/taffish.github.io`。 |
 | `repos/.github/` | GitHub organization profile | 发布为 `taffish/.github`。 |
 | `repos/taffish-docs/` | 公开文档仓库源码 | 发布为 `taffish/taffish-docs`。 |
@@ -94,6 +96,7 @@ update = "update"
 
 ```text
 repos/taffish-index       -> github.com/taffish/taffish-index
+repos/interface-catalog   -> github.com/taffish/interface-catalog
 repos/taffish.github.io   -> github.com/taffish/taffish.github.io
 repos/.github             -> github.com/taffish/.github
 repos/taffish-docs        -> github.com/taffish/taffish-docs
@@ -238,21 +241,13 @@ repos/taffish-index/
 
 ## taffish.github.io：Web Hub
 
-`repos/taffish.github.io/` 是网页 Hub 源码。它从 `taffish-index` 读取静态 JSON：
+`repos/taffish.github.io/` 保存 Web Hub 源码。构建时先固定 `taffish-index` 提交和它指定的
+`interface-catalog` 快照，再逐版核验随包描述或参数库单件。缺少描述的版本仍有版本页，
+只有核验通过的 `ready` 英文 `help-v1` 才会生成结构化指南。绑定不明或核验失败会中止构建。
 
-```text
-https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
-```
-
-它提供：
-
-1. app 搜索和筛选。
-2. tool / flow 分类。
-3. package 详情。
-4. version 列表。
-5. dependencies、platform、container、meta、upstream 展示。
-6. install 命令复制。
-7. index warnings 展示。
+用户可以搜索 App、查看依赖和平台信息、复制安装命令。命令生成器只生成可编辑的草稿。
+[Pages 工作流](automation-pipelines.md#自动化三web-hub-展示)定时检查更新，符合条件时部署静态站点。
+线上 `/build-receipt.json` 记录构建来源和描述覆盖情况。
 
 CLI 可独立于网页读取索引。如果没有明确指向已收录版本的 `latest`，仍可用完整版本 ID 选择网页上显示的版本。
 展示顺序不会决定默认安装版本。
@@ -333,10 +328,13 @@ flowchart TD
     C --> D["GHCR image<br/>app workflow"]
     C --> E["taffish-index<br/>scan organization"]
     E --> F["index JSON<br/>taf update"]
-    E -.->|interface_catalog.manifest_url| K["taffish/interface-catalog<br/>固定提交清单"]
-    K --> L["taf update<br/>已校验的本地参数库"]
-    L --> M["taf install / taf install --repair<br/>补齐缺少的 docs/interface.cwl"]
-    E --> G["taffish.github.io<br/>Web Hub"]
+    E -.->|interface_source| K["taffish/interface-catalog<br/>固定提交的 v2 清单"]
+    K --> L["taf update<br/>已核验的本地清单"]
+    L --> M["install / repair / upgrade --interfaces<br/>按需核验指定单件"]
+    F --> M
+    E --> N["Web Hub build<br/>hub-pages.yml"]
+    K --> N
+    N -->|validated update| G["taffish.github.io<br/>GitHub Pages"]
     H["hubctl check --all"] --> I["update/updates.md<br/>review queue"]
     I --> A
     B --> J["apps-archive<br/>published snapshots"]
@@ -355,7 +353,7 @@ flowchart TD
 | app 镜像构建 | 由每个 app 仓库自己的 GitHub Actions 完成。 |
 | index 生成 | 由 `taffish-index` GitHub Actions 完成。 |
 | 更新审查 | `hubctl` 检查上游来源并协助维护本地队列。 |
-| Web Hub 展示 | 由 `taffish.github.io` 读取静态 index 完成。 |
+| Web Hub 展示 | `taffish.github.io` 在构建时核验索引和参数描述，按需部署到 GitHub Pages。 |
 
 仍然是人工维护者工作的部分：
 
@@ -372,9 +370,9 @@ flowchart TD
 
 用户侧 `taf` 不读取 `taffish-hub/` 工作区。用户只关心：
 
-1. `taf update` 读取索引，对其中声明的参数库先校验再在本地启用。索引更新成功但参数库同步失败时，CLI 发出警告并以 0 退出。原参数库指针和已安装的副本保留。新安装和修复只能采用与当前索引[来源类别](../../standards/zh-CN/hub-index-spec.md#index-更新)一致的缓存。官方和本地来源互换后，先从选定来源同步参数库。
+1. `taf update` 刷新索引及可选的 v2 小清单。索引更新成功但清单获取失败时，CLI 发出警告并以 0 退出，已安装代不变。见[索引更新](../../standards/zh-CN/hub-index-spec.md#index-更新)。
 2. `taf search` / `taf info` 能查询本地 index。
-3. `taf install` 获取指定版本的源码，优先采用有效的随包 `docs/interface.cwl`。新描述采用英文 [`help-v1`](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)。遇到模板、无效文件或未知 profile 时给出诊断，不自动替换。缺少文件时，若本地参数库中的仓库、App 名称、命令、完整包装版本及来源提交匹配，即可在安装时补齐。已安装版本通过 `taf install --repair` 使用同一查找方式。[修复已安装的 App](../../dev/zh-CN/taf-core/hub-maintenance.md#显式修复)
+3. 索引按完整包装版本选择随包文件、库单件或无推荐。`taf install` 核对所选来源和英文 [`help-v1`](../../standards/zh-CN/taffish-project-spec.md#app-参数描述)。只有选中单件且缓存未命中时才需要下载 ZIP。已有版本可[单独更新说明或修复](../../dev/zh-CN/taf-core/hub-maintenance.md#单独更新已安装版本的说明)。
 4. 安装时在本地构建命令。另行运行带版本的命令验证实际行为。
 5. 容器化 app 的 image 能被本机 runtime 拉取。
 
@@ -389,7 +387,7 @@ flowchart TD
 3. app 发布后，把快照复制到 `apps-archive/<app>/versions/<version>/r<release>/`。
 4. 先审查上游检测结果，再决定是否修改 App 源码。
 5. `taffish-index` 只索引 canonical GitHub 状态，不索引 staging 工作树作为正式来源。
-6. `taffish.github.io` 只展示 index，不维护自己的 app 列表。
+6. `taffish.github.io` 根据固定的索引和参数库构建版本页，App 列表以索引为准。
 7. 公开指南保留在 `taffish-docs`，工作区操作流程由 Hub 本地维护手册统一说明。
 8. `taffish.com` 保持为官网入口，不承担 app registry 职责。
 
@@ -403,6 +401,6 @@ flowchart TD
 4. `update/updates.md` 是否仍是人工 review queue。
 5. `repos/<name>` 是否仍能独立作为 GitHub repo root。
 6. `taffish-index` 是否仍扫描 GitHub organization，而不是本地 staging 作为正式来源。
-7. `taffish.github.io` 是否仍从 `taffish-index` 读取 index。
+7. `taffish.github.io` 的线上收据能否追溯到构建所用的索引提交和参数库快照。
 8. `taffish-docs` 是否和公开文档入口一致。
 9. `taffish.com/public` 是否只包含可公开部署内容。

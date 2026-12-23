@@ -77,6 +77,8 @@ Successful JSON output uses this schema.
 taffish.which/v1
 ```
 
+The `interface` field reports local evidence for this version without reading the Index or downloading a description. Check `status` and `reason` first. For a ready description, compare `source`, `revision`, `profile`, `sha256`, `provenance_sha256` and `review`. The provenance can change even when the CWL bytes are identical. Use [`taf outdated --json`](hub-maintenance.md#updating-only-installed-descriptions) to compare with the current Index.
+
 ## which Matching Rules
 
 `taf which` and `taf uninstall` match the package name, versioned artifact name

@@ -108,11 +108,11 @@ exec <command_file> "$@"
 
 ## Command Alias Refresh
 
-When multiple versions of the same command are installed, the unversioned alias should point to the newest version id.
+In the same scope and bin directory, versions of one App can share a command alias. It selects the newest installed version of that App. Before replacing or removing an existing command, TAFFISH checks its contents against the launcher expected from the installation receipt. A different App’s launcher or a locally edited command blocks the operation, even with `--force`.
 
 The selected home may be a directory alias, including the default user home. A 0.12.0 receipt can retain that spelling while a later receipt names the physical directory. Both participate in alias selection and uninstall fallback when they refer to the same bin directory. PATH checks also recognize either spelling. Existing receipts keep their recorded paths.
 
-For a user install, home/bin can also link to an existing command directory inside the same home, outside TAFFISH's managed data directories. New receipts pin the physical directory. Install, repair and uninstall recognize older receipts that name the link. An existing command in this shared directory must match a launcher for the installed App before TAFFISH replaces or removes it.
+For a user install, home/bin can also link to an existing command directory inside the same home, outside TAFFISH's managed data directories. New receipts pin the physical directory. Install, repair and uninstall recognize older receipts that name the link.
 
 When upgrading a 0.12.0 user installation whose home/bin link points outside the home, create a dedicated directory within the home. Copy the regular versioned and alias launchers listed in the old install.json receipts into it, preserving executable permissions. Repoint home/bin to the new directory and check a versioned command and the default alias via home/bin. Keep the original files until verification is complete. Receipts that use home/bin continue to work without editing.
 
@@ -140,44 +140,28 @@ Rules:
 5. `taf prune` removes old TAFFISH install roots and launchers, but must not
    remove shared Docker/Podman/Apptainer images, caches, or SIF files.
 
-Machine-readable maintenance output uses:
+Identify the JSON format by operation when reading a [maintenance plan](../../dev/en/taf-core/hub-maintenance.md).
+Check the exit status and individual results even for a preview.
 
-```text
-taffish.package-plan/v1
-```
+| Preview example | JSON field | Format |
+| --- | --- | --- |
+| `taf upgrade --all --dry-run --json` | `schema_version` | `taffish.package-plan/v1` |
+| `taf install --all --repair --dry-run --json` | `schema_version` | `taffish.repair-plan/v1` |
+| `taf upgrade --interfaces --all-installed --json` | `schema` | `taffish.interface-upgrade/v1` |
 
-JSON package plans keep the full item list, including current and skipped
+Ordinary software plans (`taffish.package-plan/v1`) keep the full item list, including current and skipped
 items. Human text output may suppress skipped items and report `no changes`
 when no local state change is planned.
 
 ## Optional interface data
 
-The App receipt remains `taffish.install/v1`. A successful new installation
-checks the frozen `docs/interface.cwl`. Only an absent original permits an
-offline lookup in the same home. Catalog adoption requires the canonical
-repository, package, full version including `-rN`, command and verified source
-commit to match. Private projects use bundled data only. A missing or rejected
-description does not invalidate a healthy App. Preview and installation both
-require a nonempty description of at most 32 MiB for the installed copy.
+The App receipt remains `taffish.install/v1`. After installing the software, check the exact repository, commit, package and full release ID. For an explicit Index binding use only the selected source. For `bundled`, verify the frozen `docs/interface.cwl` against the binding. For `catalog`, obtain and validate the single archive and its review before adoption. An explicit null offers no description. A private project or an older record without the field can use its own original. Invalid or unavailable data cannot invalidate successful software installation. A dry run never downloads an archive.
 
-Under the version root, `interfaces/current.json` uses
-`taffish.installed-interface/v1`. Its `generation` selects a directory under
-`interfaces/generations/` and `provenance_sha256` binds its `provenance.json`.
-The `taffish.interface-provenance/v1` record identifies the App and source
-commit when verified, records `bundled` or `catalog`, profile, description
-revision, coverage and local static check, and binds the exact bytes of
-`interface.cwl` by length and SHA-256. Catalog records also identify the
-snapshot, manifest, ZIP, member and approved review digest.
+Under the version root, `interfaces/current.json` (`taffish.installed-interface/v1`) names a generation in `interfaces/generations/`. Its `provenance_sha256` binds `provenance.json`, which records the App identity, source, profile, revision, length and SHA-256 of `interface.cwl`. Indexed `taffish.interface-provenance/v2` also records scope and Index digest. Catalog adoption stores the original `review.json`, the selected entry, site, repository, commit, manifest digest and verification status. Local and legacy v1 records remain readable. A bundled description does not carry a catalog review.
 
-The provenance and the checked original must both identify `help-v1`. An unsupported description cannot supply options or a plan. A local `ready` check alone provides neither catalog approval nor execution permission.
+Only verified English `help-v1` can supply parameters. Receipt-bound development `help-v1-draft5` data can be replaced by a formal description without comparing their revision numbers. Other unsupported data cannot authorize a switch. An intact unsupported record can survive rebuilding as `unsupported_provenance` in `interfaces/blocked.json`, bound by its digest.
 
-When rebuilding an App with an intact but unsupported copy, `interfaces/blocked.json` can retain the original provenance as `unsupported_provenance`. Its bytes must match `provenance_sha256`. This evidence protects the source and revision against replacement with conflicting bytes. It cannot activate a description. Missing or damaged evidence remains subject to the existing recovery checks.
-
-The writer publishes the pair before replacing the pointer. Use
-`taf install APP VERSION --repair` for existing versions. A data-only repair
-leaves `install.json`, build outputs and launchers intact. An explicit repair
-can adopt a higher catalog revision for the same identity. A lower revision
-or different bytes at the same revision cannot replace the active copy.
+For the same release, reject rollback and different bytes at the same revision. On failure keep the verified active copy. An unchanged installation can adopt a new description without rebuilding, updating dependencies or changing launchers. Object retrieval precedes installation locks. Before switching the pointer, recheck the Index identity and site while holding the Index lock.
 
 For an indexed local Git linked worktree, the optional `linked_worktree_interface_blob` receipt field records the blob ID obtained from the verified source commit. JSON null records that the path was absent. An unreadable or unsupported entry is marked `unverified`. Offline repair checks the original bytes against the saved ID without resolving the installed copy of the Git worktree link. Older receipts without this evidence still run the App and report when the description cannot be verified.
 

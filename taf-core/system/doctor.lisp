@@ -710,6 +710,10 @@
               (%taffish-bin-path-export-command (getf missing :path))))))
 
 (defun %doctor-print-diagnostic-item (item detail-p)
+  (when (eq (getf item :id) :hub-interface)
+    (format t "  [~A] ~A  ~A~%    ~A~%" (%doctor-human-status (getf item :status))
+            (%hub-label "interface") (getf item :summary) (%hub-message "interface.keep"))
+    (return-from %doctor-print-diagnostic-item nil))
   (when (getf item :inspection)
     (write-string (%hub-diagnostic-text (getf item :inspection) (getf item :scope)))
     (when detail-p
@@ -838,6 +842,21 @@
       (%doctor-docs-url "basic-usage"))
      (list :inspection inspection))))
 
+(defun %doctor-interface-diagnostic (inspection scope)
+  ;; A damaged optional generation does not change the software inspection.
+  (let* ((active (getf inspection :interface))
+         (reason (getf active :reason))
+         (unknown (equal reason "inspection-failed")))
+    (when (or unknown (eq (getf active :status) :invalid))
+      (%doctor-diagnostic
+       :hub-interface (if unknown :unknown :error) scope
+       (format nil "~A ~A [~(~A~)] ~A" (getf inspection :package-name)
+               (getf inspection :version-id) scope reason)
+       (list :package-name (getf inspection :package-name) :version-id (getf inspection :version-id)
+             :path (%hub-interface-directory inspection) :reason reason)
+       (taffish.i18n:with-language ("en") (%hub-message "interface.keep"))
+       (%doctor-docs-url "basic-usage")))))
+
 (defun %doctor-print-hub-coverage (diagnostics targets)
   (let ((names (make-hash-table :test #'equal))
         (identities (make-hash-table :test #'equal)) (incomplete nil))
@@ -863,7 +882,7 @@
    (multiple-value-bind (index-result index) (%hub-diagnose-index home)
     (let ((diagnostics (list (%doctor-inspection-diagnostic index-result scope :index))))
       (when (eql check :hub)
-        (dolist (inspection (%hub-diagnose-installations home targets))
+        (dolist (inspection (%hub-diagnose-installations (%hub-selected-root home) targets nil scope))
           (let* ((name (getf inspection :package-name))
                  (packages (%hub-json-ref index "packages"))
                  (package (and name (%hub-json-ref packages name)))
@@ -878,6 +897,8 @@
                         ((or (null repository) (null (getf inspection :repository-url))) :unknown)
                         ((equal repository (getf inspection :repository-url)) :matching-index)
                         (t :mismatch))))
+          (let ((interface (%doctor-interface-diagnostic inspection scope)))
+            (when interface (push interface diagnostics)))
           (push (%doctor-inspection-diagnostic
                  inspection scope (if (eql (getf inspection :check-kind) :command-entry)
                                       :hub-command :hub-installation)) diagnostics)))

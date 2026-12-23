@@ -61,11 +61,17 @@ taf compile / build / run
   -> 编译 TAF、构建包装命令或运行项目
 
 taf update
-  -> 更新本地 Hub 索引，同步索引提供的可选参数库
+  -> 刷新本地 Hub 索引，核验可选的参数库清单
 
 taf install / taf install --repair
-  -> 优先使用随包参数描述
-  -> 缺少描述时，从本地参数库精确匹配
+  -> 按索引对该 App 完整包装版本的推荐选择参数资料
+  -> 核验随包描述，或按需获取指定的单件 ZIP
+  -> interface 为 null、推荐未确认或存在冲突时，不采用新资料
+  -> 缺少 interface 字段的旧记录和私有安装只检查随包描述
+
+taf upgrade --interfaces
+  -> 预演一个确切版本或全部已安装版本的资料更新
+  -> 加 --yes 应用更新，无需重建 App
 
 taf info / search / outdated / upgrade / prune / list / which / uninstall
   -> 查询 Hub 索引或管理已安装的 App 和版本

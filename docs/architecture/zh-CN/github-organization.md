@@ -30,11 +30,17 @@ flowchart TD
     C --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
     C --> F["taffish/taffish-index<br/>static index.json"]
     F --> G["taf update/search/info/install<br/>local user commands"]
-    F --> H["taffish.github.io<br/>web Hub"]
+    F -.->|interface_source| K["taffish/interface-catalog<br/>pinned manifest and ZIPs"]
+    K --> G
+    F --> H["Web Hub build<br/>hub-pages.yml"]
+    K --> H
+    H -->|validated update| M["taffish.github.io<br/>GitHub Pages"]
     C --> I["gitee.com/taffish-org/&lt;app&gt;<br/>mirror"]
     F --> J["gitee.com/taffish-org/taffish-index<br/>mirror index"]
     I --> G
     J --> G
+    K --> L["gitee.com/taffish-org/interface-catalog<br/>mirror"]
+    L --> G
 ```
 
 ## 组织内仓库类型
@@ -53,7 +59,7 @@ flowchart TD
 | 仓库 | 角色 | 说明 |
 | --- | --- | --- |
 | `taffish/taffish-docs` | 公共文档仓库 | 面向公开用户、开发者和 taf-app 作者的文档站。 |
-| `taffish/taffish.github.io` | Web Hub 源码仓库 | 生成或托管 `taffish.github.io`。 |
+| `taffish/taffish.github.io` | Web Hub 源码仓库 | 从固定的索引提交和参数库快照构建静态站点。 |
 
 本仓库里的 `docs/` 记录源码树相关的实现、规范和架构知识。它补充官网/用户文档，而不是替代它们。
 
@@ -62,7 +68,7 @@ flowchart TD
 | 仓库 | 角色 | 说明 |
 | --- | --- | --- |
 | `taffish/taffish-index` | 静态 App 索引 | 发布 `index/index.json`，供 `taf update` 下载。 |
-| `taffish/interface-catalog` | 按版本保存的 App 参数描述 | 当索引声明参数库快照时，`taf update` 先校验，再供本地使用。 |
+| `taffish/interface-catalog` | 按版本保存的 App 参数描述 | 索引指定参数库 v2 清单时，`taf update` 校验该清单。客户端按需获取所选版本的 ZIP。 |
 
 默认 index URL：
 
@@ -196,7 +202,7 @@ TAFFISH 生态至少有四条相互独立的自动化：
 | --- | --- | --- |
 | app image build | `taffish/<app>/.github/workflows/build-image.yml` | 构建并推送该 app 的 GHCR 镜像。 |
 | index build | `taffish/taffish-index/.github/workflows/build-index.yml` | 扫描 GitHub 组织，生成静态 JSON index。 |
-| Web Hub deploy/read | `taffish/taffish.github.io` | 展示 index 中的 app、版本、依赖和安装命令。 |
+| Web Hub | `taffish/taffish.github.io/.github/workflows/hub-pages.yml` | [定时检查并按需部署](automation-pipelines.md#自动化三web-hub-展示)，线上收据 `/build-receipt.json` 记录构建来源。 |
 | Gitee mirror sync | 镜像维护流水线 | 同步 GitHub canonical 仓库到 `taffish-org`。 |
 
 维护者在 [Hub 工作区](taffish-hub-architecture.md)使用 `hubctl` 检查上游来源并管理审查队列。
@@ -216,7 +222,11 @@ taffish-org
 
 1. 镜像 `taffish/taffish`，方便下载安装脚本和二进制。
 2. 镜像 `taffish/taffish-index`，方便 `taf update`。
-3. 镜像 app 仓库，方便 `taf install` clone source。
+3. 镜像 App 仓库和发行标签，供 `taf install` 获取源码。
+4. 镜像 `taffish/interface-catalog`，确保在索引指定的提交下可获取 `catalog.json` 和所选版本的 `interface.zip`。
+
+官方 Gitee 索引地址同时选定 Gitee 参数库站点。下方改写规则只作用于 App 源码。
+[镜像验收](app-release-lifecycle.md#阶段十gitee-和中国镜像验证)还需单独核实已安装的参数描述。
 
 Gitee 不改变 app 的 canonical identity。一个 app 即使从 Gitee clone，其 index record、repository URL 和 package 身份仍应以 GitHub `taffish/<app>` 为准。
 
@@ -294,6 +304,6 @@ GitHub organization 应至少区分几类权限：
 2. `taf publish` 是否仍只面向 GitHub canonical 仓库。
 3. `taf config init --china` 的 index URL 和 source rewrite 是否仍正确。
 4. `taffish-index` 中是否仍使用 canonical GitHub source。
-5. Gitee 镜像是否覆盖 `taffish`、`taffish-index` 和 app 仓库。
+5. Gitee 镜像是否覆盖 `taffish`、`taffish-index`、`interface-catalog` 和 App 仓库，并保留索引指定的提交和文件。
 6. GHCR image 命名是否与 app repo、version id 和 container tag 一致。
 7. README、公开 docs、Hub 页面是否同步更新。

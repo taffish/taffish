@@ -27,11 +27,13 @@ For references, annotations and databases, match source, release and digest to t
 
 ### Trace a TAFFISH attempt
 
-Only with permission, narrow local history by event ID or a small recent window. Use `taf history --id ID --json`, `taf history --last N --json` or `taffish_list_history` with `id` or `last`. Treat returned JSON lines as private data. Check time, command, args, cwd and snapshot when available. IDs can repeat.
+Ask permission to read private user history, then narrow it by event ID or a small recent window. It can include system-installed Apps. Do not request system history or filter by installation scope. Use `taf history --id ID --json`, `taf history --last N --json` or `taffish_list_history` with `id` or `last`. Treat returned JSON lines as private data. Check time, command, args, cwd and snapshot when available. IDs can repeat.
 
 For wrapper `exec` events check `stage`. A `compile` or `chmod` failure precedes execution. For `run`, check exit status and independently verify outputs. Missing events are inconclusive. Writes can be delayed, disabled, lost or redirected via `TAF_HISTORY_FILE` outside the default log.
 
 ## Record one release
+
+Record the exact packaging ID separately from the active description revision, source, content digest and provenance digest. Keep the original evidence when an Index refresh recommends a different description.
 
 Keep the project's own record across steps, including external tools. When reconstructing a TAFFISH step, [pin the build and release](hub.md#keep-one-build). Read that version's `reproduction` notes when available, even if the interface is missing. Confirm the package, full version and source commit. Check what pertains to the step. An Index smoke result is evidence about the tested setup only.
 
@@ -74,6 +76,8 @@ Use the user's criterion or propose one before examining discrepancies. Do not r
 When reports differ, keep both originals. Compare underlying tables before presentation formatting. Locate the first differing input, environment, step or output, and distinguish observed differences from possible causes. A successful exit alone cannot establish agreement.
 
 ## Compare unordered rows
+
+If a row occurs three times in the baseline and twice in the rerun, one copy is missing even though the row occurs in both. Sum the positive differences in each direction separately. Respect requests to withhold raw rows, including in examples.
 
 Use this only when the agreed criterion allows reordering. Count complete rows, including duplicates. Equal totals and equal sets of distinct rows can hide different frequencies. For inline data, list each distinct row with its baseline and new count. Any unequal pair fails exact multiset equality.
 

@@ -37,7 +37,7 @@ command artifact ->  taf-<app>-v0.1.0-r1
 | 已发布源码 | GitHub commit、tag、可选的 Release | canonical source ref 已存在，index 可以引用。 |
 | 已发布镜像 | GHCR image | 容器化 app 的 OCI image 已推送，并应设为 public。 |
 | 已索引 | `taffish-index/index/*.json` | 用户执行 `taf update` 后能发现该版本。 |
-| 已镜像 | Gitee source/index mirror | 中国用户可通过 mirror profile 读取 index 和 clone source。 |
+| 已镜像 | Gitee 仓库镜像 | China profile 可获取索引、App 源码和索引指定的参数库文件。 |
 | 已验证安装 | `taf install` 和 `taf which` | 核对已安装版本、来源和启动器是否与目标版本一致。 |
 | 已验证运行 | 输出与退出状态 | 用带版本的命令运行代表性示例，确认结果符合预期。 |
 | 维护中 | `hubctl` / 新 release | 后续 upstream 更新、包装修复或文档修订。 |
@@ -62,6 +62,7 @@ flowchart TD
     H --> I["install exact version<br/>taf update / taf install / taf which"]
     I --> R["run versioned command<br/>check output and exit status"]
     R --> J["mirror path<br/>Gitee profile validation"]
+    J -->|catalog binding| M["verify installed description<br/>site, commit and digest"]
     K["hubctl maintenance checks"] -->|queue updates enabled| L["maintenance queue<br/>update/updates.md"]
     L --> A
 ```
@@ -356,8 +357,8 @@ taffish-org
 
 1. `taffish/taffish`。
 2. `taffish/taffish-index`。
-3. 对应 app 仓库。
-4. 对应 release tag。
+3. 对应的 App 仓库和发行标签。
+4. 若索引包含 `interface_source`，确保 `taffish/interface-catalog` 镜像包含该字段指定的提交，并能按该提交读取 `catalog.json` 和所选版本的 `interface.zip`。
 
 中国 profile 通过配置改变读取路径：
 
@@ -380,7 +381,14 @@ taf install my-tool 0.1.0-r1
 taf which --json taf-my-tool-v0.1.0-r1
 ```
 
-Gitee mirror 不改变 index schema，不改变 package identity，也不把 canonical source 改成 Gitee。它只是让用户侧从镜像 URL 下载 index 和 clone app source。
+官方 Gitee 索引地址同时选定 Gitee 参数库站点。`[[source.rewrite]]` 只改写 App 源码地址。
+索引格式、包身份和 GitHub 来源记录保持不变。
+
+**单独验证参数描述。** 索引更新成功时，参数库清单仍可能下载失败。App 安装成功也不能证明描述已启用。
+
+1. 选择索引中 `interface.source = "catalog"` 的完整版本。若上例不符合条件，在另一个空白测试 home 中换用符合条件的版本重复上述步骤。检查 `taf update` 是否报告清单错误。
+2. 在 `taf which APP VERSION-ID --json` 输出中确认 `interface.status` 为 `ready`、`interface.source` 为 `catalog`。将 `interface.sha256` 与索引中该版本的 `interface.members["interface.cwl"].sha256` 比对。
+3. 在 `install_root` 下按 `interfaces/current.json` 找到[当前启用的一代](../../standards/zh-CN/install-metadata-spec.md#可选参数资料)。核对其 `provenance.json` 中的 `catalog.site` 为 `gitee`，`catalog.commit` 与索引的 `interface_source.commit` 相同。
 
 容器镜像是另一条链路。中国 mirror profile 不会自动把 GHCR 改写成其他 registry。需要中国用户运行容器化 app 时，仍应确认运行机器能拉取对应 OCI image。
 
@@ -478,10 +486,11 @@ hubctl check --no-write
 - [ ] index record 为 release tag 记录了 `source.commit`。
 - [ ] `taffish-index` workflow 成功。
 - [ ] `index/index.json` 中存在该 package/version。
-- [ ] `taffish.github.io` 能展示该 app。
+- [ ] 核对 Pages 部署和 `/build-receipt.json`，确认 `taffish.github.io` 已展示该版本。
 - [ ] `taf update` 后，`taf search <app>` 能找到包，`taf info <app> <version-id>` 能查到本次发布版本。
 - [ ] `taf install --dry-run <app> <version-id>` 预览的目标正确。
 - [ ] `taf install <app> <version-id>` 成功，`taf which --json <app> <version-id>` 显示预期的启动器和来源提交。
 - [ ] 用带版本的命令运行代表性输入，输出和退出状态符合预期。
 - [ ] Gitee mirror 同步完成。
-- [ ] China profile 下 `taf update` / `taf install` 可用。
+- [ ] China profile 下 `taf update` 和 `taf install` 可用。
+- [ ] 用一个 `catalog` 来源的版本验证 Gitee 参数库清单、ZIP 和已启用的描述。

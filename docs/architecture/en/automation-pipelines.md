@@ -14,6 +14,7 @@ and the [index specification](../../standards/en/hub-index-spec.md).
 | --- | --- | --- |
 | App image | Each App repository | `taf new NAME --tool --docker` generates `.github/workflows/build-image.yml`. A version tag or manual run can start the build. |
 | Index | `taffish-index` | A scheduled check or manual request can start an update. Only the aggregation job can publish changes. |
+| Web Hub | `taffish.github.io` | The build verifies the Index and descriptions. Eligible builds deploy to GitHub Pages. |
 | Update review | Hub maintainers | `hubctl` checks upstream sources and helps maintain the review queue. A full check can change queue records. |
 
 Maintainers review migrations, licenses, test results and scientific validity.
@@ -30,9 +31,14 @@ flowchart TD
     C --> F["index workflow<br/>taffish-index build-index.yml"]
     F --> G["taffish-index<br/>index/index.json"]
     G --> H["taf update/search/info/install"]
-    G --> I["taffish.github.io<br/>Web Hub"]
+    G -.->|interface_source| N["taffish/interface-catalog<br/>pinned manifest and ZIPs"]
+    N --> H
+    G --> O["Web Hub build<br/>hub-pages.yml"]
+    N --> O
+    O -->|validated update| I["taffish.github.io<br/>GitHub Pages"]
     C --> J["Gitee mirror<br/>taffish-org/&lt;app&gt;"]
     G --> K["Gitee mirror<br/>taffish-org/taffish-index"]
+    N --> P["Gitee mirror<br/>taffish-org/interface-catalog"]
     L["hubctl<br/>update review"] --> M["update/updates.md<br/>maintainer queue"]
 ```
 
@@ -149,13 +155,22 @@ building the command, including when using a mirror.
 
 ## Automation 3: Web Hub Display
 
-`taffish.github.io` is the presentation layer. It consumes static JSON from `taffish-index` and provides search, filters, detail views, and install commands.
+The Web Hub build pins a `taffish-index` commit and the `interface-catalog` snapshot
+it selects, then verifies the descriptions for each release. Browsers use the
+deployed static pages and data. Newly indexed releases appear after a new build
+and deployment.
 
-The browser fetches the index at runtime. A normal data update needs no
-website deployment. If a live request fails, the page may show a cached copy
-with a warning. Check the displayed version and sync status before copying
-an install command. The CLI maintains its own cache through `taf update` and
-does not depend on the website.
+`.github/workflows/hub-pages.yml` checks pushes and pull requests to `main`.
+Manual runs default to validation only. With `HUB_PAGES_ENABLED=true` in the
+official repository, a scheduled job compares the Index with the published
+`/build-receipt.json` at minute 43 of each hour (UTC). A change in generation
+time alone can reuse the previous build. Only validated builds from `main`
+that need an update can deploy.
+
+If Web Hub and the CLI disagree, check the last successful Pages deployment
+and the published receipt's `index_commit` and `interface_source.commit`.
+Compare these with the CLI's index URL, cached index and exact version ID.
+`taf update` refreshes the local index independently.
 
 ## Automation 4: Gitee Mirror Sync
 
@@ -168,9 +183,9 @@ taffish-org
 It is an access and install optimization layer for users in China, not the canonical publishing source. Mirror sync can be done manually, by Gitee mirror features, or by a separate GitHub Actions pipeline. The principles stay the same:
 
 1. GitHub `taffish` remains canonical.
-2. Gitee `taffish-org` mirrors repositories, tags, and index files.
+2. Gitee `taffish-org` mirrors repositories, tags, the Index and the `interface-catalog` commit it pins, including `catalog.json` and the `interface.zip` files required by individual releases.
 3. Index source records should not be rewritten to Gitee.
-4. User-side `[index].url` and `[[source.rewrite]]` change access paths.
+4. The official Gitee index URL also selects the Gitee Catalog site. `[[source.rewrite]]` changes only App source URLs.
 5. `taf publish` still targets GitHub only.
 
 Typical China profile:
@@ -214,7 +229,7 @@ and publish Apps separately.
 | --- | --- | --- | --- | --- |
 | app image build | `taffish/<app>` | tag push `v*` / manual | GHCR package | Affects that app's container runtime. |
 | index build | `taffish/taffish-index` | scheduled interval check / manual | `index/` JSON | Affects app discovery/search/install metadata freshness. |
-| Web Hub deploy | `taffish.github.io` | site changes / manual | GitHub Pages | Affects website display only. |
+| Web Hub | `taffish.github.io` | hourly check, push or PR to `main`, or manual run | GitHub Pages after deployment checks pass | Affects website display only. |
 | Gitee mirror sync | mirror pipeline | scheduled / manual | `gitee.com/taffish-org/*` | Affects China mirror path only. |
 | update review | local `taffish-hub` | maintainer request | `update/updates.md` | Affects maintainer update queue only. |
 
@@ -240,7 +255,7 @@ For a containerized app:
 4. Wait for the app repository `build-image.yml`, then confirm GHCR package is public.
 5. Request or wait for a normal update by `build-index.yml` in `taffish-index`. Check the index entry and `[smoke]` results for the exact version.
 6. Run `taf update` and `taf install <app> <version-id>`. Verify the source commit, then run the versioned command on a small example and check its output and exit status.
-7. Sync the Gitee mirror and verify installation of the same release in a separate test home with the China profile.
+7. Sync the Gitee mirror and verify installation of the same release in a separate test home with the China profile. Follow the [mirror checks](app-release-lifecycle.md#phase-10-gitee-and-china-mirror-verification) for a release that uses the Catalog.
 
 For the full app state model, manual checkpoints, and failure recovery, see [App Release Lifecycle](app-release-lifecycle.md).
 
@@ -253,5 +268,5 @@ When changing the automation system, check:
 3. `taf publish --yes` still verifies or creates the `v<version>-r<release>` tag.
 4. `taffish-index` still scans GitHub `taffish`.
 5. `taffish-index` still writes static JSON only and does not build images.
-6. Gitee mirrors preserve canonical GitHub identity.
+6. Gitee mirrors preserve canonical GitHub identity and serve the Catalog manifest and selected ZIP at the pinned commit.
 7. Checks in `hubctl` leave App source and published releases unchanged.

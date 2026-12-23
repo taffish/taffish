@@ -47,11 +47,13 @@ TAFFISH 项目根目录由 `taffish.toml` 标识。项目命令会从当前目�
 | `taf new` | 生成的 `template` 标明封装命令，`taffish:entryCoverage` 默认为 `unknown`。清点入口后，仍在起草的模板也可以填写 `partial` 或 `complete`。发布时须达到 `ready`。 |
 | `taf check` | 离线核对项目身份和 CWL。缺少文件或使用合法模板可通过。只要有文件，`taffish:profile` 就必须精确等于 `help-v1`。其他字符串一律不支持，包括大小写或空白差异。 |
 | `taf publish` | 要求 `taffish:profile` 为 `help-v1`，`taffish:status` 为 `ready`。预演也要检查。选定的提交须包含匹配的描述。允许明确标注覆盖缺口。 |
-| `taf update` 与 `taf install` | 更新时同步可选的[参数库](hub-index-spec.md#可选的-interface-参数库)。安装时优先采用随包文件，仅在确认缺失后按完整版本和源码提交查询本地库。 |
+| `taf update` 与 `taf install` | 更新时刷新索引和可选的[参数库 v2 清单](hub-index-spec.md#可选的-interface-参数库)。安装时按版本绑定核验指定的随包文件或单件压缩包。显式空值表示无推荐。 |
 
-已安装的版本使用 `taf install APP VERSION --repair` 补齐描述。如需刷新本地参数库，先运行 `taf update`。
-两步都要沿用原安装范围。系统级安装的 App 在两条命令中都要加 `--system`。
-如需预览修复结果，只在修复命令中加 `--dry-run`。
+如需刷新推荐，先运行 `taf update`。沿用原安装范围。系统级安装的 App 在每条命令中都要加 `--system`。
+以下两种操作都要指定[已安装的完整版本 ID](hub-index-spec.md#version-id)，包含包装号（如 `1.2.3-r2`）。如果 ID 本身以小写 `v` 开头，在命令行中需再加一个前缀 `v`（如 `vv1.2.3-r2`）。
+
+- 只更新参数描述时，用 `taf upgrade --interfaces APP VERSION-ID` 预演，加 `--yes` 执行。
+- 安装本身也需要修复时，用 `taf install APP VERSION-ID --repair --dry-run` 预演，去掉 `--dry-run` 执行。
 
 描述须是 1 至 33,554,432 字节（32 MiB）的普通文件，存放在项目自己的 `docs/` 目录中。旧项目的 `docs/` 如果是指向可访问目录的符号链接，且其中没有描述，仍按缺少文件处理。悬空链接或通过链接提供的描述会使检查失败。
 
@@ -187,8 +189,9 @@ command_mode = false
 
 ## `[meta]`
 
-`[meta]` 是可选的生态元数据，用于发现、搜索、文档和 Hub 展示。本地项目命令不要求
-它存在；缺少 `[meta]` 不应让一个本来合法的本地项目变成非法。
+`[meta]` 是可选的生态元数据，Hub 等消费端可用它来发现、搜索和展示 App。
+本地项目命令不要求填写这一节。本地 `taf search` 匹配包名、命令名、版本等字段，
+不搜索 `[meta]` 中的内容。
 
 推荐字段：
 
@@ -196,7 +199,7 @@ command_mode = false
 | --- | --- | --- |
 | `domain` | string | 大领域，例如 `bioinformatics`。 |
 | `category` | string | 更细分领域，例如 `molecular-docking`。 |
-| `summary` | string | 面向人类和 index search 的一句话描述。 |
+| `summary` | string | 用一句话描述 App。 |
 | `keywords` | string array | 搜索关键词和别名。 |
 
 示例：
@@ -342,13 +345,18 @@ Smoke 元数据面向 Hub/index 自动化。最终 index builder 可以针对已
 3. 空数组不合法。
 4. 值通常是 `latest` 或完整版本 ID（`<version>-r<release>`）。例如 `taf-demo-vv0.1.0-r1` 对应 `taf-demo = "v0.1.0-r1"`，保留版本自身的 `v`。
 
-示例：
+请在实际使用的索引中核对完整版本 ID。下例中的 Flow 同时请求 Samtools 的一个指定版本和默认版本。
 
 ```toml
 [dependencies]
 taf-fastqc = "0.12.1-r1"
-taf-samtools = ["1.20-r1", "latest"]
+taf-samtools = ["1.23.1-r1", "latest"]
 ```
+
+如果版本号中含有 `-v`，请在构建前写明依赖。例如，`taf-demo = "1-v2-r1"`
+表明 `taf-demo-v1-v2-r1` 是 `taf-demo` 的一个发行版本。`taf check` 和 `taf build`
+采用唯一匹配的声明。如果还声明了 `taf-demo-v1 = "2-r1"`，两条命令都会报告歧义，
+并保留 `taffish.toml` 原文。请只保留实际需要的那项声明。
 
 为 Flow 构建命令时，`taf build` 会先将 `[[taf:...]]` 引用同步到项目
 `taffish.toml` 的 `[dependencies]` 节，再检查构建缓存。即使命令已是最新，

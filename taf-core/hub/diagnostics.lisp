@@ -519,7 +519,7 @@ done
                             (not (%hub-diagnostic-test "-L" file))
                             (%hub-diagnostic-test "-f" file))))))
 
-(defun %hub-diagnose-installations (home &optional targets records-only-p)
+(defun %hub-diagnose-installations (home &optional targets records-only-p interface-scope)
   (let ((*hub-diagnostic-programs* (or *hub-diagnostic-programs* (make-hash-table :test #'equal)))
         (*hub-diagnostic-properties* (make-hash-table :test #'equal))
         (*hub-diagnostic-listings* (make-hash-table :test #'equal))
@@ -628,7 +628,12 @@ done
     (%hub-call-with-diagnostic-batch
      selected-entries
      (lambda ()
-       (dolist (entry selected-entries) (push (%hub-diagnose-entry entry) results))
+       (let ((*catalog-path-probes* (and interface-scope (%hub-interface-directories selected-entries))))
+         (dolist (entry selected-entries)
+           (let ((inspection (%hub-diagnose-entry entry)))
+             (when (and interface-scope (eq (getf inspection :state) :verified))
+               (setf (getf inspection :interface) (%hub-active-interface entry interface-scope inspection)))
+             (push inspection results))))
        (%hub-diagnostic-progress-phase :aliases)
        (setf results (append (%hub-diagnose-aliases entries selected-entries) results))))
     (dolist (query (set-difference targets matched :test #'equal))

@@ -125,8 +125,84 @@ def references(root):
     spec = responses["taffish-project-spec"]["result"]["contents"][0]["text"]
     assert all(term in spec for term in ("GitLab", "taf publish", "GitHub", "<taf-app:", "command_mode"))
     first = responses["first-page"]["result"]["structuredContent"]["text"]
-    assert spec.startswith(first) and all(flag in first for flag in ("--repair", "--system", "--dry-run"))
+    assert spec.startswith(first) and "--system" in first
+    assert "taf install APP VERSION-ID --repair --dry-run" in first
     assert not any((root / name).exists() for name in ("user", "system"))
+
+
+def positional_examples(root):
+    # Check the actual examples exposed to a client, including the shipped Skill.
+    topics = ("language", "arguments", "flow")
+    pages = exchange(root, [
+        request(topic, "tools/call", name="taffish_get_help", _meta=META,
+                arguments={"topic": topic}) for topic in topics
+    ], "readonly")
+    texts = {key: pages[key]["result"]["structuredContent"]["text"] for key in topics}
+    skill = STANDARDS.parents[2] / "skills/reproducible-bioinformatics/SKILL.md"
+    texts["skill"] = skill.read_text(encoding="utf-8")
+    for key, text in texts.items():
+        source = next(s for s in re.findall(r"```taf\n(.*?)```", text, re.S) if "::$1::" in s)
+        args = ["one file", "two files"] if key != "language" else ["one file"]
+        replies = exchange(root, [
+            request(i, "tools/call", name="taffish_compile_source", _meta=META,
+                    arguments={"source": source, "args": values})
+            for i, values in enumerate((args, args[:-1]))
+        ], "readonly")
+        shell = replies[0]["result"]["structuredContent"]["shell"]
+        if key == "language":
+            assert '"$taffish_step_1" > "one file"' in shell
+        elif key == "arguments":
+            assert 'cat < "one file" > "two files"' in shell
+        else:
+            assert '"$taffish_step_1" < "one file" | "$taffish_step_2" > "two files"' in shell
+        failure = replies[1]["result"]
+        problem = failure["structuredContent"]["error"]
+        assert failure["isError"] and f"${len(args)}" in problem["message"]
+        assert "args" in problem["hint"] and problem["hint"] in failure["content"][0]["text"]
+        if len(args) == 2:
+            assert "$1" not in problem["hint"], problem
+
+
+def native_feedback(root):
+    def call(key, tool, **params):
+        return request(key, "tools/call", _meta=META, name="taffish_" + tool, arguments=params)
+
+    skill = STANDARDS.parents[2] / "skills/reproducible-bioinformatics/references/workflows.md"
+    example = re.search(r"```taf\n(.*?)```", skill.read_text(encoding="utf-8"), re.S)[1]
+    broken = "RUN\n<shell>\necho ::$1\n"
+    file = root / "draft.taf"
+    file.write_text(broken, encoding="utf-8")
+    quick = exchange(root, [call(0, "get_help", topic="flow", section="Quick start")],
+                     "readonly")[0]["result"]["structuredContent"]["text"]
+    declaration = re.search(r"`(<[^`]*!\(--/-n\)name>)`", quick)[1]
+    required = example.replace("<(--/-n)name>\nWorld", declaration)
+    messages = [call("no_name", "validate_source", source=required),
+                call("short_name", "compile_source", source=required, args=["-n", "Blue Sky"]),
+                call("default", "compile_source", source=example),
+                call("named", "compile_source", source=example, args=["--name", "Blue Sky"]),
+                call("absent", "compile_file", path=str(root / "missing.taf")),
+                call("required", "validate_source", source=broken.replace("$1", "$1::")),
+                call("fixed", "compile_source", source=broken.replace("$1", "$1::"), args=["one file"])]
+    for name in ("validate", "compile", "summarize"):
+        messages.append(call(name, name + "_source", source=broken))
+        messages.append(call(name + "_file", name + "_file", path=str(file)))
+    replies = exchange(root, messages, "readonly")
+    def data(key):
+        return replies[key]["result"]["structuredContent"]
+    for key in ("validate", "compile", "summarize", "validate_file", "compile_file", "summarize_file"):
+        result = replies[key]["result"]
+        assert bool(result.get("isError")) == (not key.startswith("validate")), result
+        problem = data(key)["error"]
+        assert problem["line"] == 3 and problem["column"] == 6, problem
+        assert "Unclosed arg token." in problem["message"] and "::" in problem["hint"]
+        assert problem["hint"] in result["content"][0]["text"]
+    assert not data("no_name")["ok"] and "Required argument name" in data("no_name")["error"]["message"]
+    assert '"Blue Sky"' in data("short_name")["shell"]
+    assert "hint" not in data("absent")["error"]
+    assert not data("required")["ok"] and "args" in data("required")["error"]["hint"]
+    for key, value in (("default", "World"), ("named", "Blue Sky"), ("fixed", "one file")):
+        assert value in data(key)["shell"], data(key)
+    assert file.read_text(encoding="utf-8") == broken
 
 
 def examples(root):
@@ -182,6 +258,41 @@ def project_build(root):
         text = result["content"][0]["text"]
         assert "taffish.toml" in text and "[dependencies]" in text
         assert ("up to date" in text) == (status == "up_to_date")
+    project_entry(project, original)
+
+
+def project_entry(project, original):
+    # The literal file remains readable even when the declared entry changes or fails.
+    manifest = project / "taffish.toml"
+    manifest.write_text(original.replace("src/main.taf", "src/custom.taf"), encoding="utf-8")
+    main, custom = project / "src/main.taf", project / "src/custom.taf"
+    main.write_text("<shell>\necho placeholder", encoding="utf-8")
+    custom.write_text("<shell>\necho ::$1::", encoding="utf-8")
+    uri = "taffish://project/current/src/main.taf"
+    inspect = request(0, "tools/call", _meta=META, name="taffish_inspect_project",
+                      arguments={"includeSource": True})
+    usage = request(1, "tools/call", _meta=META, name="taffish_summarize_project_usage")
+    rows = exchange(project, [
+        inspect, usage, request(2, "resources/read", _meta=META, uri=uri),
+        request(3, "prompts/get", _meta=META, name="explain-taf-script"),
+        request(4, "tools/call", _meta=META, name="taffish_get_help", arguments={"topic": "project"}),
+    ], "readonly")
+    view, summary = (rows[i]["result"]["structuredContent"] for i in (0, 1))
+    assert view["ok"] and view["project"]["ok"] and Path(view["paths"]["main_file"]).samefile(custom)
+    assert view["source"]["text"] == custom.read_text(encoding="utf-8")
+    assert rows[2]["result"]["contents"][0]["text"] == main.read_text(encoding="utf-8")
+    assert summary["ok"] and summary["main_analysis"]["status"] == "complete"
+    assert [arg["name"] for arg in summary["args"]] == [1]
+
+    custom.write_text("<shell>\necho ::$1\n", encoding="utf-8")
+    broken = exchange(project, [inspect, usage], "readonly")
+    fallback = broken[0]["result"]["structuredContent"]
+    assert fallback["ok"] and fallback["project"]["ok"] is False and fallback["project"]["error"]
+    assert Path(fallback["paths"]["main_file"]).samefile(main) and fallback["main"]["summary"]
+    assert broken[1]["result"]["structuredContent"]["ok"] is False
+    for guide in (rows[3]["result"]["messages"][0]["content"]["text"],
+                  rows[4]["result"]["structuredContent"]["text"]):
+        assert all(key in guide for key in ("project.ok", "paths.main_file", "main_analysis.status", uri))
 
 
 def permissions(root):
@@ -216,7 +327,8 @@ def permissions(root):
               ((set() if mode == "classic" else management) | (set() if runner else run_only))],
         ], setting, runner)
         prompt = replies[1]["result"]["messages"][0]["content"]["text"]
-        names = {t["name"] for t in replies[2]["result"]["tools"]}
+        tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
+        names = set(tools)
         safety = replies[3]["result"]["contents"][0]["text"]
         assert ("taffish_create_project" in names) == (mode == "classic")
         assert ("taffish_build_project" in names) == (mode == "classic")
@@ -233,6 +345,9 @@ def permissions(root):
         if common is None:
             common = names - management - run_only
         assert names - management - run_only == common
+        history = tools["taffish_list_history"]["inputSchema"]["properties"]
+        assert history["scope"]["enum"] == ["user"] and "systemHome" not in history
+        assert ("userHome" in history) == (mode == "classic")
         assert planners | {"taffish_check_execution"} <= common
         assert replies[10]["result"]["isError"] and replies[11]["result"]["isError"]
         for name in (management | run_only) - names:
@@ -244,7 +359,6 @@ def permissions(root):
             assert "this connection" in guide.lower()
             assert ("taffish_request_run_review" in guide) == runner
         assert "Repair is CLI-only" in safety
-        tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
         assert len(tools) == len(replies[2]["result"]["tools"])
         for name, tool in tools.items():
             a = tool["annotations"]
@@ -259,6 +373,12 @@ def permissions(root):
                 assert a["destructiveHint"] and not a["idempotentHint"]
             if name in ("taffish_install_app", "taffish_update_index"):
                 assert a["openWorldHint"]
+        for name in ("taffish_get_app_interface", "taffish_plan_invocation"):
+            properties = tools[name]["inputSchema"]["properties"]
+            assert properties["provenanceSha256"]["type"] == "string", properties
+        if mode == "classic":
+            sync = tools["taffish_update_index"]["inputSchema"]["properties"]["syncInterfaceCatalog"]
+            assert sync["type"] == "boolean" and "manifest" in sync["description"].lower(), sync
         if runner:
             legacy = tools["taffish_run_plan"]["description"]
             assert all(key in legacy for key in ("taffish_request_run_review",
@@ -291,6 +411,8 @@ def permissions(root):
         help_text = help_result["content"][0]["text"]
         assert help_text == help_result["structuredContent"]["text"]
         assert "structuredContent.ok" in help_text
+        assert all(key in help_text for key in ("binding.diagnostics", "binding.assessment.effects",
+                                                "slotResolution.helpQuery", "slotResolution.trail"))
         for guide in (help_text, replies[6]["result"]["messages"][0]["content"]["text"],
                       replies[7]["result"]["instructions"]):
             assert all(token in guide for token in ("taffish_get_app_interface", "kind=app",
@@ -300,7 +422,7 @@ def permissions(root):
 
 
 def package_previews(root):
-    """Use only a local index. Check what would change without installing."""
+    """Use a local index and check that previews never write."""
     home = root / "user"
     index = home / "index/current.json"
     index.parent.mkdir(parents=True)
@@ -371,13 +493,32 @@ def package_previews(root):
     launcher = home / "bin" / (command + "-v" + version)
     launcher.parent.mkdir()
     launcher.write_bytes(b"existing file\n")
-    before = snapshot()
-    rows = exchange(root, [
-        request(i, "tools/call", name="taffish_plan_install", _meta=META,
-                arguments=dict(target=name, force=force))
-        for i, force in enumerate((True, False))
-    ], "readonly")
-    assert snapshot() == before
+
+    def preview_existing():
+        before = snapshot()
+        rows = exchange(root, [
+            request(i, "tools/call", name="taffish_plan_install", _meta=META,
+                    arguments=dict(target=name, force=force))
+            for i, force in enumerate((True, False))
+        ], "readonly")
+        assert snapshot() == before
+        return rows
+
+    for row in preview_existing().values():
+        data = row["result"]["structuredContent"]
+        assert data["ok"] is False and data["error"]["kind"] == "install-error", data
+        assert launcher.name in data["error"]["message"], data
+
+    # Only a launcher belonging to this installation can be replaced.
+    launcher.unlink()
+    env = dict(os.environ, TAFFISH_USER_HOME=str(home),
+               TAFFISH_SYSTEM_HOME=str(root / "system"), TAFFISH_CONFIG="")
+    for args in (("new", name, "--tool", "--version", "1.0", "--release", "1"),
+                 ("install", "--from", str(root / name))):
+        subprocess.run([os.environ["TAF_BIN"], *args], env=env, cwd=root,
+                       check=True, capture_output=True, timeout=45)
+    assert launcher.is_file()
+    rows = preview_existing()
     assert rows[0]["result"]["structuredContent"]["results"][0]["path_effects"]["launcher_file"] == "replace"
     assert rows[1]["result"]["structuredContent"]["ok"] is False
 
@@ -407,6 +548,8 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as
     protocols(Path(work))
     project_build(Path(work))
     references(Path(work))
+    positional_examples(Path(work))
+    native_feedback(Path(work))
     examples(Path(work))
     permissions(Path(work))
     identity(Path(work))

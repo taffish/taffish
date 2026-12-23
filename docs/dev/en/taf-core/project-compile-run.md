@@ -6,13 +6,14 @@
 
 `project-compile` is responsible for:
 
-1. Locating the project root.
-2. Calling `project-check` to obtain project metadata.
-3. Reading the main TAF.
-4. Constructing `taffish-core` context.
-5. Calling `taffish.core:taffish-to-shell`.
+1. Calling `%read-checked-project` to locate the project root and validate the project metadata, help file and main TAF.
+2. Reading the source of the declared main TAF.
+3. Constructing the `taffish-core` context.
+4. Calling `taffish.core:taffish-to-shell`.
 
-It does not execute shell; it only returns the shell string.
+Compilation returns a shell string without running it or checking `docs/interface.cwl`.
+Use [`project-check`](project-check.md) to validate the description when present.
+`taf publish` requires a valid `ready` description in the candidate commit.
 
 ## Context Construction
 
@@ -66,9 +67,8 @@ At runtime, `project-run`:
 1. Calls `project-compile`.
 2. Creates a temporary directory.
 3. Writes `run.sh`.
-4. chmods it executable.
-5. Executes the shell.
-6. Cleans the temporary directory.
+4. Runs `/bin/sh` with the path to `run.sh`.
+5. Removes the temporary directory.
 
 Return:
 

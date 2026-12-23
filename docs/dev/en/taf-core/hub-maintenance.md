@@ -5,12 +5,13 @@ the existing index and install metadata model.
 
 ## Role
 
-These APIs answer four questions:
+These maintenance APIs answer five questions.
 
 1. Which installed apps are older than the local index? (`hub-outdated`)
 2. What would happen if all indexed apps were installed? (`hub-install-all`)
 3. What would happen if local apps were upgraded to index latest? (`hub-upgrade`)
 4. Which older local versions can be removed safely? (`hub-prune`)
+5. Which installed descriptions can be [updated independently](#updating-only-installed-descriptions)? (`hub-upgrade-interfaces`)
 
 The commands are intentionally conservative. `taf install --all`, `taf upgrade` and
 `taf prune` are dry-run by default at the CLI layer and require `--yes` to mutate
@@ -32,8 +33,8 @@ They read:
 3. local install metadata fields such as package name, command name, version,
    origin, and kind
 
-`hub-outdated` and `hub-upgrade` use the index `latest` record as the online
-target. An already installed matching identity is current; otherwise the shared
+For software comparisons, `hub-outdated` and `hub-upgrade` use the Index `latest` record as the target.
+An installed matching identity is current. Otherwise the shared
 version comparator determines local precedence without an automatic downgrade.
 Local/private installs whose
 metadata says `origin_kind = local-project` are skipped rather than upgraded
@@ -43,7 +44,7 @@ from the public index.
 
 ## Kind Filtering
 
-Batch operations accept `:tool`, `:flow`, or `:all`.
+Software maintenance accepts `:tool`, `:flow` or `:all`. Description-only updates do not accept a kind filter.
 
 The kind is taken from install metadata when present. For older installations,
 the code falls back to index metadata or checks the installed source project.
@@ -147,7 +148,7 @@ apps are separate costs. See the [scale tests](../../../../test/README.md).
 
 ## JSON Contract
 
-Ordinary maintenance results (without `:repair-p t`) use the machine-readable schema:
+Software plans for `hub-install-all`, `hub-outdated`, `hub-upgrade` and `hub-prune` use this schema outside repair mode.
 
 ```text
 taffish.package-plan/v1
@@ -166,11 +167,11 @@ Items also expose additive `validation` / `validations` evidence: state, issue
 codes, paths and details. An absent optional value or empty issue list may be
 JSON `null`; consumers must not assume every item has validation evidence.
 
-Typical statuses include `current`, `outdated`, `ahead`, `missing-index`,
-`local-project`, and `not-installed`.
+For software maintenance, JSON values for `items[].status` include `current`,
+`outdated`, `ahead`, `missing_index`, `local_project`, and `not_installed`.
 
-Typical actions include `skip`, `install`, `upgrade`, `install-latest`, and
-`remove-old`.
+Values for `items[].action` include `skip`, `install`, `upgrade`, `install_latest`,
+and `remove_old`.
 
 ## Text Presentation Contract
 
@@ -192,6 +193,22 @@ underlying result. Shared display-width helpers use conservative Unicode widths,
 not language-specific padding; long or complex fields fall back to separate
 label/value lines without truncating their values.
 
+## Updating only installed descriptions
+
+`taf outdated --json` lists software in `items` and separate release-level comparisons in `interfaces`. Inspect `active`, `recommended`, `cached` and `requires_fetch`. A newer description can be available even when the software is current. Use `taf which APP VERSION-ID --json` for local evidence and `taf info APP VERSION-ID --json` for the Index record.
+
+In previews of `taf install --all` and software upgrades, `items[].interface` describes the target release. For a catalog selection, `needs_fetch_p` indicates whether the ZIP still needs to be fetched. In `interfaces`, a known source or manifest rejection is reported as `invalid` with a reason and `requires_fetch=false`. The active copy is reported separately.
+
+```sh
+taf upgrade --interfaces agat 1.7.0-r1
+taf upgrade --interfaces agat 1.7.0-r1 --yes
+taf upgrade --interfaces --all-installed --json
+```
+
+Use a package or command plus a full release ID, one exact artifact or explicit `--all-installed`. Keep the installation scope, adding `--system` when needed. The default is a read-only local preview. Only `--yes` permits downloads and adoption. Never combine it with `--dry-run`. Do not mix this mode with software upgrades, pruning or forced installs. An unhealthy installation requires separate repair.
+
+`taf.core:hub-upgrade-interfaces` accepts `:targets` or `:all-installed-p t`, scope and home options, `:dry-run-p`, `:yes-p`, `:verbose` and `:json-p`. The JSON schema `taffish.interface-upgrade/v1` reports each release as `would-update`, `current`, `updated`, `skipped` or `failed`. A private App or an explicit null recommendation may be skipped in a batch. An unmet explicit request or any failed item returns exit code 1. Retry after resolving the cause. Successful releases stay in place.
+
 ## Explicit Repair
 
 `install --repair` is an opt-in mode, not an action performed by doctor or
@@ -209,22 +226,26 @@ taf install --all-installed --repair --user --yes
 ```
 
 Repair has two batch selectors. `--all --repair` checks only installed
-`index.latest` identities; it skips missing latest versions rather than installing
-them. `--all-installed --repair` enumerates every locally installed version,
+`index.latest` identities. It skips uninstalled recommendations without installing
+them. Packages with `latest: null` have no repair target and do not count toward
+`skipped_not_installed`. `--all-installed --repair` enumerates every locally installed version,
 including historical versions. It never upgrades, installs missing versions or
 dependencies, or prunes. Both selectors default to preview; add `--yes` to apply.
 `--json`, scope and kind filters work with either selector. The selectors cannot
-be combined with each other or explicit targets. `--all-installed` requires
+be combined with each other or explicit targets. For `taf install`, `--all-installed` requires
 `--repair`. For explicit version targets, use `--dry-run` to preview and remove
 it to apply.
 
-A verified app keeps `skip / already-verified` for the app itself. The shared
-[post-install check](hub-install-uninstall.md) can still restore missing
-interface data or adopt a newer catalog revision for the same exact identity.
-It rejects catalog downgrades and conflicting bytes at the same revision.
-An unchanged copy needs no write. A data-only repair works offline, writes only
-under the version's `interfaces/` and leaves source, build snapshots,
-`install.json`, dependencies, launchers and aliases untouched.
+A verified App retains `skip / already-verified` for the software. The shared
+[post-install check](hub-install-uninstall.md#interface-after-installation)
+can still restore missing data, adopt a newer revision or switch the source
+of identical text for the same release. It rejects downgrades and conflicting
+bytes at the same revision. An unchanged copy needs no write or download.
+
+After preflight, an actual repair may fetch a selected ZIP before taking
+installation locks. It rechecks the plan under lock. A data-only change
+updates the version’s `interfaces/` without changing source, build snapshots,
+`install.json`, dependencies, launchers or aliases.
 
 Unreadable/malformed installation records and versions absent from the index
 remain visible as blocked targets, not silently skipped. An unknown app kind
@@ -239,7 +260,7 @@ from a fresh validated rebuild, never by inventing historical checksums.
 Unknown schemas, private/unknown/conflicting sources, custom launchers and
 unsafe or unreadable paths are rejected, not overwritten.
 
-Before writing, repair checks the plan again under the home/bin locks. A
+Before changing an installation, repair checks the plan again under the home/bin locks. A
 data-only plan cannot expand into a rebuild during that check. Each app
 rebuild prepares the matching interface in the staging root, retaining a
 verified copy when applicable. Repair validates the app before and after the

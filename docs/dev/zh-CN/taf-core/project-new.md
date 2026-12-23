@@ -36,7 +36,7 @@
 | `--license` / `-l` | `Apache-2.0` | 许可证模板。 |
 | `--repo` / `-g` | 默认 GitHub URL | repository URL。 |
 | `--image` / `-i` | nil | 显式容器镜像。 |
-| `--docker` / `-d` | false | 生成 Dockerfile，并默认生成 GHCR image。 |
+| `--docker` / `-d` | false | 生成 Dockerfile，在 `taffish.toml` 中写入镜像地址。 |
 | `--no-actions` | false | 不生成 GitHub Actions。 |
 
 如果没有指定 tool 或 flow，默认创建 flow。
@@ -50,7 +50,7 @@
 3. `[command]`
 4. `[runtime]`
 5. `[container]` 可选
-6. 容器化项目可选生成 `[smoke]`
+6. `[container]` 声明 `image` 或 `dockerfile` 时自动生成必填的 `[smoke]`
 
 它刻意不生成 `[meta]`、`[upstream]` 这类可选生态元数据 section。默认骨架应保持
 小而可本地使用。Hub 维护者在准备公开发现、分类和上游溯源时，可以手动补充这些
@@ -92,11 +92,12 @@ echo '<tool>[name: version] Hello, World!'
 
 ## Docker 与 Actions
 
-如果 `--docker` 开启：
+`taf new My_Tool --tool --docker` 会生成 `docker/Dockerfile`，除非指定
+`--no-actions`，还会生成 `.github/workflows/build-image.yml`。这一步不会构建镜像。
 
-1. 生成 `docker/Dockerfile`。
-2. image 默认派生为 `ghcr.io/taffish/<name>:<version>-r<release>`。
-3. 默认生成 GitHub Actions 工作流，除非传入 `--no-actions`。
+默认仓库名和镜像名会转为小写，并把下划线换成连字符。项目名仍为 `My_Tool`，
+默认镜像地址为 `ghcr.io/taffish/my-tool:0.1.0-r1`。用 `--image` 可指定其他镜像地址。
+单独设置 `--repo` 只改变源码仓库地址。
 
 Actions 工作流会读取并校验 `taffish.toml`，然后在 GitHub-hosted 原生 runner 上构建每个
 声明平台。生成模板把 `linux/amd64` 映射到 `ubuntu-24.04`，把 `linux/arm64`
@@ -117,8 +118,8 @@ exist = ["TODO"]
 test = ["TODO --help"]
 ```
 
-这个模板刻意使用 TODO 占位。`taf check` 会拒绝这些默认值，因此维护者必须先把它们替换成
-更贴合具体工具的检查，项目才算满足 publish/index 前的有效状态。
+运行 `taf check` 前，清除所有 `TODO` 占位符，在 `exist` 或 `test` 中至少保留一项
+针对该工具的真实检查。`taf check` 只校验声明，不会启动容器。
 
 ## 许可证
 

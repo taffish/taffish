@@ -352,6 +352,14 @@ request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
     "name": "taffish_list_history", "arguments": {"id": "spaced", "last": 1}}}
 reply = json.loads(subprocess.check_output([sys.argv[3]], input=(json.dumps(request) + "\n").encode()))
 assert reply["result"]["structuredContent"]["lines"] == [spaced], reply
+for scope in ("user", "system"):
+    request["params"]["arguments"]["scope"] = scope
+    result = json.loads(subprocess.check_output([sys.argv[3]], input=(json.dumps(request) + "\n").encode()))["result"]
+    if scope == "user":
+        assert result["structuredContent"]["lines"] == [spaced], result
+    else:
+        assert result["isError"] and "user" in result["content"][0]["text"], result
+        assert "spaced" not in json.dumps(result) and "file" not in result["structuredContent"], result
 PY
 }
 
@@ -438,6 +446,8 @@ run_taf_system_conformance() {
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-reference.py"
   run_case "taf-system/mcp-flow" \
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-flow.py"
+  run_case "taf-system/mcp-catalog" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-catalog.py"
   run_case "taf-system/mcp-interface" \
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-system/mcp-interface.py"
   run_case "taf-system/mcp-invocation" \

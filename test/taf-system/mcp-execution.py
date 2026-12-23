@@ -112,12 +112,12 @@ def done(c, rid, expected):
     raise AssertionError(rid)
 
 
-def install_tool(image):
+def install_tool(image, *, case="mcp-tool"):
     """Real taf new --tool, pinned local Git source. The only command is echo."""
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT / "test/taf-hub"))
     fixture = importlib.import_module("install-interface")
-    f = fixture.Fixture("mcp-tool")
+    f = fixture.Fixture(case)
     name, version = fixture.APP, image.rsplit(":", 1)[1]
     upstream, revision = version.rsplit("-r", 1)
     f.cli("new", name, "--tool", "--version", upstream, "--release", revision,
@@ -136,7 +136,7 @@ def install_tool(image):
     f.git_command("tag", "v" + version, cwd=repo)
     commit = f.git_command("rev-parse", "HEAD", cwd=repo).stdout.strip()
     f.index, _ = fixture.catalog.release(1, source_commit=commit, document=doc)
-    del f.index["interface_catalog"]
+    fixture.catalog.unbind(f.index)
     record = f.record(name, version)
     record.update(kind="tool", tag="v" + version, license="Apache-2.0",
                   paths={"main": "src/main.taf", "help": "docs/help.md"})
@@ -471,6 +471,7 @@ def suite(root):
             c.close()
 
 
-with tempfile.TemporaryDirectory(dir=Path(os.environ["TAFFISH_TEST_TMP_ROOT"]).resolve()) as tmp:
-    suite(Path(tmp))
-print("MCP execution checks passed", "local OCI" if REAL else "offline engine fixture")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=Path(os.environ["TAFFISH_TEST_TMP_ROOT"]).resolve()) as tmp:
+        suite(Path(tmp))
+    print("MCP execution checks passed", "local OCI" if REAL else "offline engine fixture")

@@ -32,27 +32,20 @@ hub index 是 JSON object，顶层必须包含：
 | `schema_version` | string | 是 | 必须是 `taffish.index/v1`。 |
 | `packages` | object | 是 | package name 到 package entry 的映射。 |
 | `commands` | object | 是 | command name 到 command entry 的映射。 |
-| `interface_catalog` | object | 否 | `manifest_url` 指定一份获准采用的参数库快照。 |
+| `interface_source` | object | 否 | 同一快照内各版共用的 Catalog v2 仓库、提交和清单。 |
 
 可以添加额外顶层字段，但消费端不能依赖未规范字段。
 
 ## 可选的 interface 参数库
 
-`interface_catalog.manifest_url` 必须是符合下列格式的字符串。
+顶层 `interface_source` 固定仓库 `https://github.com/taffish/interface-catalog`、`schema_version: 2`、`profile: "help-v1"`、完整 `commit` 和 `manifest`（`path: "catalog.json"`、`bytes`、`sha256`）。清单最多 16 MiB。客户端只使用本次 Index 的唯一选择，旧 `interface_catalog` 整库指针不再用于分发。
 
-```text
-https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<YYYY-MM-DD.N>/snapshot.json
-```
+在 `packages[app].versions[version_id].interface` 中，`revision` 独立于包装号。
 
-`<commit>` 为 40 位小写十六进制 Git 提交号。日期必须有效，`N` 为无前导零的正整数。不接受分支、标签、其他主机、查询串或片段。索引决定采用哪份快照。线上内容依赖所选官方站点和 HTTPS 的可信性，这个字段不提供独立的清单签名。
+- 随包来源 `source: "bundled"` 的 `path` 为 `docs/interface.cwl`，需核对 App 提交、原文长度和摘要。
+- 独立来源 `source: "catalog"` 的 `path` 在 `entries/` 与 App 名之间至少要有两级分类目录，例如 `entries/bio/tools/<app>/<version-id>/rev-N/interface.zip`。仅有一级分类时，即使索引更新成功，参数库校验仍会报 `location`。顶层长度和摘要对应 ZIP。按 `members` 分别核对 `interface.cwl` 和 `review.json`。按仓库、App、完整版本、命令、App 提交和修订核对清单。同一修订不能换件。
 
-当 `locations_version: 1` 时，按 ZIP 和 App 来源表各自 `source` 声明的提交、路径取件。两者须来自同一提交和发布目录，可以复用早期快照的文件。分片表可使用同目录的另一提交。仅未声明 `locations_version` 的旧清单按清单所在的提交和目录取件。
-
-每条记录都要与独立来源表和 `packages[app].versions[version_id]` 核对仓库、App 名、含 `-rN` 的完整包装版本、命令和源码提交。描述修订号与包装修订号分别记录。参数库可以只覆盖部分索引版本，但任一条记录不一致都会阻止新快照启用。
-
-库条目、已批准的审核记录与 CWL 原文均须声明 [`help-v1`](taffish-project-spec.md#app-参数描述)，描述修订号须一致。原文须通过 `ready` 检查。即便只有一项协议不受支持，整份快照也不能启用。索引更新成功的结果仍保留。旧快照须能按当前来源通过核验才可继续使用。即使检查器已更新，同一来源、同一身份、同一修订的摘要仍不得冲突。
-
-已批准的 `review.json` 可省略顶层 `manifest_sha256`。若填写，必须精确等于冻结版 `help-v1/SHA256SUMS` 文件本身的 SHA-256，即 `ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b`。值或类型不符都会阻止整库启用。缓存和安装收据中的同名字段 `manifest_sha256` 仍指向快照清单的摘要。
+`null` 表示本次未提供。`{"status":"unknown"}` 表示未确认，`{"status":"conflict"}` 表示冲突。旧记录缺键时仅核随包原文。缺失、不支持或损坏均不改选软件，不撤销已核实的安装代。
 
 ## package entry
 
@@ -100,7 +93,7 @@ version id 当前采用：
 <version>-r<release>
 ```
 
-Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 ID。仅在解析用户输入的版本选择值时去掉开头的一个小写 `v`。
+Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 ID。用户传入完整 ID 时，解析器将开头的一个小写 `v` 视为标签前缀并去掉。只指定上游版本时，开头的 `v` 属于版本原文。
 
 | 完整版本 ID | CLI 或 MCP 版本选择值 | 产物名后缀 |
 | --- | --- | --- |
@@ -111,16 +104,14 @@ Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 I
 
 ## version record
 
-version record 是具体发布版本。
-
-核心字段：
+每条版本记录对应一个具体的发行版。选择软件版本时，旧记录可以省略 `name` 和 `version_id`，也可以用十进制字符串表示 `release`。已提供的字段须与包名键和版本键一致。
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
 | `name` | string | 建议 | package 名称。 |
 | `kind` | string | 建议 | `tool` 或 `flow`。 |
-| `version` | string | 安装必需 | package version。 |
-| `release` | integer/string | 安装必需 | release 编号。 |
+| `version` | string | 安装必需 | 上游版本原文。 |
+| `release` | integer/string | 安装必需 | 正整数包装号，可用整数或十进制字符串。 |
 | `version_id` | string | 建议 | `<version>-r<release>`。 |
 | `tag` | string | 可选 | Git tag；默认 `v<version-id>`。 |
 | `license` | string | 建议 | license id。 |
@@ -135,11 +126,14 @@ version record 是具体发布版本。
 | `smoke` | object | 可选 | 声明式 smoke 检查和 index 侧 smoke 结果。 |
 | `source` | object | 安装建议 | source clone/copy 信息。 |
 | `dependencies` | object 或 null | 可选 | 依赖 app 信息。 |
+| `interface` | object 或 null | 可选 | [该发行版的参数描述](#可选的-interface-参数库)。 |
+
+显式提供 `interface` 时，版本记录必须包含 `name` 和 `version_id`，分别与包名键和版本键一致。当 `interface.source = "catalog"` 时，记录中的 `repository_url`、`command.name` 和 `source.commit` 还须与清单一致。此时若提供 `release`，须用与版本 ID 中包装号一致的 JSON 正整数。例如，`0.1.0-r1` 应写 `1`。字符串 `"1"` 可以通过软件选版，但会导致参数库校验失败。
 
 ## `meta`
 
 `meta` 记录 `taffish.toml` 中 `[meta]` 的发现元数据，用于搜索、分类和展示。
-消费端应把它视为可选字段。
+消费端应把它视为可选字段。本地 `taf search` 不搜索这些字段。
 
 推荐字段：
 
@@ -302,13 +296,13 @@ value 可以是：
 
 `null`、`"latest"` 和 `"*"` 均请求目标的默认版本。安装器也接受 `""` 表示相同含义。目标没有默认版本时，应指定确切的版本 ID。
 
-示例：
+使用下例前，请在所选索引中核对完整版本 ID。
 
 ```json
 {
   "dependencies": {
     "taf-fastqc": "0.12.1-r1",
-    "taf-samtools": ["1.20-r1", "latest"]
+    "taf-samtools": ["1.23.1-r1", "latest"]
   }
 }
 ```
@@ -329,7 +323,23 @@ exact artifact name 形如：
 <command.name>-v<version>-r<release>
 ```
 
-`taf info` 和普通的索引安装 `taf install` 优先使用显式指定的版本 ID，其次才使用命令或包的默认版本。精确命令名已指定版本，再传入冲突的版本 ID 会报错。
+`taf info` 和普通索引安装 `taf install`（含 `--dry-run`）按以下规则选择发行版。
+
+| 示例 | 选版规则 |
+| --- | --- |
+| `taf install gget` | 使用包的 `latest`。若传入命令名，则优先使用命令的默认版本。 |
+| `taf info gget 0.30.8` | 精确匹配记录的 `version` 原文，在全部匹配项中取 `release` 数值最大的一项。若收录了 r1 和 r2，则选择 `0.30.8-r2`。 |
+| `taf install gget 0.30.8-r1` | 只接受该完整版本 ID。精确产物名 `taf-gget-v0.30.8-r1` 也指向同一记录，另传冲突的 ID 会报错。 |
+
+明确指定上游版本后，所有已收录的包装都参与选择，包括预发布。即使 `latest` 较低、指向其他上游版本或为 `null`，规则也不变。包装号按整数比较，`r10` 高于 `r2`。上游版本保留原文和大小写，包括 `18`、`1.50B` 和开头的 `v`。找不到匹配项即报错，不回退到默认版本。是否有参数说明不影响选版。
+
+完整 ID 语法优先。例如，即使索引只有 `1-r2-r1`，输入 `1-r2` 也只会查找该完整 ID。要选中前者，请给出 `1-r2-r1` 或精确产物名。若第二个参数既是该包的上游版本，又能单独指向另一个目标，请拆成两条命令或使用精确产物名。`gget kraken2` 这样的两个无歧义目标仍可批量操作。
+
+两个位置参数中，第二项若是 `stable-r1`、`1-v2-r1` 这样的完整 ID，即使有同名 App，也只选择第一个 App 的该版本。可单独操作同名 App，或用两个精确产物名批量操作。本地查询、修复和卸载也遵守此规则。
+
+有的完整 ID 形似带版本的命令，例如 `taf-kit-v1-r1`。若它确实指向一个产物，CLI 会把两项作为独立目标。若第一个 App 同时也有该完整 ID，CLI 会在写入前停止。要指定 `demo` 的这个版本，可用 `demo vtaf-kit-v1-r1`。要操作两个目标，可分别执行。
+
+上游版本简写仅适用于这两种 CLI 操作。锁定依赖或给修复、卸载、本地查询和 MCP 指定版本时，请使用完整 ID。
 
 包没有默认版本时，`taf info demo` 和 `taf install demo` 都无法选版。可用 `taf info demo 0.1.0-r1` 查看已收录的指定版本，用 `taf install --dry-run demo 0.1.0-r1` 预览安装。安装后，无版本别名指向同一作用域和命令目录内该命令已安装的最高版本。要运行本次指定的版本，请使用 `taf-demo-v0.1.0-r1`。
 
@@ -348,17 +358,6 @@ CLI 先保存索引快照，再原子替换当前索引。
 <home>/index/snapshots/index-<timestamp>.json
 ```
 
-可通过 `taf update --url <INDEX-URL>` 或 `TAFFISH_INDEX_URL` 指定来源。参数库取件方式由实际选中的索引来源决定。
+使用 `taf update --url <INDEX-URL>` 或 `TAFFISH_INDEX_URL` 选择来源。GitHub 和 Gitee 分别从当前站点取得相同提交、路径的清单和按需归档。Gitee 不自动换站。显式本地路径和 `file://` 只读索引旁的 `interface-catalog/<commit>/<path>`。其他 HTTP(S) 仅授权获取 Index，不向其声明的地址发请求。
 
-| 索引来源 | 参数库来源 |
-| --- | --- |
-| 官方 GitHub | 从 GitHub 取清单、来源表和完整 ZIP。 |
-| 官方 Gitee | 从清单开始全程使用 Gitee。有分片时逐片校验并重组，否则取整包。失败时不会自动切到 GitHub。 |
-| 本地路径或 `file://` | 只读索引所在目录下的 `interface-catalog/<commit>/<path>`。优先取整包，整包缺失时才使用已声明的分片。 |
-| 其他 HTTP(S) 地址 | 只更新索引。遇到参数库指针时给出警告，不发起额外请求。 |
-
-索引失败时退出码为 1，保留原索引。索引更新成功时退出码为 0，即使可选参数库更新失败也一样。此时 CLI 向 stderr 发出警告，保留原库指针。缺少 `interface_catalog` 时静默跳过这一步。两套独立缓存见 [home 布局](system-home-spec.md)。
-
-采用缓存描述前，客户端会核对当前 Index 的来源。GitHub 和 Gitee 同属官方来源，本地文件单独归类，其他网络来源不能授权采用。跨来源同步失败时保留原库和已安装副本，待选定来源同步成功后再补齐。每份 CWL 在解压前按 32 MiB 上限检查。
-
-每个来源类别分别保留已采用清单地址的首个已验证 SHA-256，并跨快照保留每个完整发布身份、描述修订对应的 CWL 原文摘要。允许旧修订以相同原文重新出现。摘要冲突时保留当前库指针。归档丢失后可以在相同摘要约束下重新获取。
+主索引失败时退出 1，保留旧索引。更新时在同一写锁下记录范围、Index 原文摘要、站点和本地镜像依据。来源不符或缺失时请重新更新。命令行默认额外核对并缓存小清单，不取归档。Lisp 和 MCP 默认只更新索引与来源。可选清单同步失败时 CLI 向 stderr 警告，主索引成功仍退出 0。可用的完整绑定允许在清单无法下载时按需取件，已知矛盾阻止相应候选。更新不遍历或改动已装 App。见 [home 布局](system-home-spec.md)。

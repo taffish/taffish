@@ -87,6 +87,10 @@ for the requested version and platform even when the local filename differs. Use
 `--version` to select a version other than the installer's default. For traditional or
 custom bundles, the existing `--archive FILE` mode remains available.
 
+`--archive FILE` alone selects a file but still allows an Index update. For an
+offline installation of an official package, use `--local` as shown above.
+`--no-update` skips only the post-install `taf update` step.
+
 For online use, `--url` accepts the full URL of a standard platform package and
 fetches its verification files from the same directory. The installer verifies the archive against
 `ARCHIVE-SHA256SUMS` before extracting it and checks all three programs
@@ -205,8 +209,9 @@ External language packs are optional. See the
 
 The installer expects a standard macOS/Linux POSIX userland, including `sh`,
 `tar`, `mktemp`, file utilities, `awk`, `sed`, `grep`, `tr`, `stat`, and `id`.
-Official payload verification requires either `sha256sum` or `shasum`; online
-sources require either `curl` or `wget`. In default `auto` mode, `gpg` and
+Official payload verification requires either `sha256sum` or `shasum`. The installer
+can download packages with `curl` or `wget`. After installation, `taf` needs `curl`
+for online Index updates and on-demand Catalog downloads. In default `auto` mode, `gpg` and
 `gpgv` are optional and enable signed-manifest verification. Both are required
 for strict `--verify gpg`.
 
@@ -419,9 +424,11 @@ both `--provider` and `--repo`. A mirror can supply its fixed-tag root through
 `--raw-base-url`. `--os` and `--arch` override platform detection. In default download
 mode, `--share-url` supplies a separate completion/Vim archive. Explicit
 `--archive` and `--url` install the share files from the selected bundle.
-Any of `--taf-url`, `--taffish-url`, or `--taffish-mcp-url` selects
-individual-file mode. Supply the other binary URLs too, or point
+Without a bundle, any of `--taf-url`, `--taffish-url`, or `--taffish-mcp-url`
+selects individual-file mode. Supply the other binary URLs too, or point
 `--raw-base-url` to a mirror that provides the remaining individual files.
+In this mode the installer rejects `--show-runtime-license`, skips the runtime
+acceptance prompt and omits the runtime license fields from the receipt.
 
 ## Runtime licenses
 
@@ -437,7 +444,7 @@ end users can run TAFFISH without purchasing or installing LispWorks.
 TAFFISH source and separately licensed open-source components use their own licenses.
 [SBCL notices](../licenses/SBCL-NOTICES.txt) · [Linux runtime terms](../licenses/LISPWORKS-RUNTIME.txt)
 
-To read the text from a local package before installing it, run:
+For a local package that includes a runtime notice, you can read it before installation.
 
 ```sh
 sh install/install-taffish.sh --local --show-runtime-license
@@ -448,19 +455,19 @@ runtime text and exits before executing the programs or writing an installation.
 Add `--verify gpg` for strict signature verification. For an online download,
 omit `--local`; source, version and verification options apply as usual.
 
-On Linux, an ordinary interactive installation displays the terms on the
-controlling terminal and asks you to type `yes`. Declining or reaching EOF stops
-the installation. When installing from a script or in CI, read the terms first
-and pass the explicit acceptance option:
+When the selected Linux package includes `licenses/LISPWORKS-RUNTIME.txt`,
+each installation, reinstall or upgrade requires acceptance of that text.
+The interactive installer displays the terms on the controlling terminal and
+asks you to type `yes`. Declining or reaching EOF stops the installation.
+For scripts and CI, read the terms first and pass the acceptance option if authorized.
 
 ```sh
 sh install/install-taffish.sh --local --accept-runtime-license
 ```
 
 The option also works with `--user`, `--system` and online installation.
-Each Linux installation or upgrade asks for acceptance of its selected text.
-Without a controlling terminal, the explicit option is required. The receipt
-records `runtime_license_file`, `runtime_license_sha256` and
+Without a controlling terminal, the explicit option is required for these packages.
+When the terms are accepted, the receipt records `runtime_license_file`, `runtime_license_sha256` and
 `runtime_license_acceptance` (`flag` or `terminal`).
 For a shared installation, arrange for its users to read and accept the runtime
 terms, or accept on their behalf when authorized. macOS requires no runtime
@@ -527,9 +534,10 @@ lower of the archive and program verification levels.
 An existing receipt must be a regular file. The installer refuses a symlink at
 the receipt path, including a dangling symlink, during both installation and reinstallation.
 
-Online installations attempt `taf update` by default. Local mode skips this step. If it fails because
-of network problems, the installer prints a warning but does not roll back the
-installation.
+The installer attempts `taf update` by default and skips it with `--local` or `--no-update`.
+In automation, check both the exit code and the `post-install: doctor=… config=… update=…`
+summary. Each step reports `ok`, `skipped` or `warning`. Initialization or an Index update
+can fail with a warning even when the core installation succeeds and exits with code 0.
 
 For system installs, post-install initialization uses system scope explicitly:
 `taf doctor --init --system`, optional `taf config init --system`, and
@@ -551,6 +559,11 @@ command -v taffish-mcp
 ```
 
 All three paths should point into the core command directory you intend to upgrade. If a path is unexpected, check for aliases and the order of directories in `PATH` before replacing any files.
+
+If you have set `TAFFISH`, check `printenv TAFFISH` as well. App launchers look up
+`taffish` on `PATH` only when this variable is unset or empty. If it points to an old
+compiler, update the setting or run `unset TAFFISH` and remove the stale export
+from your shell startup file.
 
 The example below uses the [default personal paths](#default-paths-and-scopes). For a system installation, set `bin_dir` to `/usr/local/bin` and `receipt` to `/opt/taffish/install-receipt.toml`. For custom paths, use the original command directory and the receipt in the corresponding TAFFISH home.
 
@@ -657,15 +670,19 @@ all report `0.13.0`.
 
 **Update the [bundled Skill](#agent-skill)** with the same installer. Repeat your preferred `--skill-links` mode on each upgrade. To keep a previous `--no-skill` choice, omit all Skill options. Neither `taf update` nor `taf upgrade` updates the Skill.
 
-**Maintain Hub apps separately.** Run `taf update` to refresh the index and any advertised interface catalog. Choose an action below. The default is user scope. For system apps, add `--system` to the update, preview and apply commands, and use an account with write access for changes.
+**Maintain Hub apps separately.** Run `taf update` to refresh the index and verify the optional catalog manifest. TAFFISH fetches individual descriptions on demand. The default is user scope. For system apps, add `--system` to the update, preview and apply commands, and use an account with write access for changes.
 
 | Action | Preview | Apply |
 | --- | --- | --- |
+| Update only the parameter description for one installed version | `taf upgrade --interfaces APP VERSION` | `taf upgrade --interfaces APP VERSION --yes` |
+| Update only the parameter descriptions for all installed versions | `taf upgrade --interfaces --all-installed` | `taf upgrade --interfaces --all-installed --yes` |
 | Repair one installed version, including its parameter description | `taf install APP VERSION --repair --dry-run` | `taf install APP VERSION --repair` |
 | Repair all installed versions, including older ones | `taf install --all-installed --repair` | `taf install --all-installed --repair --yes` |
 | Upgrade eligible Hub apps | `taf upgrade` | `taf upgrade --yes` |
 
-Use a full package version such as `0.12.1-r1` for `VERSION`. A repair can refresh missing or outdated descriptions without rebuilding a healthy app. Review blocked targets before applying a batch. [App maintenance](../docs/dev/en/taf-core/hub-maintenance.md)
+For `VERSION`, use the [full version selector](../docs/standards/en/hub-index-spec.md#version-id), for example `0.12.1-r1`. With a full ID, one leading lowercase `v` is read as a tag prefix. To select the installed ID `v0.1.0-r1`, pass `vv0.1.0-r1`. Passing `v0.1.0-r1` selects `0.1.0-r1`. Check the selected ID in the preview before applying changes.
+
+A repair can refresh missing or outdated descriptions without rebuilding a healthy app. Review blocked targets before applying a batch. [App maintenance](../docs/dev/en/taf-core/hub-maintenance.md)
 
 Remove the [Skill links](#agent-skill) before deleting their target.
 There is currently no dedicated core uninstaller. Uninstall unwanted apps

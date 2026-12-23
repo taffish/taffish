@@ -135,7 +135,18 @@ _taf_complete()
             opts="-u --user -s --system -a --all -k --kind --tools --flows -j --json -h --help"
             ;;
         upgrade)
-            opts="-u --user -s --system -n --dry-run -y --yes -f --force -a --all -k --kind --tools --flows --prune-old --prompt -j --json -h --help"
+            opts="-u --user -s --system -n --dry-run -y --yes -j --json -h --help"
+            case " ${COMP_WORDS[*]} " in
+                *" --interfaces "*) opts+=" --all-installed" ;;
+                *" --all-installed "*) opts+=" --interfaces" ;;
+                *)
+                    opts+=" -f --force -a --all -k --kind --tools --flows --prune-old --prompt"
+                    case " ${COMP_WORDS[*]} " in
+                        *" -f "*|*" --force "*|*" -a "*|*" --all "*|*" -k "*|*" --kind "*|*" --tools "*|*" --flows "*|*" --prune-old "*|*" --prompt "*) ;;
+                        *) opts+=" --interfaces" ;;
+                    esac
+                    ;;
+            esac
             ;;
         prune)
             opts="-u --user -s --system -n --dry-run -y --yes -a --all -k --kind --tools --flows -j --json -h --help"

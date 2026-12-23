@@ -32,6 +32,33 @@
 (defun %installed-interface-generation (dir id)
   (han.path:join-path dir "generations/" (concatenate 'string id "/")))
 
+(defun %installed-interface-v2-p (info)
+  (equal (han.json:get-json info "schema") "taffish.interface-provenance/v2"))
+
+(defun %installed-interface-review-p (info)
+  (and (%installed-interface-v2-p info) (equal "catalog" (gethash "source" info))))
+
+(defun %installed-interface-check-scope (info scope)
+  (when (%installed-interface-v2-p info)
+    (%catalog-ensure (equal (gethash "scope" info) (string-downcase scope))
+                     "identity" "Interface provenance belongs to a different scope.")))
+
+(defun %installed-interface-review (dir info)
+  ;; An unsafe path or failed probe is not a missing, repairable member.
+  (let* ((path (han.path:join-path dir "review.json"))
+         (entry (han.json:get-json (gethash "catalog" info) "entry"))
+         (cwl (han.json:get-json entry "interface")))
+    (when (and (%catalog-safe-file path t) (hash-table-p cwl)
+               (equal (gethash "sha256" cwl) (gethash "interface_sha256" info))
+               (eql (gethash "bytes" cwl) (gethash "interface_bytes" info)))
+      (handler-case
+          (let ((raw (%catalog-read-bytes path +catalog-member-limit+)))
+            (%catalog-check-review-bytes entry raw)
+            raw)
+        (%catalog-error (e)
+          (when (equal (%catalog-reason e) "io") (error e))
+          nil)))))
+
 (defun %installed-interface-pair (dir digest)
   ;; An unsafe path is never a missing or repairable member. Check both paths
   ;; even when one is missing, before opening anything in the generation.
@@ -45,11 +72,13 @@
     (let* ((info (%installed-interface-json raw "provenance.json"))
            (bytes (and cwl-p (%catalog-read-bytes cwl +installed-interface-limit+))))
       (%catalog-ensure (hash-table-p info) "receipt" "Invalid interface provenance.")
-      (if (and bytes (plusp (length bytes))
-               (eql (length bytes) (gethash "interface_bytes" info))
-               (equal (han.digest:sha256-octets bytes) (gethash "interface_sha256" info)))
-          (values bytes info nil raw)
-          (values nil info :damaged)))))
+      (let* ((required (%installed-interface-review-p info))
+             (review (and required (%installed-interface-review dir info))))
+        (if (and (or (not required) review) bytes (plusp (length bytes))
+                 (eql (length bytes) (gethash "interface_bytes" info))
+                 (equal (han.digest:sha256-octets bytes) (gethash "interface_sha256" info)))
+            (values bytes info nil raw review)
+            (values nil info :damaged))))))
 
 (defun %installed-interface-unsupported-p (info)
   (let ((profile (and (hash-table-p info) (gethash "profile" info))))
@@ -100,16 +129,18 @@ the third value for missing or mismatched members. The fourth value, when
 present, pins the only provenance that can restore a lost record.
 With WITH-PROVENANCE-DIGEST the fifth value identifies the verified provenance of a healthy pair.
 An unsupported record preserved without a document returns :UNSUPPORTED.
-The sixth value is the exact unsupported provenance text for a rebuild, never a document."
+The sixth value is the exact unsupported provenance text for a rebuild, never a document.
+The seventh is the verified original review of a healthy v2 Catalog generation."
   (let* ((dir (han.path:join-path root "interfaces/"))
          (pointer (%installed-interface-pointer (han.path:join-path dir "current.json"))))
     (if pointer
         (let ((digest (gethash "provenance_sha256" pointer)))
-          (multiple-value-bind (bytes info damaged raw)
+          (multiple-value-bind (bytes info damaged raw review)
               (%installed-interface-pair
                (%installed-interface-generation dir (gethash "generation" pointer)) digest)
             (cond ((and raw (%installed-interface-unsupported-p info))
                    (values bytes info nil nil digest (%catalog-decode raw)))
+                  (review (values bytes info nil nil (and with-provenance-digest digest) nil review))
                   ((and with-provenance-digest info (not damaged))
                    (values bytes info nil nil digest))
                   (t (values bytes info damaged (unless info digest))))))
@@ -165,36 +196,51 @@ The sixth value is the exact unsupported provenance text for a rebuild, never a 
                    (%catalog-access scope "644" guard)
                    (%catalog-replace guard (han.path:join-path dir "blocked.json"))))))))))
 
-(defun %installed-interface-stage (stage scope id bytes info)
+(defun %installed-interface-write-member (file bytes)
+  (with-open-file (stream file :direction :output :element-type '(unsigned-byte 8)
+                               :if-exists :error :if-does-not-exist :create)
+    (write-sequence bytes stream)))
+
+(defun %installed-interface-stage (stage scope id bytes info review)
   (let* ((pair (%catalog-ensure-directory (han.path:join-path stage "files/")))
          (cwl (han.path:join-path pair "interface.cwl"))
+         (review-file (and review (han.path:join-path pair "review.json")))
          (record (han.path:join-path pair "provenance.json"))
          (pointer (han.path:join-path stage "current.json")))
-    (with-open-file (stream cwl :direction :output :element-type '(unsigned-byte 8)
-                                :if-exists :error :if-does-not-exist :create)
-      (write-sequence bytes stream))
+    (%installed-interface-write-member cwl bytes)
+    (when review-file (%installed-interface-write-member review-file review))
     (%installed-interface-new-json record info)
     (let ((digest (han.digest:sha256-file record)))
-      (%catalog-ensure (equalp bytes (%installed-interface-pair pair digest))
-                       "digest" "Installed interface failed read-back.")
+      (multiple-value-bind (saved record-info damage raw saved-review)
+          (%installed-interface-pair pair digest)
+        (declare (ignore record-info raw))
+        (%catalog-ensure (and (not damage) (equalp saved bytes) (equalp saved-review review))
+                         "digest" "Installed interface failed read-back."))
       (%installed-interface-new-json
        pointer (han.json:json-object
                 (cons "schema" "taffish.installed-interface/v1")
                 (cons "generation" id)
                 (cons "provenance_sha256" digest)))
-      (%catalog-access scope "644" cwl record pointer)
+      (apply #'%catalog-access scope "644" cwl record pointer (when review-file (list review-file)))
       (%catalog-access scope "755" pair)
       (values pair pointer digest))))
 
-(defun %hub-interface-write (root scope bytes provenance)
-  "Publish a new, independently readable pair under an existing installation."
+(defun %hub-interface-write (root scope bytes provenance &key review publish)
+  "Stage and verify all files. PUBLISH, when supplied, guards only the final switch."
   (%catalog-check-directory root)
   (%catalog-ensure (member scope '(:user :system)) "interface" "Invalid installation scope.")
+  (%installed-interface-check-scope provenance scope)
+  (%catalog-ensure (if (%installed-interface-review-p provenance)
+                       (and review (<= 1 (length review) +catalog-member-limit+))
+                       (null review))
+                   "review" "Missing, oversized or unexpected review.json.")
   (%check-installed-interface-size (length bytes))
   (let* ((dir (han.path:join-path root "interfaces/"))
          (generations (han.path:join-path dir "generations/"))
          (current (han.path:join-path dir "current.json"))
-         (prior (nth-value 1 (%installed-interface-pointer current))))
+         (blocked (han.path:join-path dir "blocked.json"))
+         (prior (nth-value 1 (%installed-interface-pointer current)))
+         (pin (unless prior (%installed-interface-blocked-digest dir))))
     (dolist (path (list dir generations))
       (unless (%catalog-path-present-p path "directory" t)
         (%catalog-ensure-directory path)
@@ -205,7 +251,7 @@ The sixth value is the exact unsupported provenance text for a rebuild, never a 
        (let* ((id (han.digest:sha256-string (%catalog-native-name stage)))
               (final (%installed-interface-generation dir id)))
          (multiple-value-bind (pair pointer digest)
-             (%installed-interface-stage stage scope id bytes provenance)
+             (%installed-interface-stage stage scope id bytes provenance review)
            (%catalog-ensure (not (%catalog-path-present-p final "directory" t))
                             "generation" "Interface generation already exists.")
            ;; Pin exactly this validated provenance before the first externally
@@ -213,9 +259,13 @@ The sixth value is the exact unsupported provenance text for a rebuild, never a 
            (let ((guard (han.path:join-path stage "blocked.json")))
              (%installed-interface-new-json guard (han.json:json-object (cons "provenance_sha256" digest)))
              (%catalog-access scope "644" guard)
-             (%catalog-replace guard (han.path:join-path dir "blocked.json")))
-           (%rename-to-exact-path pair final t)
-           (%catalog-check-directory final)
-           (%catalog-ensure (equal prior (%catalog-file-digest current))
-                            "superseded" "Installed interface pointer changed.")
-           (%catalog-replace pointer current)))))))
+             (flet ((switch ()
+                      (%catalog-ensure
+                       (and (equal prior (nth-value 1 (%installed-interface-pointer current)))
+                            (or prior (equal pin (%installed-interface-blocked-digest dir))))
+                       "superseded" "Installed interface pointer or recovery pin changed.")
+                      (%catalog-replace guard blocked)
+                      (%rename-to-exact-path pair final t)
+                      (%catalog-check-directory final)
+                      (%catalog-replace pointer current)))
+               (if publish (funcall publish #'switch) (switch))))))))))

@@ -65,6 +65,8 @@ taf-core
   hub/catalog-verify
   hub/catalog-fetch
   hub/catalog-cache
+  hub/catalog-history
+  hub/catalog-object
   hub/update
   hub/search
   hub/install-interface-store
@@ -76,7 +78,9 @@ taf-core
   hub/diagnostics
   hub/repair
   hub/upgrade
+  hub/interface-upgrade
   hub/installed-view
+  hub/interface-status
   hub/flow-help
   hub/invocation
   system/home
@@ -134,8 +138,10 @@ For `help-v1`, start with `interface-v1` and `interface-v1-form` for static chec
 
 `taffish.dev.asd` preserves the production load order and adds tests alongside the modules they cover. In `taffish-mcp`, these include `reference-test`, `interface-test`, `invocation-test` and `runner-test`. Test definitions stay out of release binaries.
 
-The Hub tests include `catalog-verify-test`, `catalog-fetch-test`, `catalog-test`,
-`install-interface-store-test` and `install-interface-test`. Production loads the
+Hub tests include `catalog-manifest-test`, `catalog-verify-test`, `catalog-fetch-test`,
+`catalog-test`, `catalog-history-test`, `install-interface-store-test`,
+`install-interface-test`, `interface-upgrade-test` and `interface-status-test`.
+Production loads the
 project interface checker before the Hub so that `taf check`, catalog verification
 and post-install checks use the same CWL rules.
 

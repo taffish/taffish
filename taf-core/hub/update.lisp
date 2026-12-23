@@ -41,14 +41,19 @@
         for file = (%hub-index-snapshot-file home name)
         unless (%catalog-safe-file file t) return file))
 
-(defun %hub-publish-index-origin (home scope stage digest site)
-  ;; Write before the Index switch, under the same writer lock. Interrupted
-  ;; pairs with different hashes cannot authorize adopting a stale catalog.
-  (let ((file (han.path:join-path stage "catalog-source.json")))
-    (han.json:write-json-file
-     file (han.json:json-object (cons "schema" "taffish.catalog-source/v1")
-                                (cons "index_sha256" digest)
-                                (cons "trust" (%catalog-trust site))))
+(defun %hub-publish-index-origin (home scope stage digest site local-index)
+  ;; Pair the two files by digest under the Index writer lock. Do not persist
+  ;; custom URLs, credentials or signed redirect parameters.
+  (let ((file (han.path:join-path stage "catalog-source.json"))
+        (origin (han.json:json-object
+                 (cons "schema" "taffish.catalog-source/v2")
+                 (cons "scope" (string-downcase scope))
+                 (cons "index_sha256" digest)
+                 (cons "site" (string-downcase site))
+                 (cons "trust" (%catalog-trust site)))))
+    (when (eq site :local)
+      (setf (gethash "local_index" origin) local-index))
+    (han.json:write-json-file file origin)
     (%catalog-access scope "644" file)
     (%catalog-replace file (%catalog-index-origin home))))
 
@@ -64,7 +69,7 @@
       (stream-error () :unavailable))))
 
 (defun %hub-save-index (home scope timestamp text bytes prior &optional catalog-site
-                                                                  (origin-token nil guard-origin))
+                                                                  (origin-token nil guard-origin) local-index)
   (let* ((index-dir (%catalog-ensure-directory (%taffish-home-dir home "index")))
          (snapshots (%catalog-ensure-directory (%hub-index-snapshots-dir home)))
          (current (%hub-index-current-file home)))
@@ -84,7 +89,7 @@
               (%hub-error "update-race"))
             (let ((snapshot (%hub-next-index-snapshot home timestamp)))
               (when catalog-site
-                (%hub-publish-index-origin home scope dir digest catalog-site))
+                (%hub-publish-index-origin home scope dir digest catalog-site local-index))
               (%catalog-replace copy snapshot)
               (%catalog-replace next current)
               (values snapshot digest)))))))))
@@ -99,16 +104,12 @@
                          :archive (%hub-message (if (getf catalog :reused)
                                                     "catalog.reused" "catalog.fetched"))))
     ((:failed :superseded)
-     (let ((active (getf catalog :active-generation)))
-       (handler-case
-           (write-line (%hub-message "catalog.warning"
-                                     :stage (getf catalog :stage) :reason (getf catalog :reason)
-                                     :detail (getf catalog :detail)
-                                     :state (if active
-                                                (%hub-message "catalog.retained" :generation active)
-                                                (%hub-message "catalog.unavailable")))
-                       *error-output*)
-         (stream-error () nil)))))
+     (handler-case
+         (write-line (%hub-message "catalog.warning"
+                                   :stage (getf catalog :stage) :reason (getf catalog :reason)
+                                   :detail (getf catalog :detail))
+                     *error-output*)
+       (stream-error () nil))))
   nil)
 
 (defun %print-hub-update-result (result)
@@ -132,11 +133,9 @@
         (%operation-stage "save-index")
         (multiple-value-bind (snapshot digest)
             (%hub-save-index home scope timestamp text bytes prior
-                             (and sync-interface-catalog (not (eq origin-token :unavailable))
-                                  (or (nth-value 1 (gethash "interface_catalog" index))
-                                      (stringp origin-token))
-                                  (or (%catalog-site source) :unsupported))
-                             origin-token)
+                             (or (%catalog-site source) :unsupported) origin-token
+                             (when (eq :local (%catalog-site source))
+                               (%catalog-native-name (or (%hub-file-url-path source) source))))
           (append (list :scope scope :home (%directory-namestring home)
                         :source source :current-file (han.path:->namestring current)
                         :snapshot-file (han.path:->namestring snapshot)

@@ -312,9 +312,8 @@
                             :test #'equal :key (lambda (entry) (getf entry :version-id)))
                       newest)))
 
-(defun %hub-upgrade-plan-items (home index requested-kind targets label)
-  (let* ((entries (%hub-uninstall-installed-entries home))
-         (packages (%hub-upgrade-packages-object index label)))
+(defun %hub-upgrade-plan-items (entries index requested-kind targets label)
+  (let ((packages (%hub-upgrade-packages-object index label)))
     (multiple-value-bind (groups missing)
         (%hub-upgrade-target-groups entries targets label)
       (%hub-call-with-diagnostic-batch
@@ -377,6 +376,7 @@
    (cons "status" (%hub-upgrade-status-string (getf item :status)))
    (cons "action" (%hub-upgrade-status-string (getf item :action)))
    (cons "reason" (%hub-upgrade-string-or-null (getf item :reason)))
+   (cons "interface" (%hub-diagnostic-json-value (getf item :interface)))
    (cons "install_result"
          (%hub-diagnostic-json-value (getf item :install-result)))
    (cons "remove_versions"
@@ -384,7 +384,7 @@
    (cons "removed"
          (%hub-diagnostic-json-value (getf item :removed)))))
 
-(defun %hub-upgrade-result-json (result)
+(defun %hub-upgrade-software-json (result)
   (let ((summary (getf result :summary)))
     (han.json:json-object
      (cons "schema_version" "taffish.package-plan/v1")
@@ -418,6 +418,12 @@
                  (%hub-upgrade-result-json prune-result)
                  :null))))))
 
+(defun %hub-upgrade-result-json (result)
+  (let ((doc (%hub-upgrade-software-json result)))
+    (when (getf result :interfaces)
+      (setf (gethash "interfaces" doc) (%hub-diagnostic-json-value (getf result :interfaces))))
+    doc))
+
 (defun %hub-upgrade-print-item (item index)
   (format t "  ~2D. ~A" index
           (or (getf item :package-name)
@@ -442,7 +448,9 @@
   (%print-hub-info-field
    "remove"
    (and (getf item :remove-versions)
-        (format nil "~{~A~^, ~}" (getf item :remove-versions)))))
+        (format nil "~{~A~^, ~}" (getf item :remove-versions))))
+  (let ((preview (getf item :interface)))
+    (when (consp preview) (%hub-print-interface preview))))
 
 (defun %hub-upgrade-display-item-p (item)
   (or (not (eql (getf item :action) :skip))
@@ -456,6 +464,9 @@
   (let* ((operation (getf result :operation))
          (items (getf result :items))
          (display-items (%hub-upgrade-display-items items))
+         (interfaces (getf result :interfaces))
+         (updates (count :outdated interfaces :key (lambda (row) (getf row :status))))
+         (invalid (find :invalid interfaces :key (lambda (row) (getf row :status))))
          (summary (getf result :summary)))
     (%hub-print-message "upgrade.header"
                         :operation (%hub-status-display operation)
@@ -482,10 +493,21 @@
         (loop for item in display-items
               for i from 1 do
                 (%hub-upgrade-print-item item i)))
+      ((or invalid (plusp updates)) nil)
       (items
        (%hub-print-message "upgrade.no-changes"))
       (t
        (%hub-print-message "upgrade.no-apps")))
+    (when (or invalid (plusp updates))
+      (%print-hub-info-field "interface updates" updates)
+      (loop for row across interfaces for choice = (getf row :recommended) do
+        (case (getf row :status)
+          (:outdated
+           (format t "  ~A ~A -> ~A rev-~D~%" (getf row :name) (getf row :version-id)
+                   (getf choice :source) (getf choice :revision)))
+          (:invalid
+           (format t "  ~A ~A  [~A] ~A~%" (getf row :name) (getf row :version-id)
+                   (%hub-status-display :invalid) (getf row :reason))))))
     (write-string
      (%hub-diagnostic-summary-text
       (loop for item in items append
@@ -513,21 +535,34 @@
                               :system-home system-home-path)))
     (values normalized-scope user-home-path system-home-path home)))
 
-(defun %hub-upgrade-install-item (item scope user-home system-home system-bin-dir force-p prompt-p verbose)
-  (when *operation-total* (incf *operation-item*))
-  (let ((result (hub-install :query (getf item :package-name)
-                             :version-id (%hub-version-selector (getf item :latest-version-id))
-                             :scope scope
-                             :user-home user-home
-                             :system-home system-home
-                             :system-bin-dir system-bin-dir
-                             :force-p force-p
-                             :dry-run-p nil
-                             :prompt-p prompt-p
-                             :verbose verbose)))
-    (append (list :install-result result
-                  :action-applied-p t)
-            item)))
+(defun %hub-upgrade-install-items (items index home scope user-home system-home system-bin-dir
+                                   force-p dry-run-p prompt-p verbose)
+  ;; Keep every skipped item in the plan, and pass only authorized software
+  ;; installs to the same preflight and dependency walk as explicit targets.
+  (flet ((selected (item) (member (getf item :action) '(:install :upgrade :install-latest))))
+    (when dry-run-p
+      (return-from %hub-upgrade-install-items
+        (%with-interface-catalog-cache ()
+          (loop with root = (%hub-selected-root home)
+                for item in items
+                for name = (getf item :package-name) for id = (getf item :latest-version-id)
+                for package = (gethash name (gethash "packages" index))
+                for preview = (when (selected item)
+                                (%hub-preview-interface
+                                 (list :home root :scope scope :package-name name :version-id id
+                                       :record (gethash id (gethash "versions" package)))))
+                collect (list* :interface (or preview :null) item)))))
+    (let ((targets (loop for item in items when (selected item)
+                         collect (list :query (getf item :package-name)
+                                       :version-id (%hub-version-selector (getf item :latest-version-id))))))
+      (if (null targets) items
+          (let ((results (%hub-install-batch (%hub-selected-root home) index targets scope
+                                             user-home system-home system-bin-dir
+                                             force-p nil prompt-p t verbose)))
+            (loop for item in items
+                  collect (if (selected item)
+                              (list* :install-result (pop results) :action-applied-p t item)
+                              item)))))))
 
 (defun hub-outdated (&key
                        targets
@@ -542,10 +577,12 @@
     (declare (ignore user-home-path system-home-path))
     (let* ((*hub-diagnostic-progress* (%hub-make-diagnostic-progress (and verbose (not json-p))))
            (requested-kind (%hub-upgrade-normalize-kind kind "outdated"))
-           (index (%hub-load-index home "outdated"))
+           (root (%hub-selected-root home))
+           (index (%hub-load-index root "outdated"))
            (target-items (and targets
                               (%hub-normalize-targets targets "outdated")))
-           (items (%hub-upgrade-plan-items home
+           (entries (%hub-uninstall-installed-entries root))
+           (items (%hub-upgrade-plan-items entries
                                            index
                                            requested-kind
                                            target-items
@@ -558,6 +595,8 @@
                          :yes-p nil
                          :targets target-items
                          :items items
+                         :interfaces (%hub-interface-statuses root normalized-scope index entries
+                                                              target-items requested-kind items)
                          :summary (%hub-upgrade-summary items))))
       (when verbose
         (if json-p
@@ -657,25 +696,10 @@
                                                     index
                                                     requested-kind
                                                     "install"))
-           (*operation-item* 0)
-           (*operation-total* (count-if (lambda (item) (member (getf item :action) '(:install :upgrade))) plan-items))
-           (items nil))
-      (%hub-upgrade-check-plan plan-items normalized-scope)
-      (%with-interface-catalog-cache ()
-        (dolist (item plan-items)
-          (push (if (and (not effective-dry-run-p)
-                         (member (getf item :action) '(:install :upgrade)))
-                    (%hub-upgrade-install-item item
-                                               normalized-scope
-                                               user-home-path
-                                               system-home-path
-                                               system-bin-path
-                                               force-p
-                                               prompt-p
-                                               (and verbose (not json-p)))
-                    item)
-                items)))
-      (setf items (nreverse items))
+           (items (%hub-upgrade-install-items
+                   (%hub-upgrade-check-plan plan-items normalized-scope) index home normalized-scope
+                   user-home-path system-home-path system-bin-path force-p effective-dry-run-p
+                   prompt-p (and verbose (not json-p)))))
       (let* ((prune-result
                (and prune-old-p
                     (not effective-dry-run-p)
@@ -798,7 +822,7 @@
                 :skipped-not-installed 0))))))
 
 (defun %hub-repair-plan (targets all-p kind scope user-home system-home system-bin
-                         &optional all-installed-p)
+                         &optional all-installed-p positionals-p)
   (when *hub-diagnostic-progress* (funcall *hub-diagnostic-progress* 0 0 :enumerate))
   (multiple-value-bind (scope user-home system-home home)
       (%hub-upgrade-home scope user-home system-home)
@@ -814,9 +838,12 @@
              (selected (if all-p
                            (loop for item in (%hub-upgrade-index-items index
                                                (%hub-upgrade-normalize-kind kind "install") "install")
+                                 unless (eq (%hub-json-ref (getf item :package-entry) "latest") :null)
                                  collect (list :query (getf item :package-name)
                                                :version-id (%hub-version-selector (getf item :latest-version-id))))
-                           (%hub-normalize-targets targets "install")))
+                           (%hub-index-targets
+                            index (%hub-normalize-targets targets "install" positionals-p)
+                            "install" positionals-p :exact-only-p t)))
              (seen (make-hash-table :test #'equal))
              (resolved-targets
                (loop for target in selected
@@ -888,7 +915,9 @@
 (defun %hub-repair-work (plan)
   (case (getf plan :action)
     (:repair :repair)
-    (:skip (when (eq (getf (getf plan :interface) :status) :would-adopt) :interface))))
+    (:skip (let ((report (getf plan :interface)))
+             (when (or (eq (getf report :status) :would-adopt) (getf report :recovery-p))
+               :interface)))))
 
 (defun %hub-repair-check-locked-work (preview locked)
   ;; Replanning may eliminate work. It must not add another target, switch
@@ -1026,7 +1055,7 @@
     (setf (getf result :applied) (nreverse applied))
     result))
 
-(defun %hub-repair-install (&key targets all-p all-installed-p (kind :all) (scope :user)
+(defun %hub-repair-install (&key targets positionals-p all-p all-installed-p (kind :all) (scope :user)
                                user-home system-home system-bin-dir dry-run-p prompt-p json-p (verbose t))
   (%with-operation-progress ((and verbose (not json-p)))
     ;; Pin the operator-selected alias across both preview and locked apply.
@@ -1038,29 +1067,33 @@
           (bin (%taffish-system-bin-dir system-bin-dir)))
       (flet ((inspect-batch ()
                (%hub-repair-check-interfaces
-                (%hub-repair-plan targets all-p kind scope user-home system-home bin all-installed-p))))
-        (let ((result (%with-interface-catalog-cache () (inspect-batch))))
-          (setf (getf result :dry-run-p) dry-run-p)
-          (unless dry-run-p
-            (%hub-repair-require-unblocked result)
-            (when (some #'%hub-repair-work (getf result :plans))
-              (%hub-call-with-write-locks
-               (getf result :home) (getf result :bin-dir)
-               (lambda ()
-                 ;; The locked pass pins its own catalog state. No probe or
-                 ;; cache from the unlocked preview authorizes a write.
-                 (%operation-stage "locked-check")
-                 (%with-interface-catalog-cache ()
+                (%hub-repair-plan targets all-p kind scope user-home system-home bin
+                                  all-installed-p positionals-p))))
+        (%with-interface-catalog-cache ()
+          (let* ((result (inspect-batch))
+                 (work (remove-if-not #'%hub-repair-work (getf result :plans))))
+            (setf (getf result :dry-run-p) dry-run-p)
+            (unless dry-run-p
+              (%hub-repair-require-unblocked result)
+              (when work
+                (dolist (plan work)
+                  (%hub-prepare-interface (getf plan :resolved-result)))
+                (%hub-call-with-write-locks
+                 (getf result :home) (getf result :bin-dir)
+                 (lambda ()
+                   ;; The prepared bytes are shared. Only a fresh locked plan
+                   ;; and the final Index check authorize publication.
+                   (%operation-stage "locked-check")
                    (let ((fresh (let ((*hub-diagnostic-progress* nil)) (inspect-batch))))
                      (%hub-repair-require-unblocked fresh)
                      (%hub-repair-check-locked-work result fresh)
-                     (setf result (%hub-repair-execute-locked fresh prompt-p))))))))
-          (let ((public (%hub-repair-public-result result)))
-            (when verbose
-              (if json-p
-                  (format t "~A~%" (han.json:encode-json (%hub-diagnostic-json-value public)))
-                  (%hub-repair-print-plan result)))
-            public))))))
+                     (setf result (%hub-repair-execute-locked fresh prompt-p)))))))
+            (let ((public (%hub-repair-public-result result)))
+              (when verbose
+                (if json-p
+                    (format t "~A~%" (han.json:encode-json (%hub-diagnostic-json-value public)))
+                    (%hub-repair-print-plan result)))
+              public)))))))
 
 (defun hub-upgrade (&key
                       targets
@@ -1081,35 +1114,22 @@
       (%hub-upgrade-home scope user-home system-home)
     (let* ((*hub-diagnostic-progress* (%hub-make-diagnostic-progress (and verbose (not json-p))))
            (requested-kind (%hub-upgrade-normalize-kind kind "upgrade"))
+           (root (%hub-selected-root home))
            (effective-dry-run-p (or dry-run-p (not yes-p)))
            (system-bin-path (%taffish-system-bin-dir system-bin-dir))
-           (index (%hub-load-index home "upgrade"))
+           (index (%hub-load-index root "upgrade"))
            (target-items (and targets
                               (%hub-normalize-targets targets "upgrade")))
-           (plan-items (%hub-upgrade-plan-items home
+           (entries (%hub-uninstall-installed-entries root))
+           (plan-items (%hub-upgrade-plan-items entries
                                                 index
                                                 requested-kind
                                                 target-items
                                                 "upgrade"))
-           (*operation-item* 0)
-           (*operation-total* (count :install-latest plan-items :key (lambda (item) (getf item :action))))
-           (items nil))
-      (%hub-upgrade-check-plan plan-items normalized-scope)
-      (%with-interface-catalog-cache ()
-        (dolist (item plan-items)
-          (push (if (and (not effective-dry-run-p)
-                         (eql (getf item :action) :install-latest))
-                    (%hub-upgrade-install-item item
-                                               normalized-scope
-                                               user-home-path
-                                               system-home-path
-                                               system-bin-path
-                                               force-p
-                                               prompt-p
-                                               (and verbose (not json-p)))
-                    item)
-                items)))
-      (setf items (nreverse items))
+           (items (%hub-upgrade-install-items
+                   (%hub-upgrade-check-plan plan-items normalized-scope) index home normalized-scope
+                   user-home-path system-home-path system-bin-path force-p effective-dry-run-p
+                   prompt-p (and verbose (not json-p)))))
       (let* ((upgrade-packages
                (remove nil
                        (mapcar (lambda (item)
@@ -1144,6 +1164,10 @@
                            :prune-old-p prune-old-p
                            :prune-result prune-result
                            :targets target-items
+                           :interfaces (%hub-interface-statuses
+                                        root normalized-scope index
+                                        (if effective-dry-run-p entries (%hub-uninstall-installed-entries root))
+                                        target-items requested-kind (when effective-dry-run-p plan-items))
                            :items items
                            :summary (%hub-upgrade-summary items))))
         (when verbose
@@ -1231,7 +1255,8 @@
     (unless dry-run-p
       (%hub-install-refresh-command-alias home
                                           (getf keep :command-base)
-                                          (getf keep :bin-dir)))
+                                          (getf keep :bin-dir)
+                                          (getf keep :package-name)))
     (append (list :removed (nreverse removed)
                   :action-applied-p (and (not dry-run-p)
                                          (not (null removed))))

@@ -18,46 +18,31 @@ Index URL priority:
 1. Explicit `index-url`.
 2. Environment variable `TAFFISH_INDEX_URL`.
 3. Runtime variable `*taffish-index-default-url*`.
-4. `index-url` in system config.
-5. `%default-index-url`.
+4. `[index].url` in the [effective configuration](../../../standards/en/system-config-spec.md#config-merge-order).
+5. The built-in GitHub URL from `%default-index-url`.
+
+For step 4, read the system configuration first, then the personal configuration
+for user scope only. Apply the file named by `TAFFISH_CONFIG` last in either scope.
+A later file overrides an earlier URL only if it sets `[index].url`.
 
 Downloads use `curl`. The effective index URL selects the official GitHub or
 Gitee site. Local indexes stay offline. Custom HTTP(S) indexes cannot direct
 catalog requests. See the [index specification](../../../standards/en/hub-index-spec.md)
 for the location, mirror and offline rules.
 
-The CLI writes the Index origin record under the same writer lock as the Index. A mismatched pair prevents new catalog adoption. Batch installs recheck the origin before reusing a verified archive. Validator 7 checks `help-v1` descriptions for blank text, including Unicode whitespace. It retains digest history from validators 1 through 6 and fully rechecks their snapshots before use, including offline lookup and fallback. Read-only checks leave receipts unchanged. Receipts without `nested_bindings_checked` also require revalidation. A ZIP with matching size and SHA-256 can still be reused.
+`hub-update` saves `index/catalog-source.json` under the same writer lock as the Index, even when manifest sync is off. It records the Index digest, scope, site and trust class, plus the absolute Index path for a local mirror. A mismatched pair blocks new catalog adoption. Local assets must be beside the local Index under `interface-catalog/<commit>/`. Custom HTTP(S) sources are recorded as `unsupported`.
 
 Custom HTTP(S) Index URLs use the client defaults in your curl configuration, including a site-specific user agent. A proxy may return a complete Index with HTTP 203. The same size and content checks apply as for HTTP 200. Official GitHub and Gitee requests use the built-in transport settings.
 
 ## Interface Catalog
 
-`taf update` passes `:sync-interface-catalog t`. Other callers default to
-index-only updates, including the MCP tool `taffish_update_index`. The
-`:verbose` option controls reporting only.
+`taf update` passes `:sync-interface-catalog t` to `hub-update`. The Core API and `taffish_update_index` default to Index-only updates. The MCP option is `syncInterfaceCatalog`.
 
-| Module | Responsibility |
-| --- | --- |
-| `catalog-common` | Shared index paths, bounded I/O, strict JSON decoding and writer lock. |
-| `catalog-manifest` | Validate the pinned URL, asset locations, counts and ordered part table. |
-| `catalog-fetch` | Fetch complete or split archives and check lengths and SHA-256. |
-| `catalog-verify` | Match each release to the index and source anchors. Verify the exact ZIP member set, approvals and CWL with the project checker. |
-| `catalog-cache` | Validate receipts, reuse verified objects and switch the catalog pointer. |
+When the Index declares `interface_source`, sync checks the pinned `catalog.json` and compares catalog selections with their manifest entries. It can reuse matching bytes. It never downloads version ZIPs or changes installed descriptions. The legacy `interface_catalog` alone counts as unadvertised. Mixing old and new declarations is invalid.
 
-The first sync may download a full catalog, about 20 MB for the December 2026
-sample. A verified ZIP of equal size and SHA-256 can be reused. Repeating
-the same approved snapshot rechecks metadata and index identities without
-reparsing every CWL document. The updater leaves installed Apps untouched.
+Only opted-in callers receive `:interface-catalog`. Its `:status` is `:updated`, `:unchanged`, `:not-advertised`, `:failed` or `:superseded`. An Index failure exits 1. A manifest failure after a successful Index update produces a warning and exits 0.
 
-Each activated snapshot carries a cumulative `history.json`. The receipt pins its SHA-256 and `current.json` selects that receipt. It records the manifest URL and SHA-256, and the original CWL SHA-256 for each exact release identity and description revision, separately for official and local sources. The next update checks these pins even when the active ZIP is missing. Damaged history stops catalog activation.
-
-When upgrading a development cache whose receipt predates digest history, the client seeds the history from the active receipt and its verified archive directory. If the old ZIP is missing, restoring the original snapshot or the same authenticated `catalog.json` supplies the missing evidence. Unreferenced snapshot directories do not prove activation.
-
-Only opted-in calls add `:interface-catalog` to the result. Its `:status` is
-`:not-advertised`, `:updated`, `:unchanged`, `:failed` or `:superseded`.
-CLI exit code 1 indicates an index failure. A catalog failure after the index
-was saved produces a warning on stderr and exit code 0. Check the reported
-active generation before relying on the new catalog. The previous pointer stays on disk. When the index switches between official and local origins, new installations and repairs must wait for a matching catalog before adopting descriptions from it. Existing installed copies remain usable.
+The exact version’s `interface` field selects the [description to install](hub-install-uninstall.md#interface-after-installation). If the manifest is unavailable, a complete Index binding can still authorize its ZIP. A rejected digest, a corrupt cached manifest or a contradictory entry blocks that selection. Run `taf update` again after correcting the problem. TAFFISH never substitutes a different revision from a cached catalog.
 
 ## Index File Location
 
@@ -66,11 +51,14 @@ Under a TAFFISH home:
 ```text
 index/current.json
 index/snapshots/index-<timestamp>.json
+index/catalog-source.json
+interface-catalog/manifests/<sha256>.json
+interface-catalog/objects/<sha256>.zip
+interface-history/<sha256>.json
 ```
 
 `current.json` is the default file read by Hub query commands. Snapshots preserve
-index history. The independent catalog pointer and ZIP store are described in
-the [home layout](../../../standards/en/system-home-spec.md).
+index history. The manifest and each version ZIP are cached by content digest. Separate history records protect verified revisions even after the ZIP cache is cleared. For the same release identity and revision, changes to the CWL, review or ZIP are rejected. GitHub and Gitee share official history. Local mirrors use separate history. Old snapshot receipts remain read-only evidence of past digests. See the [home layout](../../../standards/en/system-home-spec.md).
 
 ## Index Schema
 
@@ -93,6 +81,10 @@ The index must be a JSON object containing object fields `packages` and `command
 | artifact name | Scan package versions and match artifact name. |
 
 The resolver normalizes an explicit version ID by removing a leading `v`. An exact artifact fixes the version and rejects a conflicting ID. For package and command queries, an explicit ID takes precedence, followed by `commands[query].version` for a command, then `packages[name].latest`. If no default is available, an unpinned query raises `package-no-latest`. A selection absent from `versions` raises `package-version-missing`.
+
+For two CLI arguments, `%hub-index-targets` first checks whether the second word specifies an upstream version or an independent target. It matches the literal `version` field, keeps a leading `v` and selects the greatest integer `release`, including prereleases. When both readings are possible, the user must disambiguate. For a full ID, the [version selector](../../../standards/en/hub-index-spec.md#version-id) consumes one leading lowercase `v`. Pass `vv0.1.0-r1` to select `v0.1.0-r1`. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
+
+`taf info --json` returns a record for one resolved target and an array for a batch. If a record omits `version_id`, the output includes the selected index key as `version_id` without changing the index. A conflicting value is an error.
 
 ## Version Ordering
 

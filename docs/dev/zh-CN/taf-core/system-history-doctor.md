@@ -214,6 +214,8 @@ system cache 对所有用户可写但没有 sticky bit 时属于 error。doctor 
 一个版本可以有多个问题。不可读或不安全路径会提示检查不完整；枚举数量不代表
 全部验证通过。`--verbose` 和 JSON 保留完整证据。旧构建清单缺失表示未验证，不表示已损坏。
 
+对已通过验证的软件，`taf doctor hub` 单独检查已安装的参数资料。在 `--json` 输出中查找 `id` 为 `hub_interface` 的诊断项。资料无效时，`status` 为 `error`，无法完成检查时为 `unknown`。仅缺少可选资料不算故障。请保留本地文件，用 [`taf which APP VERSION-ID --json`](hub-list-which.md#hubwhich) 查看证据后再决定如何处理。
+
 需要同时检查历史版本的修复时，使用 `taf install --all-installed --repair --user`
 （系统安装改用 `--system`），完整审阅计划后才加 `--yes`。`--all --repair` 仍只选择
 已安装的 index.latest。doctor 本身不会执行这两种修复。

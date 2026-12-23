@@ -39,6 +39,32 @@ _taf_project_case_new_check_compile_from_nested() {
   )
 }
 
+_taf_project_case_flow_dependency_identity() {
+  dir=$TAFFISH_TEST_TMP_ROOT/taf-project-dependency-identity
+  mkdir -p "$dir"
+  (
+    cd "$dir" || exit 1
+    "$TAF_BIN" new parent --flow >/dev/null || exit 1
+    cd parent || exit 1
+    printf '%s\n' '<taffish>' '[[taf: taf-demo-v1-v2-r1 ]]' > src/main.taf
+    printf '\n[dependencies]\ntaf-demo = "1-v2-r1"\n' >> taffish.toml
+    "$TAF_BIN" check >/dev/null || exit 1
+    "$TAF_BIN" build >/dev/null || exit 1
+    grep -Fx 'taf-demo = "1-v2-r1"' taffish.toml || exit 1
+    cmp taffish.toml target/.taf-parent-v0.1.0-r1/taffish.toml || exit 1
+    "$TAF_BIN" check >/dev/null || exit 1
+
+    printf 'taf-demo-v1 = "2-r1"\n' >> taffish.toml
+    cp taffish.toml "$dir/ambiguous.toml" || exit 1
+    for action in check build; do
+      capture_command "$TAF_BIN" "$action"
+      assert_capture_failure "ambiguous flow dependency on $action" || exit 1
+      assert_contains "$TAFFISH_CAPTURE_OUTPUT" "taf-demo-v1-v2-r1" "ambiguous command" || exit 1
+      cmp taffish.toml "$dir/ambiguous.toml" || exit 1
+    done
+  )
+}
+
 _taf_project_case_interface_author_check() {
   dir=$TAFFISH_TEST_TMP_ROOT/taf-project-interface
   fixture=$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-v1.cwl
@@ -2240,6 +2266,7 @@ run_taf_project_conformance() {
   run_case "taf-project/publish-explicit-branch" _taf_project_case_publish_explicit_ref branch
   run_case "taf-project/publish-explicit-tag" _taf_project_case_publish_explicit_ref tag
   run_case "taf-project/new-check-compile-from-nested" _taf_project_case_new_check_compile_from_nested
+  run_case "taf-project/flow-dependency-identity" _taf_project_case_flow_dependency_identity
   run_case "taf-project/interface-author-check" _taf_project_case_interface_author_check
   run_case "taf-project/interface-regression" \
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-regression.py" \

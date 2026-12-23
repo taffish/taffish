@@ -50,6 +50,20 @@
             (gethash "artifactStatus" r) "unverified"))
     r))
 
+(defun %run-check-interface (plan)
+  ;; The installation root comes only from the sealed App plan. Recheck it
+  ;; during review and in the worker without relying on the worker's HOME.
+  (when (equal "app" (gethash "kind" plan))
+    (let ((root (gethash "install_root" plan)))
+      (unless (and (stringp root) (han.path:absolute-pathname-p root))
+        (error "Missing installed App identity. Re-plan."))
+      (multiple-value-bind (bytes info damage pin digest)
+          (taf.core::%hub-interface-read root :with-provenance-digest t)
+        (declare (ignore pin))
+        (unless (and bytes (not damage) digest (equal digest (gethash "provenance_sha256" plan))
+                     (equal (gethash "interface_sha256" info) (gethash "interface_sha256" plan)))
+          (error "The installed App interface or provenance changed. Re-plan."))))))
+
 (defun %run-frozen (dir receipt)
   (let* ((record (%run-load dir "request.json"))
          (snapshot (gethash "snapshot" record))
@@ -60,6 +74,7 @@
     (unless (and (= (gethash "expires" record) (gethash "expires" receipt))
                  (< (%run-now) (gethash "expires" record)))
       (error "Approval expired. Re-plan."))
+    (%run-check-interface (gethash "plan" snapshot))
     snapshot))
 
 (defun %run-prepare (plan)

@@ -46,6 +46,12 @@
         (args (cdr raw-argv)))
     (values cmd args)))
 
+(defun %taf-check-exit-code (result)
+  ;; These commands already printed a report, including any failed items.
+  (when (and (listp result) (getf result :exit-code)
+             (not (zerop (getf result :exit-code))))
+    (han.host:quit (getf result :exit-code))))
+
 (defun %main (raw-argv)
   (handler-case
       (progn
@@ -67,17 +73,13 @@
             (:info    (run-taf-info   args))
             (:install (run-taf-install args))
             (:outdated (run-taf-outdated args))
-            (:upgrade (run-taf-upgrade args))
+            (:upgrade (%taf-check-exit-code (run-taf-upgrade args)))
             (:prune   (run-taf-prune args))
             (:uninstall (run-taf-uninstall args))
             (:list    (run-taf-list args))
             (:which   (run-taf-which args))
             ;; system
-            (:doctor
-             (let ((result (run-taf-doctor args)))
-               (when (and (listp result) (getf result :exit-code)
-                          (not (zerop (getf result :exit-code))))
-                 (han.host:quit (getf result :exit-code)))))
+            (:doctor  (%taf-check-exit-code (run-taf-doctor args)))
             (:config  (run-taf-config args))
             (:history (run-taf-history args))
             (:unknown

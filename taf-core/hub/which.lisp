@@ -96,6 +96,8 @@
    (cons "query" (getf result :query))
    (cons "name" (getf result :package-name))
    (cons "version_id" (getf result :version-id))
+   (cons "interface" (%hub-diagnostic-json-value
+                       (%hub-active-interface result (getf result :scope))))
    (cons "artifact_name" (getf result :artifact-name))
    (cons "command_name" (or (getf result :command-base) :null))
    (cons "launcher_file" (or (getf result :launcher-file) :null))
@@ -168,7 +170,7 @@
                               :system-home system-home-path)))
     (unless (%hub-non-empty-string-p query)
       (%hub-error "target-missing" :command "which"))
-    (let* ((entry (%hub-which-find-installed home query version-id))
+    (let* ((entry (%hub-which-find-installed (%hub-selected-root home) query version-id))
            (result (%hub-which-result entry
                                       normalized-scope
                                       home
@@ -183,12 +185,14 @@
 
 (defun hub-which-many (&key
                          targets
+                         positionals-p
                          (scope :user)
                          user-home
                          system-home
                          json-p
                          (verbose t))
-  (let* ((items (%hub-normalize-targets targets "which"))
+  (let* ((home (%taffish-home :scope scope :user-home user-home :system-home system-home))
+         (items (%hub-installed-targets targets "which" positionals-p home))
          (results
            (mapcar (lambda (target)
                      (hub-which :query (getf target :query)
@@ -208,8 +212,9 @@
       (if json-p
           (format t "~A"
                   (han.json:encode-json
-                   (%hub-json-array-from-list
-                    (mapcar #'%hub-which-json results))
+                   (if (and positionals-p (null (rest results)))
+                       (%hub-which-json (first results))
+                       (%hub-json-array-from-list (mapcar #'%hub-which-json results)))
                    :indent 2))
           (loop for result in results
                 for first-p = t then nil do

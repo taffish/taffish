@@ -22,7 +22,7 @@ When native tools are unavailable and local access is permitted, the [launcher](
 
 ## Check the connection
 
-First query `taffish_get_version` and inspect the actual tool list and schemas. For TAFFISH 0.13.0 over stdio with protocol `2026-07-28`, send these two UTF-8 lines, each followed by a newline. Close stdin after the last request. The process exits on EOF.
+Use the current connection’s version, mode and tool definitions when already available. Otherwise query `taffish_get_version` and inspect the relevant schemas. A native client may have done discovery already. Avoid repeatedly requesting or pasting the full list. Recheck after reconnecting. For TAFFISH 0.13.0 over stdio with protocol `2026-07-28`, send these two UTF-8 lines, each followed by a newline. Close stdin after the last request. The process exits on EOF.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"taffish_get_version","arguments":{}}}
@@ -51,6 +51,8 @@ With `SKILL_DIR` set to the absolute directory containing this Skill's `SKILL.md
 Use literal input or a JSON serializer. Escape JSON strings, including newlines. Never evaluate or interpolate untrusted text as shell. Send one complete object per line, with a distinct ID and the same `_meta` on each request. For schema discovery use `"method":"tools/list"` with only `_meta` in `params`. For `tools/call` replace `name` and `arguments` with a supported tool and its typed object. Do not send an array of requests. Protocol stdin is reserved for messages.
 
 ## Interpret the response
+
+For the same scope and version, compare the recommendation in `taffish_get_app_info` with `taffish_locate_app` and the active `taffish_get_app_interface` result. A cached file, a verified catalog review and permission to run are three separate facts. Use the [maintenance procedure](local.md#requested-maintenance) only when changes were requested.
 
 Check top-level `error`, then `result.isError`, then `result.structuredContent` and its actual `ok`, `status` and diagnostics. A successful process exit only means the transport completed. Preserve evidence of errors, missing inputs, truncation and partial results. Use [App query rules](apps.md) for pagination. Hub `next` links stay on the web. Only the live local query can supply its own cursors. A new invocation cannot continue a closed session's cursor.
 

@@ -32,13 +32,32 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc libc6-dev sbcl zsh fish gnupg shellcheck xz-utils
+          sudo apt-get install -y gcc libc6-dev sbcl zsh fish gnupg xz-utils
 
       # macos-15 is the standard arm64 runner; do not use an Intel runner for
       # the darwin-arm64 release payloads in the separate release job below.
       - name: Install macOS runtime tools
         if: runner.os == 'macOS'
-        run: brew install sbcl fish gnupg shellcheck zstd
+        run: brew install sbcl fish gnupg zstd
+
+      # Use the same diagnostics on both runners, independent of apt and Homebrew.
+      - name: Install ShellCheck 0.11.0
+        run: |
+          case "$(uname -sm)" in
+            "Linux x86_64")
+              platform=linux.x86_64
+              sha=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 ;;
+            "Darwin arm64")
+              platform=darwin.aarch64
+              sha=339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f ;;
+            *) echo "Unsupported ShellCheck platform" >&2; exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o shellcheck.tar.gz \
+            "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.$platform.tar.gz"
+          echo "$sha  shellcheck.tar.gz" | shasum -a 256 -c -
+          tar -xzf shellcheck.tar.gz shellcheck-v0.11.0/shellcheck
+          echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
 
       - name: Record source and runtime identity
         run: |
@@ -46,6 +65,7 @@ jobs:
           git status --short
           uname -sm
           sbcl --version
+          shellcheck --version
           command -v gpg gpgv
 
       - name: Run TAFFISH Common Lisp tests

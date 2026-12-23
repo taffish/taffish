@@ -18,10 +18,10 @@ GH_INDEX = GITHUB + "taffish-index/main/index/index.json"
 GE_INDEX = GITEE + "taffish-index/raw/main/index/index.json"
 GH_RAW = GITHUB + "interface-catalog/"
 GE_RAW = GITEE + "interface-catalog/raw/"
-ZIP = "interface-catalog.zip"
+ZIP = "interface.zip"
+LEGACY_ZIP = "interface-catalog.zip"
 ANCHORS = "app-source-anchors.json"
 CWL = Path(__file__).resolve().parents[1] / "taf-project/interface-v1.cwl"
-HELP_V1_MANIFEST = "ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b"
 
 
 def digest(raw):
@@ -40,169 +40,172 @@ def make_template(doc):
         del doc[key]
 
 
-def package_entry(mutation, source_commit, document):
-    """Mutate inner data before recomputing the outer digests."""
-    doc = json.loads(CWL.read_bytes()) if document is None else document
+def metadata(data, path=None):
+    result = {"bytes": len(data), "sha256": digest(data)}
+    if path is not None:
+        result["path"] = path
+    return result
+
+
+def make_archive(cwl, review, mutation):
+    """A v2 archive holds exactly two root files, in this order."""
+    members = {"interface.cwl": cwl, "review.json": review}
+    if mutation == "missing":
+        del members["review.json"]
+    if mutation == "extra":
+        members["extra.json"] = b"{}"
+    if mutation in ("traversal", "member", "duplicate-name"):
+        substitute = {"traversal": "../review.json", "member": "other.json",
+                      "duplicate-name": "duplicate.cwl"}[mutation]
+        members[substitute] = members.pop("review.json")
+    if mutation == "cwl":
+        members["interface.cwl"] = cwl[:-1] + b" "
+    if mutation == "order":
+        members = dict(reversed(list(members.items())))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        if mutation == "comment":
+            archive.comment = b"unexpected"
+        for name, data in members.items():
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (0o120777 if mutation == "symlink" else 0o100644) << 16
+            compression = zipfile.ZIP_STORED if mutation == "stored" else zipfile.ZIP_DEFLATED
+            archive.writestr(info, data, compress_type=compression)
+    raw = out.getvalue()
+    if mutation == "duplicate-name":
+        raw = raw.replace(b"duplicate.cwl", b"interface.cwl")
+    if mutation in ("encrypted", "crc"):
+        raw = bytearray(raw)
+        offset = 6 if mutation == "encrypted" else 14
+        raw[offset] ^= 1
+        raw[archive.start_dir + offset + 2] ^= 1
+    return bytes(raw)
+
+
+def release(number, mutation=None, *, source_commit="1" * 40, document=None):
+    """Build a single real v2 binding. The catalog commit and CWL revision are independent."""
+    doc = json.loads(CWL.read_bytes() if document is None else encode(document))
     app = doc["taffish:app"]
-    app_name = app["appName"]
-    source = {"commit": source_commit}
-    version, release = app["version"].rsplit("-r", 1)
-    record = dict(name=app_name, version_id=app["version"], version=version,
-                  release=int(release), command={"name": app["command"]},
-                  repository_url=app["repository"], source=source, kind="tool")
-    identity = dict(app=app_name, repository=app["repository"], source=source,
-                    command=app["command"], version_id=app["version"])
-    anchor = dict(identity, hub_path="bio/tools/" + app_name)
-    if mutation == "source":
-        anchor["source"] = {"commit": "2" * 40}
-    if mutation == "index":
-        record["source"] = {"commit": "3" * 40}
+    version, release_number = app["version"].rsplit("-r", 1)
+    identity = dict(app=app["appName"], repository=app["repository"], command=app["command"],
+                    version_id=app["version"], source={"commit": source_commit},
+                    description_revision=doc["taffish:revision"])
+    revision = identity["description_revision"]
+    directory = f"entries/bio/tools/{identity['app']}/{app['version']}/rev-{revision}/"
     if mutation == "template":
-        doc["taffish:revision"] += 1
         make_template(doc)
     if mutation == "revision":
         doc["label"] = "Different content with the same revision"
     if mutation == "cwl-version":
-        # Even a matching review of these bytes cannot change the package identity.
         doc["taffish:app"] = dict(app, version="0.1.0-r2")
-    identity.update(profile=doc["taffish:profile"], description_revision=doc["taffish:revision"])
     if mutation == "cwl-profile":
         doc["taffish:profile"] = "help-v2"
-    raw = encode(doc)
+    cwl = encode(doc)
     if mutation == "oversize":
-        # Valid trailing JSON whitespace. Metadata, review and ZIP all agree.
-        raw = raw.ljust(32 * 1024 * 1024 + 1, b" ")
-    folder = f"entries/{anchor['hub_path']}/{app['version']}/rev-{doc['taffish:revision']}/"
-    cwl_path, review_path = folder + "interface.cwl", folder + "review.json"
-    review = dict(identity=identity, interface_bytes=len(raw), interface_sha256=digest(raw),
-                  status="approved", redistribution="cleared", authoring_standard="1.0",
-                  approval=dict(reviewer="Tester", date="2026-12-10", evidence="fixture"))
-    if mutation == "approval":
-        review["redistribution"] = "pending"
-    if mutation in ("pending", "withdrawn"):
-        review["status"] = mutation
-    if mutation == "review-profile":
-        review["identity"] = dict(identity, profile="help-v2")
-    if mutation == "review-standard":
-        review["manifest_sha256"] = HELP_V1_MANIFEST
-    if mutation == "wrong-standard":
-        review["manifest_sha256"] = "0" * 64
-    if mutation == "null-standard":
-        review["manifest_sha256"] = None
+        cwl = cwl.ljust(32 * 1024 * 1024 + 1)
+    review = dict(identity, interface={"sha256": digest(cwl)},
+                  verification="Checked the command fixture.",
+                  limitations="No scientific use.", attribution="Synthetic test data.")
     if mutation == "review-revision":
-        review["identity"] = dict(identity, description_revision=1)
+        review["description_revision"] += 1
+    if mutation == "review-content":
+        review["verification"] = "A different review for the same bytes."
     if mutation == "review-digest":
-        review["interface_sha256"] = digest(raw[:-1] + b" ")
-    approval = encode(review)
-    entry = dict(identity, interface=dict(path=cwl_path, bytes=len(raw), sha256=digest(raw)),
-                 review=dict(path=review_path, sha256=digest(approval)))
-    if mutation == "entry-profile":
-        entry["profile"] = "help-v2"
-    return record, anchor, entry, {cwl_path: raw, review_path: approval}
-
-
-def package(mutation, *, source_commit="1" * 40, document=None):
-    record, anchor, entry, documents = package_entry(mutation, source_commit, document)
-    anchors, entries = [anchor], [entry]
-    cwl_path, review_path = entry["interface"]["path"], entry["review"]["path"]
-    if mutation in ("mixed-profile", "mixed-review", "mixed-standard"):
-        other = json.loads(CWL.read_bytes())
-        other["taffish:app"]["version"] = "0.1.0-r2"
-        if mutation == "mixed-profile":
-            other["taffish:profile"] = "help-v2"
-        defect = {"mixed-review": "review-profile", "mixed-standard": "wrong-standard"}.get(mutation)
-        _, row, item, extra = package_entry(defect, source_commit, other)
-        anchors.append(row)
-        entries.append(item)
-        documents.update(extra)
-    catalog = encode(dict(schema_version=1, entries=entries))
+        review["interface"]["sha256"] = "0" * 64
+    if mutation in ("verification", "limitations", "attribution"):
+        review[mutation] = " "
+    if mutation == "review-source":
+        review["source"] = {"commit": "2" * 40}
+    review_raw = encode(review)
+    archive = make_archive(cwl, review_raw, mutation)
+    entry = dict(identity, interface=metadata(cwl, directory + "interface.cwl"),
+                 review=metadata(review_raw, directory + "review.json"),
+                 archive=metadata(archive, directory + ZIP))
+    binding = dict(entry["archive"], source="catalog", revision=revision,
+                   members={"interface.cwl": metadata(cwl), "review.json": metadata(review_raw)})
+    if mutation == "whole":
+        binding["sha256"] = entry["archive"]["sha256"] = "0" * 64
+    if mutation == "source":
+        entry["source"] = {"commit": "2" * 40}
+    record = dict(name=identity["app"], version_id=app["version"], version=version,
+                  release=int(release_number), command={"name": app["command"]},
+                  repository_url=app["repository"], source={"commit": source_commit},
+                  kind="tool", interface=binding, tag="v" + app["version"],
+                  paths={"main": "src/main.taf", "help": "docs/help.md"})
+    if mutation == "index":
+        record["source"]["commit"] = "3" * 40
+    package = dict(name=record["name"], latest=record["version_id"], command=record["command"],
+                   repository_url=record["repository_url"], versions={record["version_id"]: record})
+    catalog = dict(schema_version=2, profile="help-v1", entries=[entry])
+    if mutation == "duplicate-entry":
+        catalog["entries"].append(entry)
+    if mutation == "profile":
+        catalog["profile"] = "help-v2"
+    if mutation == "schema":
+        catalog["schema_version"] = 1
+    if mutation == "directory":
+        entry["review"]["path"] = "entries/review.json"
+    raw = encode(catalog)
     if mutation == "duplicate":
-        catalog = b'{"schem\\u0061_version":1,' + catalog[1:]
-    members = {"catalog.json": catalog, **documents}
-    if mutation == "member":
-        members["unlisted.json"] = members.pop(review_path)
-    if mutation == "extra":
-        members["extra.json"] = b"{}"
-    if mutation == "missing":
-        del members[review_path]
-    if mutation == "traversal":
-        members["../outside.json"] = members.pop(review_path)
-    if mutation == "duplicate-name":
-        members["copylog.json"] = members.pop(review_path)
-    if mutation == "cwl":
-        members[cwl_path] = members[cwl_path][:-1] + b" "
+        raw = b'{"schem\\u0061_version":2,' + raw[1:]
+    commit = f"{number:040x}"
+    source = dict(repository="https://github.com/taffish/interface-catalog",
+                  schema_version=2, profile="help-v1", ref="refs/heads/main",
+                  commit=commit, committed_at="2026-12-21T11:32:59Z", version=None,
+                  manifest=metadata(raw, "catalog.json"))
+    index = dict(schema_version="taffish.index/v1", packages={record["name"]: package},
+                 commands={}, interface_source=source)
+    return index, {commit + "/catalog.json": raw, commit + "/" + binding["path"]: archive}
+
+
+def legacy_release(number=1, *, source_commit="1" * 40, document=None):
+    """A previously valid v1 whole-library release, for migration and isolation tests."""
+    doc = json.loads(CWL.read_bytes()) if document is None else document
+    index, files = release(number, source_commit=source_commit, document=doc)
+    source = index.pop("interface_source")
+    record = version_record(index)
+    record.pop("interface")
+    row = json.loads(files[source["commit"] + "/catalog.json"])["entries"][0]
+    identity = {key: row[key] for key in ("app", "version_id", "command", "source", "repository")}
+    anchors = encode([dict(identity, hub_path="bio/tools/" + row["app"])])
+    identity.update(profile=doc["taffish:profile"], description_revision=row["description_revision"])
+    cwl = encode(doc)
+    approval = encode(dict(identity=identity, interface_bytes=len(cwl), interface_sha256=digest(cwl),
+                           status="approved", redistribution="cleared", authoring_standard="1.0",
+                           approval=dict(reviewer="Tester", date="2026-12-10", evidence="fixture")))
+    entry = dict(identity, interface=row["interface"],
+                 review=dict(path=row["review"]["path"], sha256=digest(approval)))
+    catalog = encode(dict(schema_version=1, entries=[entry]))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
-        for name, content in members.items():
+        for name, data in (("catalog.json", catalog), (row["interface"]["path"], cwl),
+                           (row["review"]["path"], approval)):
             info = zipfile.ZipInfo(name)
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            if mutation == "symlink" and name == review_path:
-                info.external_attr = 0o120777 << 16
-            archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
-    data = out.getvalue()
-    if mutation == "duplicate-name":
-        # Equal-length names preserve local and central header offsets.
-        data = data.replace(b"copylog.json", b"catalog.json")
-    if mutation in ("encrypted", "crc"):
-        # Change the same field in both headers of the first member.
-        data = bytearray(data)
-        offset = 6 if mutation == "encrypted" else 14
-        data[offset] ^= 1
-        data[archive.start_dir + offset + 2] ^= 1
-    return record, encode(anchors), catalog, bytes(data)
-
-
-def release(number, mutation=None, *, legacy=False, source_commit="1" * 40, document=None):
-    """The modern manifest reuses an older ZIP with separately pinned parts."""
-    record, anchors, catalog, raw = package(mutation, source_commit=source_commit, document=document)
+            archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+    raw = out.getvalue()
     generation = f"2026-12-10.{number}"
-    commit = f"{number:040x}"
-    payload = "releases/2026-12-10.1/"
-    archive_commit = commit if legacy else "b" * 40
-    parts_commit = "c" * 40
-    assets = {}
+    base = f"{source['commit']}/releases/{generation}/"
+    manifest = dict(generation=generation, apps=1, app_versions=1,
+                    archive=dict(metadata(raw), filename=LEGACY_ZIP, members=3),
+                    app_source_anchors=dict(filename=ANCHORS, sha256=digest(anchors)),
+                    catalog_sha256=digest(catalog))
+    index["interface_catalog"] = {"manifest_url": GH_RAW + base + "snapshot.json"}
+    return index, {base + "snapshot.json": encode(manifest), base + LEGACY_ZIP: raw,
+                   base + ANCHORS: anchors}
 
-    def asset(oid, name, data):
-        path = payload + name
-        assets[f"{oid}/{path}"] = data
-        return dict(commit=oid, path=path)
 
-    versions = len(json.loads(anchors))
-    archive = dict(filename=ZIP, bytes=len(raw), sha256=digest(raw), members=1 + 2 * versions)
-    if mutation == "whole":
-        # All per-part digests still agree. The reassembled object must not.
-        archive["sha256"] = "0" * 64
-    source = dict(filename=ANCHORS, sha256=digest(anchors))
-    zip_ref = asset(archive_commit, ZIP, raw)
-    anchor_ref = asset(archive_commit, ANCHORS, anchors)
-    snapshot = dict(generation=generation, apps=1, app_versions=versions, archive=archive,
-                    app_source_anchors=source, catalog_sha256=digest(catalog))
-    if legacy:
-        assert number == 1
-    else:
-        snapshot["locations_version"] = 1
-        archive["source"], source["source"] = zip_ref, anchor_ref
-        size = (len(raw) + 2) // 3
-        table = b""
-        for i, suffix in enumerate(("aa", "ab", "ac")):
-            name = ZIP + ".part-" + suffix
-            chunk = raw[size * i:size * (i + 1)]
-            asset(parts_commit, name, chunk)
-            table += f"{digest(chunk)}  {name}\n".encode()
-        if mutation == "order":
-            table = table.replace(b"part-aa", b"part-ab")
-        archive["parts"] = dict(source=asset(parts_commit, ZIP + ".parts", table),
-                                sha256=digest(table), bytes=len(table), part_bytes=size, count=3)
-    manifest = f"{commit}/releases/{generation}/snapshot.json"
-    assets[manifest] = encode(snapshot)
-    pkg = dict(name=record["name"], latest=record["version_id"], command=record["command"],
-               repository_url=record["repository_url"], versions={record["version_id"]: record})
-    if versions == 2:
-        pkg["versions"]["0.1.0-r2"] = dict(record, release=2, version_id="0.1.0-r2")
-    index = dict(schema_version="taffish.index/v1", packages={pkg["name"]: pkg}, commands={},
-                 interface_catalog={"manifest_url": GH_RAW + manifest})
-    return index, assets
+def version_record(index):
+    package, = index["packages"].values()
+    return package["versions"][package["latest"]]
+
+
+def unbind(index):
+    """Model an older Index with no per-version interface declaration."""
+    del index["interface_source"]
+    del version_record(index)["interface"]
 
 
 def write(path, data):
@@ -236,6 +239,10 @@ def mock_curl(args):
             if time.monotonic() > limit:
                 sys.exit(99)
             time.sleep(0.03)
+    error = os.environ.get("CATALOG_ERROR")
+    if error and url.endswith("/interface.zip"):
+        print("429 " if error == "limit" else "000 ", end="")
+        sys.exit(22 if error == "limit" else 7)
     data = root / "responses" / digest(url.encode())
     if not data.exists():
         print("404 ", end="")
@@ -243,6 +250,9 @@ def mock_curl(args):
     redirect = os.environ.get("REDIRECT_TO") if url == os.environ.get("REDIRECT_FROM") else None
     if "--output" in args:
         dest = Path(args[args.index("--output") + 1])
+        if not redirect and "--max-filesize" in args and data.stat().st_size > int(args[args.index("--max-filesize") + 1]):
+            print("200 ", end="")
+            sys.exit(63)
         dest.write_bytes(b"" if redirect else data.read_bytes())
         status = "203" if url == os.environ.get("HTTP_203_URL") else "200"
         print("302 " + redirect if redirect else status + " ", end="")
@@ -291,7 +301,7 @@ def call(*args, code=0, **env):
 
 
 def warning(p):
-    assert "[TAF-WARNING]" in p.stderr and "interface catalog" in p.stderr.lower(), p
+    assert "[TAF-WARNING]" in p.stderr and "Could not update interface catalog" in p.stderr, p
     assert "updated TAFFISH index" in p.stdout, p
 
 
@@ -356,31 +366,40 @@ def custom_config_case():
 
 
 def active(home, number, assets):
-    cache = home / "interface-catalog"
-    pointer = cache / "current.json"
-    current = json.loads(pointer.read_bytes())
-    assert current["generation"] == f"2026-12-10.{number}", current
-    obj = cache / "objects" / (current["archive_sha256"] + ".zip")
-    assert obj.read_bytes() == next(raw for name, raw in assets.items() if name.endswith(".zip"))
-    snap = cache / "snapshots" / current["snapshot_id"]
-    receipt = (snap / "receipt.json").read_bytes()
-    assert digest(receipt) == current["receipt_sha256"]
-    record = json.loads(receipt)
-    assert record["archive_sha256"] == current["archive_sha256"] == digest(obj.read_bytes())
-    for name, field in (("snapshot.json", "manifest_sha256"), (ANCHORS, "anchors_sha256")):
-        raw = (snap / name).read_bytes()
-        assert raw == next(data for key, data in assets.items() if key.endswith("/" + name))
-        assert digest(raw) == record[field]
-    return pointer.read_bytes(), pointer.stat().st_mtime_ns, obj.stat().st_ino
+    """Return the manifest's identity and filesystem fingerprint, without consulting a v1 head."""
+    raw = assets[f"{number:040x}/catalog.json"]
+    path = home / "interface-catalog/manifests" / (digest(raw) + ".json")
+    assert path.is_file() and not path.is_symlink() and path.read_bytes() == raw, path
+    return path, path.stat().st_ino, path.stat().st_mtime_ns
+
+
+def check_source(home, index, site, local=None, scope="user"):
+    raw = index if isinstance(index, bytes) else encode(index)
+    disk = home / "index"
+    assert (disk / "current.json").read_bytes() == raw
+    record = json.loads((disk / "catalog-source.json").read_bytes())
+    trust = "official" if site in ("github", "gitee") else site
+    expected = dict(schema="taffish.catalog-source/v2", scope=scope, site=site,
+                    trust=trust, index_sha256=digest(raw))
+    if local is not None:
+        assert Path(record["local_index"]).is_absolute()
+        assert Path(record.pop("local_index")).resolve() == Path(local).resolve()
+    assert record == expected, (record, expected)
+
+
+def manifest_url(site, index):
+    return (GH_RAW if site == GH_INDEX else GE_RAW) + index["interface_source"]["commit"] + "/catalog.json"
 
 
 def offline_case():
     folder = ROOT / "离线 镜像"
-    index, files = release(1, legacy=True)
-    src = offline(folder, index, files)
+    index, files = release(1)
+    # There is deliberately no archive on this mirror.
+    src = offline(folder, index, {k: v for k, v in files.items() if k.endswith("catalog.json")})
     for path in ("apps/contract-demo/0.1.0-r1/install.json",
                  "apps/contract-demo/0.1.0-r1/source/docs/info",
                  "apps/contract-demo/0.1.0-r1/source/target/taf-contract-demo-v0.1.0-r1",
+                 "apps/contract-demo/0.1.0-r1/interfaces/current.json",
                  "bin/taf-contract-demo", "logs/history.jsonl", ".repair/pending/journal.json"):
         write(USER / path, b"already installed\n")
 
@@ -391,49 +410,33 @@ def offline_case():
 
     before = protected()
     p = call("update", "--url", src, TAFFISH_INDEX_URL=GE_INDEX)
-    assert "interface catalog" in p.stdout.lower() and "2026-12-10.1" in p.stdout, p
+    assert "updated interface catalog" in p.stdout and index["interface_source"]["commit"] in p.stdout, p
     first = active(USER, 1, files)
+    check_source(USER, index, "local", src)
+    p = call("update", "--user", "--url", "file://" + src, "-y")
+    assert "interface catalog is up to date" in p.stdout and active(USER, 1, files) == first, p
+    check_source(USER, index, "local", src)
+    # A different commit with unchanged manifest bytes reuses the cached content.
     index, files = release(2)
-    # Even though this manifest pins a different Git commit, its ZIP is unchanged.
-    offline(folder, index, {k: v for k, v in files.items() if k.endswith(".json")})
-    call("update", "--user", "--url", "file://" + src, "-y")
-    second = active(USER, 2, files)
-    assert first[2] == second[2], "same ZIP was replaced"
+    offline(folder, index, {})
     p = call("update", TAFFISH_INDEX_URL=src)
-    assert "up to date" in p.stdout.lower(), p
-    assert active(USER, 2, files) == second
-    # Same ZIP, but a different Index now claims a different source commit.
-    changed, _ = release(2, "index")
-    write(Path(src), encode(changed))
-    warning(call("update", "--url", src))
-    assert active(USER, 2, files) == second
-    del index["interface_catalog"]
-    write(Path(src), encode(index))
-    p = call("update", "--url", src)
-    assert "interface catalog" not in (p.stdout + p.stderr).lower(), p
-    assert active(USER, 2, files) == second
+    assert "interface catalog" in p.stdout and active(USER, 2, files) == first, p
+    check_source(USER, index, "local", src)
     for broken in (encode(index)[:-4], b'{"schema_version":"taffish.index/v1","packages":[],"commands":{}}',
                    b'{"invalid":"\xff",' + encode(index)[1:],
                    b'{"schema\\u005fversion":"taffish.index/v1",' + encode(index)[1:]):
         write(Path(src), broken)
         call("update", "--url", src, code=1)
-        assert json.loads((USER / "index/current.json").read_bytes()) == index
-    missing = offline(ROOT / "incomplete", release(3)[0], {})
+        check_source(USER, index, "local", src)
+    missing = offline(ROOT / "incomplete", index, {})
     warning(call("update", "--system", "--url", missing))
-    assert not (SYSTEM / "interface-catalog/current.json").exists()
-    assert protected() == before and active(USER, 2, files) == second
-    assert not requests()
-    # A new description revision preserves the outer App identity.
-    frozen = json.loads(CWL.read_bytes())
-    frozen["taffish:revision"] = 2
-    index, files = release(4, document=frozen)
-    src = offline(folder, index, files)
-    call("update", "--url", src)
-    active(USER, 4, files)
-    assert protected() == before and not requests()
+    check_source(SYSTEM, index, "local", missing, "system")
+    assert not list((SYSTEM / "interface-catalog/manifests").glob("*.json"))
+    assert protected() == before and active(USER, 2, files) == first
+    assert not requests() and not list((USER / "interface-catalog").rglob("*.zip"))
 
 
-def mcp_index(expected=None):
+def mcp_payload(sync):
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-03-26", "capabilities": {},
@@ -442,21 +445,29 @@ def mcp_index(expected=None):
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "taffish_update_index", "arguments": {"url": GH_INDEX}}},
     ]
-    if expected:
-        messages[-1]["params"]["arguments"]["syncInterfaceCatalog"] = True
-    p = subprocess.run([os.environ["TAFFISH_MCP_BIN"]], cwd=ROOT, env=ENV,
-                       input=b"".join(json.dumps(msg).encode() + b"\n" for msg in messages),
-                       timeout=60, capture_output=True)
-    assert p.returncode == 0 and not p.stderr, p
-    result = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}[2]["result"]
+    if sync is not None:
+        messages[-1]["params"]["arguments"]["syncInterfaceCatalog"] = sync
+    return b"".join(json.dumps(msg).encode() + b"\n" for msg in messages)
+
+
+def mcp_result(output):
+    result = {r["id"]: r for r in map(json.loads, output.splitlines())}[2]["result"]
     content = result["structuredContent"]
     assert not result.get("isError") and content["source"] == GH_INDEX, result
+    return content
+
+
+def mcp_index(expected=None, *, sync=None):
+    p = subprocess.run([os.environ["TAFFISH_MCP_BIN"]], cwd=ROOT, env=ENV,
+                       input=mcp_payload(True if expected else sync), timeout=60, capture_output=True)
+    assert p.returncode == 0 and not p.stderr, p
+    content = mcp_result(p.stdout)
+    assert Path(content["current_file"]).read_bytes() == Path(content["snapshot_file"]).read_bytes()
     if expected:
         assert content["interface_catalog"]["status"] == expected, content
         return content["interface_catalog"]
     assert set(content) == {"bytes", "current_file", "home", "scope",
                             "snapshot_file", "source", "timestamp"}, content
-    assert Path(content["current_file"]).read_bytes() == Path(content["snapshot_file"]).read_bytes()
     assert not (USER / "interface-catalog").exists()
     assert requests() == [GH_INDEX]
 
@@ -464,363 +475,119 @@ def mcp_index(expected=None):
 def github_case():
     index, files = release(2)
     assets = routes(GH_INDEX, index, files)
-    manifest = index["interface_catalog"]["manifest_url"]
-    archive = next(u for u in assets if u.endswith(ZIP))
+    manifest = manifest_url(GH_INDEX, index)
     serve({GH_INDEX: assets[GH_INDEX]})
     call("update", code=1, HTTP_203_URL=GH_INDEX)
     assert requests() == [GH_INDEX] and not (USER / "index/current.json").exists()
-    mcp_index()
-    # Missing manifest, then a successful HTTP response containing an HTML error.
+    for option in (None, False):
+        mcp_index(sync=option)
+        check_source(USER, index, "github")
+    # Neither a failed manifest request nor a successful HTML response invalidates the Index.
     for failure in ({}, {manifest: b"<html>not a manifest</html>"}):
         serve(failure)
         warning(call("update"))
         assert requests() == [GH_INDEX, manifest]
-    serve({**assets, archive: assets[archive][:-1]})
-    warning(call("update"))
-    urls = requests()
-    assert urls.count(archive) == 1 and not any(".part" in u for u in urls), urls
-    assert not (USER / "interface-catalog/current.json").exists()
+        check_source(USER, index, "github")
     serve(assets)
     warning(call("update", HTTP_203_URL=manifest))
-    assert requests() == [GH_INDEX, manifest] and not (USER / "interface-catalog/current.json").exists()
-    p = call("update")
-    assert "interface catalog" in p.stdout.lower() and "2026-12-10.2" in p.stdout, p
-    urls = requests()
-    assert urls[:2] == [GH_INDEX, index["interface_catalog"]["manifest_url"]], urls
-    assert sorted(urls[2:]) == sorted(GH_RAW + k for k in files if k.endswith((ZIP, ANCHORS))), urls
+    assert requests() == [GH_INDEX, manifest]
+    assert not list((USER / "interface-catalog/manifests").glob("*.json"))
+    for status, expected_requests in (("updated", [GH_INDEX, manifest]), ("unchanged", [GH_INDEX])):
+        result = mcp_index(status)
+        assert requests() == expected_requests
+        assert result["generation"] == index["interface_source"]["commit"], result
+        assert result["apps"] == result["versions"] == 1, result
+        assert result["reused"] is (status == "unchanged"), result
+        assert result["transferred_bytes"] == (len(assets[manifest]) if status == "updated" else 0), result
     first = active(USER, 2, files)
-    call("update")
-    assert requests() == [GH_INDEX]
+    call("info", "contract-demo", "0.1.0", "--json")
+    call("install", "--dry-run", "contract-demo", "0.1.0")
+    assert not requests()
     assert active(USER, 2, files) == first
-    index, files = release(3)
-    serve({GH_INDEX: encode(index)})
-    assert mcp_index("failed")["active_generation"] == "2026-12-10.2"
-    assert requests() == [GH_INDEX, index["interface_catalog"]["manifest_url"]]
-    assert active(USER, 2, release(2)[1]) == first
-    serve(routes(GH_INDEX, index, files))
-    assert mcp_index("updated")["generation"] == "2026-12-10.3"
-    urls = requests()
-    assert urls[:2] == [GH_INDEX, index["interface_catalog"]["manifest_url"]], urls
-    assert not any(".zip" in u for u in urls), urls
-    assert active(USER, 3, files)[2] == first[2]
-    assert mcp_index("unchanged")["generation"] == "2026-12-10.3"
-    assert requests() == [GH_INDEX]
-    # Untrusted Index URLs must never authorize contacting another server.
-    custom = "https://example.invalid/index.json"
+    assert not list((USER / "interface-catalog").rglob("*.zip"))
+    # A custom Index is useful for app lookup but grants no secondary HTTP access.
+    custom = "https://example.invalid/index.json?token=fixture-private"
     serve({custom: encode(index)})
-    warning(call("update", "--url", custom))
-    assert requests() == [custom]
-    index["interface_catalog"]["manifest_url"] = GH_RAW.replace(".com/", ".com.evil/") + "x"
-    serve({GH_INDEX: encode(index)})
-    warning(call("update"))
-    assert requests() == [GH_INDEX]
-    assert active(USER, 3, files)[2] == first[2]
-    # Do not authorize a cache hit by filename or length alone.
-    obj, = (USER / "interface-catalog/objects").glob("*.zip")
-    obj.write_bytes(b"x" * obj.stat().st_size)
-    serve(routes(GH_INDEX, *release(3)))
-    unavailable(archive)
-    failed = call("update")
+    failed = call("update", "--url", custom)
     warning(failed)
-    assert "No verified local catalog is available" in failed.stderr, failed
-    assert "retained" not in failed.stderr and requests().count(archive) == 1
-    serve({archive: assets[archive]})
-    call("update")
-    assert requests().count(archive) == 1
-    active(USER, 3, files)
+    assert "fixture-private" not in failed.stdout + failed.stderr and requests() == [custom]
+    check_source(USER, index, "unsupported")
+    assert active(USER, 2, files) == first
 
 
 def gitee_case():
-    # Generate a real China config in the test system home without requiring root.
     call("config", "init", "--china", "--user", TAFFISH_USER_HOME=str(SYSTEM))
-    # A correctly hashed but out-of-order part table must fail before any part.
-    serve(routes(GE_INDEX, *release(1, "order")))
-    warning(call("update", "-s"))
-    urls = requests()
-    assert any(u.endswith(".parts") for u in urls) and not any(".part-" in u for u in urls), urls
-    serve(routes(GE_INDEX, *release(1, "whole")))
-    warning(call("update", "-s"))
-    urls = requests()
-    assert len([u for u in urls if ".part-" in u]) == 3 and not any(u.endswith(ZIP) for u in urls), urls
-    assert not (SYSTEM / "interface-catalog/current.json").exists()
-    index, files = release(2)
+    index, files = release(3)
     assets = routes(GE_INDEX, index, files)
-    manifest = index["interface_catalog"]["manifest_url"].replace(GH_RAW, GE_RAW)
+    manifest = manifest_url(GE_INDEX, index)
     redirected = manifest.replace("gitee.com", "raw.giteeusercontent.com") + "?signature=test"
-    assets[redirected] = assets[manifest]
-    serve(assets)
-    warning(call("update", "-s", REDIRECT_FROM=manifest,
-                 REDIRECT_TO=redirected.replace("raw.giteeusercontent.com", "example.invalid")))
+    serve({GE_INDEX: assets[GE_INDEX]})
+    warning(call("update", "-s"))
     assert requests() == [GE_INDEX, manifest]
-    parts = sorted(k for k in assets if ".part-" in k)
-    unavailable(parts[1])
-    warning(call("update", "-s"))
-    urls = requests()
-    assert [u for u in urls if ".part-" in u] == parts[:2] and not any(u.endswith(ZIP) for u in urls), urls
-    serve({parts[1]: b"x" * len(assets[parts[1]])})
-    warning(call("update", "-s"))
-    urls = requests()
-    assert parts[1] in urls and parts[2] not in urls and all(u.startswith(GITEE) for u in urls), urls
-    assert not (SYSTEM / "interface-catalog/current.json").exists()
-    serve(assets)
-    call("update", "-s", REDIRECT_FROM=manifest, REDIRECT_TO=redirected)
-    urls = requests()
-    assert urls[:3] == [GE_INDEX, manifest, redirected], urls
-    assert [u for u in urls if ".part-" in u] == parts, urls
-    assert sorted(urls) == sorted(u for u in assets if not u.endswith(ZIP)), urls
-    active(SYSTEM, 2, files)
+    serve({**assets, redirected: assets[manifest]})
+    for bad in (redirected.replace("raw.giteeusercontent.com", "example.invalid"),
+                redirected.replace("catalog.json", "different.json"), redirected + "&other=value"):
+        warning(call("update", "-s", REDIRECT_FROM=manifest, REDIRECT_TO=bad))
+        assert requests() == [GE_INDEX, manifest]
+    p = call("update", "-s", REDIRECT_FROM=manifest, REDIRECT_TO=redirected)
+    assert requests() == [GE_INDEX, manifest, redirected]
+    assert "signature=" not in p.stdout + p.stderr
+    old = active(SYSTEM, 3, files)
+    check_source(SYSTEM, index, "gitee", scope="system")
     assert not (USER / "interface-catalog").exists()
-    # Explicit URL still wins over the China profile and environment variable.
+    # An explicit URL overrides profile and environment. Same bytes, different authorization.
     serve(routes(GH_INDEX, index, files))
     call("update", "-s", "--url", GH_INDEX, TAFFISH_INDEX_URL=GE_INDEX)
-    urls = requests()
-    assert urls[0] == GH_INDEX and all(u.startswith(GITHUB) for u in urls), urls
-    # A fresh user scope and legacy manifest require an actual same-site whole ZIP.
-    legacy, old_files = release(1, legacy=True)
-    old_routes = routes(GE_INDEX, legacy, old_files)
-    serve(old_routes)
+    assert requests() == [GH_INDEX]
+    check_source(SYSTEM, index, "github", scope="system")
+    assert active(SYSTEM, 3, files) == old
     call("update", "--url", GE_INDEX)
-    assert sorted(requests()) == sorted(old_routes)
-    active(USER, 1, old_files)
-    active(SYSTEM, 2, files)
+    assert requests() == [GE_INDEX, manifest]
+    check_source(USER, index, "gitee")
+    active(USER, 3, files)
 
 
 def integrity_case():
-    index, assets = release(2, "review-standard")
-    source = offline(ROOT / "valid", index, assets)
-    call("update", "--url", source)
-    original = active(USER, 2, assets)
-    # A new formal revision with valid outer digests still requires approval
-    # for this exact revision, raw document and full packaging version.
-    frozen = json.loads(CWL.read_bytes())
-    frozen["taffish:revision"] = 2
-    formal = {"pending": "review", "withdrawn": "review", "review-revision": "review",
-              "review-digest": "review", "cwl-version": "cwl", "entry-profile": "entry",
-              "review-profile": "review", "cwl-profile": "cwl",
-              "mixed-profile": "entry", "mixed-review": "review",
-              "wrong-standard": "review", "null-standard": "review", "mixed-standard": "review"}
-    failures = {"source": "index-identity", "template": "cwl", "revision": "revision",
-                "approval": "review", "duplicate": "json", "member": "member", "cwl": "cwl",
-                "extra": "members", "missing": "members", "duplicate-name": "zip",
-                "traversal": "zip", "symlink": "zip", "encrypted": "zip", "crc": "zip", **formal}
-    for i, (kind, reason) in enumerate(failures.items(), 3):
-        index, files = release(i, kind, document=frozen.copy() if kind in formal else None)
-        bad = offline(ROOT / kind, index, files)
-        p = call("update", "--url", bad)
-        warning(p)
-        assert f", {reason})" in p.stderr, (kind, p.stderr)
-        assert json.loads((USER / "index/current.json").read_bytes()) == index
-        assert active(USER, 2, assets) == original, kind
-    # A link to a valid file outside the selected bundle must not be accepted.
-    index, files = release(3 + len(failures))
-    bad = offline(ROOT / "linked", index, files)
-    path = next((ROOT / "linked/interface-catalog").rglob("snapshot.json"))
-    saved = ROOT / "external.json"
-    path.rename(saved)
-    path.symlink_to(saved)
-    warning(call("update", "--url", bad))
-    assert active(USER, 2, assets) == original
-    assert not requests()
-
-
-def history_case():
-    cache = USER / "interface-catalog"
-    pointer = cache / "current.json"
-    origin = USER / "index/catalog-source.json"
-
-    def snapshot(number, revision, title):
-        doc = json.loads(CWL.read_bytes())
-        doc.update({"taffish:revision": revision, "label": title})
-        return release(number, document=doc)
-
-    def sync(bundle, site="local"):
-        if site == "local":
-            location = offline(ROOT / "mirror", *bundle)
+    index, files = release(1)
+    serve(routes(GH_INDEX, index, files))
+    mcp_index("updated")
+    assert requests() == [GH_INDEX, manifest_url(GH_INDEX, index)]
+    original = active(USER, 1, files)
+    for i, field in enumerate(("commit", "profile", "repository", "path", "mixed"), 10):
+        invalid, _ = release(i)
+        source = invalid["interface_source"]
+        if field == "mixed":
+            invalid["interface_catalog"] = legacy_release()[0]["interface_catalog"]
+        elif field == "path":
+            source["manifest"]["path"] = "../catalog.json"
         else:
-            location = site
-            serve(routes(site, *bundle))
-        return call("update", "--url", location)
-
-    def reject(bundle, reason, site="local"):
-        previous = pointer.read_bytes()
-        failed = sync(bundle, site)
-        warning(failed)
-        assert f", {reason})" in failed.stderr and pointer.read_bytes() == previous, failed
-
-    a = snapshot(41, 1, "original")
-    b = snapshot(42, 2, "second")
-    sync(a)
-    first = active(USER, 41, a[1])
-    reject(snapshot(43, 1, "changed"), "revision")
-    sync(b)
-    active(USER, 42, b[1])
-    reject(snapshot(44, 1, "changed"), "revision")
-    # Returning to the original revision, including its historical URL, is valid.
-    sync(a)
-    restored = active(USER, 41, a[1])
-    assert first[2] == restored[2]
-    obj = cache / "objects" / (json.loads(restored[0])["archive_sha256"] + ".zip")
-    obj.unlink()
-    # A missing archive cannot erase the pin, even with a valid new revision.
-    reject(snapshot(41, 3, "new revision under old URL"), "manifest-pin")
-    assert not obj.exists()
-    sync(a)
-    active(USER, 41, a[1])
-
-    # An unrelated domain may publish different bytes. Both histories survive
-    # leaving and reentering their domain. GitHub and Gitee share one domain.
-    official = snapshot(41, 1, "official")
-    sync(official, GH_INDEX)
-    active(USER, 41, official[1])
-    sync(b)
-    active(USER, 42, b[1])
-    reject(snapshot(42, 1, "divergent official"), "revision", GE_INDEX)
-    sync(official, GE_INDEX)
-    active(USER, 41, official[1])
-    reject(snapshot(44, 2, "divergent local"), "revision")
-    sync(a)
-    saved = active(USER, 41, a[1])
-
-    # A lost metadata replica can be fetched again, still under its original pins.
-    old = json.loads(saved[0])
-    (cache / "snapshots" / old["snapshot_id"] / ANCHORS).unlink()
-    reject(snapshot(41, 3, "rewritten URL after metadata loss"), "manifest-pin")
-    sync(a)
-    saved = active(USER, 41, a[1])
-
-    # A pre-history development receipt admits a verified migration.
-    current = json.loads(saved[0])
-    directory = cache / "snapshots" / current["snapshot_id"]
-    receipt = directory / "receipt.json"
-    legacy = json.loads(receipt.read_bytes())
-    history = directory / "history.json"
-    assert legacy["validator"] == 7
-    legacy["validator"] = 1
-    assert legacy.pop("history_sha256") == digest(history.read_bytes())
-    history.unlink()
-    receipt.write_bytes(encode(legacy))
-    current["receipt_sha256"] = digest(receipt.read_bytes())
-    pointer.write_bytes(encode(current))
-    obj.unlink()
-    reject(snapshot(41, 1, "rewritten legacy URL"), "manifest-pin")
-    reject(b, "history")
-    sync(a)
-    active(USER, 41, a[1])
-    sync(b)
-    active(USER, 42, b[1])
-    reject(snapshot(44, 1, "rewritten legacy revision"), "revision")
-
-    # The restored receipt certifies the current compiler's static checks.
-    directory = cache / "snapshots" / json.loads(pointer.read_bytes())["snapshot_id"]
-    assert json.loads((directory / "receipt.json").read_bytes())["validator"] == 7
-
-    # Damaged history cannot silently start a new ledger.
-    directory = cache / "snapshots" / json.loads(pointer.read_bytes())["snapshot_id"]
-    history = directory / "history.json"
-    valid = history.read_bytes()
-    history.write_bytes(b"{}")
-    reject(a, "digest")
-    history.write_bytes(valid)
-    # An unusable optional origin marker cannot prevent storing the App Index.
-    origin.unlink()
-    origin.mkdir()
-    previous = pointer.read_bytes()
-    warning(sync(a))
-    assert pointer.read_bytes() == previous
-    plain = dict(a[0])
-    del plain["interface_catalog"]
-    plain["title"] = "多字节"
-    source = offline(ROOT / "plain", plain, {})
-    p = call("update", "--url", source)
-    assert origin.is_dir() and (USER / "index/current.json").read_bytes() == encode(plain), p
-    assert str(len(encode(plain))) in p.stdout and "interface catalog" not in p.stderr.lower(), p
-    legacy_validator_case()
-    unsupported_history_case()
-
-
-def legacy_validator_case():
-    # Prior receipt versions must not skip current static checks. Model
-    # their on-disk metadata without needing a historical binary in CI.
-    # Suggestions are typed hints, not values supplied to examples.
-    doc = json.loads(CWL.read_bytes())
-    form = doc["taffish:form"]
-    form["scenarios"][0]["suggestions"] = [
-        {"ref": {"input": "sample_count"}, "value": "6", "doc": "Suggested count."}]
-    check_obsolete_receipt(doc, 1, "suggestions/0/value")
-
-    # Validator 2 treated every nonempty position-only boolean[] as emitted.
-    doc = json.loads(CWL.read_bytes())
-    ref = {"input": "features"}
-    doc["inputs"].append(dict(id="features", type="boolean[]", inputBinding={"position": 5},
-                              label="Flags", doc="Purpose: Set flags.\nValue: Switches.\n"
-                              "If omitted: None.\nConditions: None.\nExample: [true]"))
-    form = doc["taffish:form"]
-    scenario = form["scenarios"][0]
-    scenario["inputs"].append(ref)
-    scenario["examples"][0]["values"].append(dict(ref=ref, value=[False, False]))
-    form["rules"].append(dict(key="must-emit", severity="error", doc="Require an argument.",
-                              evidence=["fixture"], **{"assert": dict(op="emitted", ref=ref)}))
-    check_obsolete_receipt(doc, 2, "scenarios/count/examples/zero")
-
-    # Version 3 accepted binding positions outside the CWL int range.
-    doc = json.loads(CWL.read_bytes())
-    doc["inputs"][0]["inputBinding"]["position"] = 2**31
-    check_obsolete_receipt(doc, 3, "position")
-
-    for validator in (4, 5):
-        doc = json.loads(CWL.read_bytes())
-        doc["taffish:form"]["scenarios"][0].pop("inputScope")
-        check_obsolete_receipt(doc, validator, "inputScope")
-
-    # A complete validator 6 receipt could still certify blank descriptions.
-    doc = json.loads(CWL.read_bytes())
-    doc["taffish:entryBasis"] = "\u3000"
-    check_obsolete_receipt(doc, 6, "entryBasis")
-
-
-def check_obsolete_receipt(doc, validator, expected):
-    index, files = release(80 + validator, document=doc)
-    source = offline(ROOT / "legacy", index, files)
-    cache = SYSTEM / "interface-catalog"
-    pointer = seed_receipt(cache, index, files, validator)
-    p = call("update", "--system", "--url", source)
-    warning(p)
-    assert ", cwl)" in p.stderr and expected in p.stderr, p
-    assert "No verified local catalog is available" in p.stderr, p
-    assert (cache / "current.json").read_bytes() == pointer
-
-
-def unsupported_history_case():
-    # An older receipt is not authority to use an unsupported profile. It
-    # still pins the exact identity and revision, even before history.json.
-    cache = SYSTEM / "interface-catalog"
-    doc = json.loads(CWL.read_bytes())
-    doc["taffish:profile"] = "help-v2"
-    old = release(86, document=doc)
-    pointer = seed_receipt(cache, *old, validator=5)
-    formal = release(87)
-    p = call("update", "--system", "--url", offline(ROOT / "formal", *formal))
-    warning(p)
-    assert ", revision)" in p.stderr and "No verified local catalog is available" in p.stderr, p
-    assert (cache / "current.json").read_bytes() == pointer
-    # A genuinely newer revision can be activated, but neither revision
-    # nor manifest conflicts become acceptable during the transition.
-    doc = json.loads(CWL.read_bytes())
-    doc["taffish:revision"] = 2
-    newer = release(88, document=doc)
-    call("update", "--system", "--url", offline(ROOT / "newer", *newer))
-    selected = active(SYSTEM, 88, newer[1])
-    for collision, reason in ((formal, "revision"), (release(86), "manifest-pin")):
-        p = call("update", "--system", "--url", offline(ROOT / "changed", *collision))
-        warning(p)
-        assert f", {reason})" in p.stderr and active(SYSTEM, 88, newer[1]) == selected, p
+            source[field] = {"commit": "main", "profile": "help-v2",
+                             "repository": "https://other.invalid/catalog"}[field]
+        serve({GH_INDEX: encode(invalid)})
+        mcp_index("failed")
+        assert requests() == [GH_INDEX], field
+        check_source(USER, invalid, "github")
+    for i, mutation in enumerate(("duplicate", "schema", "profile", "duplicate-entry", "directory",
+                                  "source", "index"), 20):
+        invalid, bad_files = release(i, mutation)
+        serve(routes(GH_INDEX, invalid, bad_files))
+        result = mcp_index("failed")
+        urls = requests()
+        if mutation == "index":
+            # The manifest itself is a cache hit. Membership must still be verified.
+            assert urls == [GH_INDEX] and result["reason"] == "manifest-binding", (result, urls)
+        else:
+            assert urls == [GH_INDEX, manifest_url(GH_INDEX, invalid)], (mutation, urls)
+        check_source(USER, invalid, "github")
+        assert active(USER, 1, files) == original
+    assert not list((USER / "interface-catalog").rglob("*.zip"))
 
 
 def seed_receipt(cache, index, files, validator):
     url = index["interface_catalog"]["manifest_url"]
     manifest_raw = files[url[len(GH_RAW):]]
     manifest = json.loads(manifest_raw)
-    archive = next(raw for path, raw in files.items() if path.endswith(ZIP))
+    archive = next(raw for path, raw in files.items() if path.endswith(LEGACY_ZIP))
     anchors = next(raw for path, raw in files.items() if path.endswith(ANCHORS))
     directory = cache / "snapshots" / ("7" * 64)
     receipt = dict(schema="taffish.interface-cache/v1", validator=validator,
@@ -841,60 +608,74 @@ def seed_receipt(cache, index, files, validator):
     return pointer
 
 
+def history_case():
+    # A previously valid whole-library head cannot authorize another fetch.
+    old_index, old_files = legacy_release()
+    cache = USER / "interface-catalog"
+    seed_receipt(cache, old_index, old_files, validator=6)
+    saved = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in cache.rglob("*") if p.is_file()}
+    serve(routes(GH_INDEX, old_index, old_files))
+    mcp_index("not_advertised")
+    assert requests() == [GH_INDEX]
+    check_source(USER, old_index, "github")
+    # Absence, explicit null and each status must survive refresh and lookup.
+    plain = json.loads(encode(old_index))
+    del plain["interface_catalog"]
+    cwl = encode(json.loads(CWL.read_bytes()))
+    bundled = dict(metadata(cwl, "docs/interface.cwl"), source="bundled", revision=1)
+    for binding in ("missing", None, {"status": "unknown"}, {"status": "conflict"}, bundled):
+        record = version_record(plain)
+        if binding != "missing":
+            record["interface"] = binding
+        serve({GH_INDEX: encode(plain)})
+        mcp_index("not_advertised")
+        check_source(USER, plain, "github")
+        result = json.loads(call("info", "contract-demo", "--json").stdout)
+        assert result.get("interface", "missing") == binding, result
+        assert requests() == [GH_INDEX]
+    # A clean v2 manifest may coexist with old evidence. Refresh never migrates it.
+    index, files = release(2)
+    serve(routes(GH_INDEX, index, files))
+    mcp_index("updated")
+    assert requests() == [GH_INDEX, manifest_url(GH_INDEX, index)]
+    active(USER, 2, files)
+    for path, original in saved.items():
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == original, path
+
+
 def head_recovery_case():
-    import importlib
-    install = importlib.import_module("install-interface")
-    f = install.Installation("catalog-head-recovery")
-    f.sync(1)
-    current, anchor = f.cache / "current.json", f.cache / "history-anchor.json"
-    previous = current.read_bytes()
-    assert anchor.read_bytes() == previous
-    current.unlink()
-    f.install(install.APP, install.VERSION)
-    assert not f.copies.exists() and not current.exists()
-    f.repair()
-    assert not f.copies.exists()
-    newer, assets = f.release(2)
-    source = offline(f.root / "unrelated", newer, assets)
-    p = f.cli("update", "--url", source)
-    warning(p)
-    assert ", catalog-pointer)" in p.stderr and not current.exists() and anchor.read_bytes() == previous, p
-    # Same observable state as interruption between the first anchor and current.
-    first = str(f.root / "offline-1.unavailable/index.json")
-    f.cli("update", "--url", first)
-    assert current.read_bytes() == anchor.read_bytes() and json.loads(current.read_bytes())["generation"].endswith(".1")
-    f.repair()
-    f.release(1)
-    f.check()
-    # Missing only the auxiliary anchor can be repaired from the healthy current
-    # without replacing it or redownloading the catalog.
-    stable = current.read_bytes(), current.stat().st_mtime_ns
-    anchor.unlink()
-    p = f.cli("update", "--url", first)
-    assert "up to date" in p.stdout.lower() and anchor.read_bytes() == stable[0], p
-    assert (current.read_bytes(), current.stat().st_mtime_ns) == stable
-    # A truncated ordinary pointer cannot authorize installs. Only an explicit
-    # update of the pinned manifest may restore it from the independent anchor.
-    obj, = (f.cache / "objects").glob("*.zip")
-    inode = obj.stat().st_ino
-    current.write_bytes(b"{")
-    anchored = anchor.read_bytes()
-    failed = f.cli("update", "--url", source)
-    warning(failed)
-    assert str(current) in failed.stderr and "docs/interface.cwl" not in failed.stderr
-    assert current.read_bytes() == b"{" and anchor.read_bytes() == anchored
-    anchor.write_bytes(b"")
-    failed = f.cli("update", "--url", first)
-    warning(failed)
-    assert str(anchor) in failed.stderr and "docs/interface.cwl" not in failed.stderr
-    assert current.read_bytes() == b"{" and anchor.read_bytes() == b""
-    anchor.write_bytes(anchored)
-    restored = f.cli("update", "--url", first)
-    assert "reused ZIP" in restored.stdout and obj.stat().st_ino == inode, restored
-    assert current.read_bytes() == anchor.read_bytes()
-    assert json.loads(current.read_bytes())["generation"].endswith(".1")
-    f.cli("update", "--url", source)
-    assert current.read_bytes() == anchor.read_bytes() and json.loads(current.read_bytes())["generation"].endswith(".2")
+    index, assets = release(6)
+    serve(routes(GH_INDEX, index, assets))
+    mcp_index("updated")
+    manifest = manifest_url(GH_INDEX, index)
+    assert requests() == [GH_INDEX, manifest]
+    path, _, _ = active(USER, 6, assets)
+    path.write_bytes(b"x" * path.stat().st_size)
+    unavailable(manifest)
+    mcp_index("failed")
+    assert requests() == [GH_INDEX, manifest]
+    check_source(USER, index, "github")
+    serve(routes(GH_INDEX, index, assets))
+    mcp_index("updated")
+    assert requests() == [GH_INDEX, manifest]
+    active(USER, 6, assets)
+    path.unlink()
+    mcp_index("updated")
+    assert requests() == [GH_INDEX, manifest]
+    active(USER, 6, assets)
+    # A malformed origin record can be replaced, but an unsafe location cannot.
+    origin = USER / "index/catalog-source.json"
+    origin.write_bytes(b"{")
+    mcp_index("unchanged")
+    assert requests() == [GH_INDEX]
+    check_source(USER, index, "github")
+    origin.unlink()
+    origin.mkdir()
+    changed = dict(index, title="Different index")
+    serve({GH_INDEX: encode(changed)})
+    call("update", code=1)
+    assert requests() == [GH_INDEX] and origin.is_dir()
+    assert (USER / "index/current.json").read_bytes() == encode(index)
 
 
 def origin_race_case():
@@ -944,30 +725,35 @@ def origin_race_case():
 
 
 def race_case():
-    # Stop between publishing the Index and receiving its ZIP. A later update
-    # must be able to finish, and the late response may not roll the cache back.
+    # A stalled manifest request cannot hold the Index lock or publish after a refresh.
     index, assets = release(2)
     serve(routes(GH_INDEX, index, assets))
-    pause = next(GH_RAW + key for key in assets if key.endswith(ZIP))
-    proc = subprocess.Popen([os.environ["TAF_BIN"], "update"], cwd=ROOT,
-                            env=dict(ENV, PAUSE_URL=pause), stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
+    pause = manifest_url(GH_INDEX, index)
+    proc = subprocess.Popen([os.environ["TAFFISH_MCP_BIN"]], cwd=ROOT, env=dict(ENV, PAUSE_URL=pause),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
+        proc.stdin.write(mcp_payload(True))
+        proc.stdin.flush()
         limit = time.monotonic() + 40
         while not (ROOT / "waiting").exists():
-            assert proc.poll() is None and time.monotonic() < limit, "first update did not reach ZIP"
+            assert proc.poll() is None and time.monotonic() < limit, "first update did not reach catalog.json"
             time.sleep(0.03)
-        assert not (USER / "interface-catalog/current.json").exists()
-        latest, files = release(3)
+        check_source(USER, index, "github")
+        doc = json.loads(CWL.read_bytes())
+        doc["taffish:revision"] += 1
+        latest, files = release(3, document=doc)
         serve(routes(GH_INDEX, latest, files))
         call("update")
         new = active(USER, 3, files)
     finally:
         (ROOT / "release").touch()
         out, err = proc.communicate(timeout=60)
-    assert proc.returncode == 0, (out, err)
+    assert proc.returncode == 0 and not err, (out, err)
+    assert mcp_result(out)["interface_catalog"]["status"] == "superseded", out
+    assert requests() == [GH_INDEX, pause, GH_INDEX, manifest_url(GH_INDEX, latest)]
     assert active(USER, 3, files) == new
-    assert json.loads((USER / "index/current.json").read_bytes()) == latest
+    assert not (new[0].parent / (index["interface_source"]["manifest"]["sha256"] + ".json")).exists()
+    check_source(USER, latest, "github")
 
 
 if __name__ == "__main__":

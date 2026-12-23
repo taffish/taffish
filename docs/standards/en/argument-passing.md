@@ -8,6 +8,26 @@ form according to the next consumer: shell source, a list of arguments, or a
 human-readable display. This is not a new quoting mode or an automatic safety
 guarantee.
 
+## Required Positional Arguments
+
+For a required input and output, reference `::$1::` and `::$2::` directly.
+This example numbers from one. Positions must be contiguous. A script
+using `::$0::` and `::$1::` binds those two positions to the same pair in
+that order. No extra declaration or closing tag is needed.
+
+```taf
+RUN
+<shell>
+cat < "::$1::" > "::$2::"
+```
+
+Given this source as `copy.taf`, `taffish copy.taf "one file" "two files"`
+previews shell text. With MCP use `taffish_compile_source` with this source
+and `args` set to `["one file", "two files"]`. Omit the last argument and
+compilation reports the missing position. A bare `$1` is expanded later by
+the shell. Quotes around the substituted paths preserve ordinary spaces
+but cannot make arbitrary inserted text safe.
+
 ## The Four Paths
 
 | Form | What is inserted into generated shell | Responsibility |
@@ -199,6 +219,39 @@ generates `printf '<%s>\n' 'sample A.fa'`. Running that shell prints
 `<sample A.fa>`; it does not print `DEFAULT`. Merely passing `"sample A.fa"`
 without literal inner quotes loses that boundary during the space join.
 When the first argument starts with `-`, the block body remains in use.
+
+## Quick start
+
+Start with `RUN` and a block header on separate lines. Use `<shell>` for
+plain shell commands and `<taffish>` for inline calls. Omit closing tags.
+A required positional value such as `::$1::` needs no `ARGS` block. Bare
+`$1` belongs to the shell. Declare named options in `ARGS` before `RUN`.
+Use `<(--/-n)name>` with a default on the next line, or `<!(--/-n)name>`
+for a required option without a default. The `!` makes omission an error.
+In either case use `"::name::"` to preserve ordinary spaces.
+
+Place one pinned launcher inside each inline call. Use `::$1::` and `::$2::`
+for the parent's required paths. The following launcher names are placeholders.
+
+```taf
+RUN
+<taffish>
+[[taf: taf-one-v1.0.0-r1 ]] < "::$1::" | [[taf: taf-two-v2.0.0-r1 ]] > "::$2::"
+```
+
+The pipe supplies the second command's stdin unless that command redirects
+it. In `left | right < file > log 2>&1`, `right` reads `file` instead.
+Opening `log` can truncate it. Only `right` sends both streams there.
+Redirections apply left to right. Static compilation cannot prove a run or
+successful data transfer. Check the shell with trusted paths containing
+spaces before relying on the example.
+
+`2>&1 >> log` leaves stderr on the previous stdout. `>> log 2>&1` appends
+both streams. A following `&&` requires success and `||` requires failure.
+
+Preview with `taffish_compile_source`. Send the source and an `args` array
+such as `["first file","last file"]` without a command name. Check the
+generated shell and confirm that omitting a required path fails.
 
 ## Parent And Child Flows
 

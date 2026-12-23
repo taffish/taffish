@@ -1548,6 +1548,108 @@ c"))
     (check-true (every (lambda (s) (eq :null (getf s :pipe-from))) steps))
     (check-equal (getf (aref steps 4) :shell) "partial")))
 
+(deftest test-taffish-flow-stream-duplication ()
+  (let* ((view (%taf-flow-summary
+                "[[taf: taf-a ]] 2>&1 >> log ; [[taf: taf-b ]] >> log 2>&1 ; [[taf: taf-c ]] 2> err 1>&2 2>> next"))
+         (steps (getf view :steps))
+         (a (getf (aref steps 0) :streams))
+         (b (getf (aref steps 1) :streams))
+         (c (getf (aref steps 2) :streams))
+         (log-file '(:kind "file" :path "log" :effect "append")))
+    (check-equal log-file (getf a :stdout))
+    (check-equal '(:kind "inherited" :channel "stdout") (getf a :stderr))
+    (check-equal log-file (getf b :stdout))
+    (check-equal log-file (getf b :stderr))
+    (check-equal '(:kind "file" :path "err" :effect "truncate") (getf c :stdout))
+    (check-equal '(:kind "file" :path "next" :effect "append") (getf c :stderr))))
+
+(deftest test-taffish-flow-stream-pipeline ()
+  (let* ((view (%taf-flow-summary
+                "[[taf: taf-a ]] 2>&1 1> out | [[taf: taf-b ]] 0< 'my input' | [[taf: taf-c ]]"))
+         (steps (getf view :steps))
+         (a (aref steps 0)) (b (aref steps 1)) (c (aref steps 2)))
+    (check-equal :null (getf a :pipe-to))
+    (check-equal :null (getf b :pipe-from))
+    (check-equal 3 (getf b :pipe-to))
+    (check-equal '(:kind "pipe") (getf (getf a :streams) :stderr))
+    (check-equal '(:kind "file" :path "out" :effect "truncate") (getf (getf a :streams) :stdout))
+    (check-equal '(:kind "file" :path "my input" :effect "read") (getf (getf b :streams) :stdin))
+    (check-equal '(:kind "pipe") (getf (getf b :streams) :stdout))
+    (check-equal '(:kind "pipe") (getf (getf c :streams) :stdin))))
+
+(deftest test-taffish-flow-bracket-escapes ()
+  (let* ((view (%taf-flow-summary
+                "[[taf: taf-a 'arg\\[1\\]' ]] < 'in\\[1\\]' > \"log\\[1\\].txt\" 2>&1"))
+         (step (aref (getf view :steps) 0))
+         (streams (getf step :streams)))
+    (check-equal "arg\\[1\\]" (getf (aref (getf step :arguments) 0) :value))
+    (check-equal '("in[1]" "log[1].txt" "1")
+                 (map 'list (lambda (r) (getf r :target)) (getf step :redirects)))
+    (check-equal "in[1]" (getf (getf streams :stdin) :path))
+    (check-equal "log[1].txt" (getf (getf streams :stdout) :path))
+    (check-equal (getf streams :stderr) (getf streams :stdout)))
+  ;; Decoding outside quotes can expose a glob.
+  (let ((view (%taf-flow-summary "[[taf: taf-a ]] > log\\[1\\].txt")))
+    (check-equal :null (getf (aref (getf view :steps) 0) :streams))))
+
+(deftest test-taffish-flow-multiline-context ()
+  (dolist (prefix '("[[taf: taf-a ]] |" "printf a | # input" "[[taf: taf-a ]] | \\"
+                    "printf a |~%# comment~%" "cat <<'END'" "cat <<-END"))
+    (let* ((view (%taf-flow-summary
+                  (format nil "~?~%[[taf: taf-b ]] > ghost~%END~%[[taf: taf-c ]]>real"
+                          prefix nil)))
+           (steps (getf view :steps))
+           (b (aref steps (- (length steps) 2)))
+           (c (aref steps (1- (length steps)))))
+      (check-equal "taf-b" (getf b :command))
+      (check-equal "partial" (getf b :shell))
+      (check-equal :null (getf b :streams))
+      (check-equal 0 (length (getf b :redirects)))
+      (check-equal "real" (getf (getf (getf c :streams) :stdout) :path))))
+  (let* ((source (format nil "echo '<<' # |~%[[taf: taf-a ]] 2>err"))
+         (step (aref (getf (%taf-flow-summary source) :steps) 0)))
+    (check-equal "err" (getf (getf (getf step :streams) :stderr) :path))))
+
+(deftest test-taffish-flow-heredoc-pipeline ()
+  (let* ((source (format nil "cat <<'END' |~%data~%END~%[[taf: taf-b ]] > out~%[[taf: taf-c ]] > real"))
+         (steps (getf (%taf-flow-summary source) :steps))
+         (b (aref steps 0)))
+    (check-equal 2 (length steps))
+    (check-equal "partial" (getf b :shell))
+    (check-equal :null (getf b :streams))
+    (check-equal :null (getf b :pipe-from))
+    (check-equal 0 (length (getf b :redirects)))
+    (check-equal "real" (getf (getf (getf (aref steps 1) :streams) :stdout) :path))))
+
+(deftest test-taffish-flow-heredoc-continuation ()
+  ;; A quoted delimiter disables folding. TAF decodes four backslashes to two.
+  (dolist (sample '(("END" "first \\" t) ("'END'" "first \\" nil) ("\\END" "first \\" nil)
+                    ("END" "first \\\\" t) ("END" "first \\\\\\\\" nil)
+                    ("END" "\\" nil) ("END" "first \\~%\\" t) ("END" "\\~%\\" nil)))
+    (destructuring-bind (delimiter body joined) sample
+      (let* ((source (format nil "cat <<~A~%~?~%END~%[[taf: taf-b ]] > out~%~:[~;END~%~][[taf: taf-c ]] > real"
+                             delimiter body nil joined))
+             (steps (getf (%taf-flow-summary source) :steps))
+             (b (aref steps 0)))
+        (check-equal (if joined "partial" "simple") (getf b :shell))
+        (if joined
+            (progn
+              (check-equal :null (getf b :streams))
+              (check-equal 0 (length (getf b :redirects))))
+            (check-equal "out" (getf (getf (getf b :streams) :stdout) :path)))
+        (check-equal "real" (getf (getf (getf (aref steps 1) :streams) :stdout) :path))))))
+
+(deftest test-taffish-flow-stream-unknown ()
+  (dolist (source '("[[taf: taf-a ]] > \"$OUT\"" "[[taf: taf-a ]] 2>&3"
+                    "[[taf: taf-a ::$1:: ]] > out" "echo [[taf: taf-a ]]"
+                    "[[taf: taf-a ]] > $(path)" "[[taf: taf-a ]]2>log"))
+    (let ((step (aref (getf (%taf-flow-summary source) :steps) 0)))
+      (check-equal "partial" (getf step :shell))
+      (check-equal :null (getf step :streams))))
+  (let ((steps (getf (%taf-flow-summary "[[taf: taf-a ]] |& [[taf: taf-b ]]") :steps)))
+    (check-equal 2 (length steps))
+    (check-true (every (lambda (s) (eq :null (getf s :streams))) steps))))
+
 (deftest test-taffish-flow-unresolved-source ()
   (let* ((view (%taf-flow-summary
                 (format nil "[[taf: taf-::suffix=alias:: ]]~%[[taf: taf-oops~%[[taf: taf-ok ]]")))

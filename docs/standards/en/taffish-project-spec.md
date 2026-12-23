@@ -47,12 +47,13 @@ Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl` for tools a
 | `taf new` | The generated `template` identifies the wrapper and sets `taffish:entryCoverage` to `unknown`. As you check the entries, you can record `partial` or `complete` while the document is still a template. Publication requires `ready`. |
 | `taf check` | Checks project identity and CWL offline. A missing file or valid template passes. For every file, `taffish:profile` must be exactly `help-v1`. Any other string is unsupported, including changes in case or whitespace. |
 | `taf publish` | Requires `taffish:profile` set to `help-v1` and `taffish:status` set to `ready`, including for a dry run. The selected commit must contain the matching description. Declared gaps are allowed. |
-| `taf update` and `taf install` | Update syncs the optional [catalog](hub-index-spec.md#optional-interface-catalog). Installation prefers the bundled file. Only a confirmed absence permits a local lookup for the exact release and source commit. |
+| `taf update` and `taf install` | Update refreshes the Index and optional [Catalog v2 manifest](hub-index-spec.md#optional-interface-catalog). Install checks the release binding and verifies the selected bundled file or single archive. Explicit null offers no description. |
 
-For an installed version, use `taf install APP VERSION --repair`.
-Run `taf update` first if the local catalog needs refreshing.
-Keep the original installation scope. For system installations, add `--system` to both commands.
-To preview the repair, add `--dry-run` to the repair command only.
+To refresh recommendations, run `taf update` first. Keep the original installation scope. For system installations, add `--system` to every command.
+For either operation below, specify the [full installed version ID](hub-index-spec.md#version-id), including the packaging revision (e.g. `1.2.3-r2`). If the ID itself starts with a lowercase `v`, prefix it with another `v` on the command line (e.g. `vv1.2.3-r2`).
+
+- To update only the description, preview with `taf upgrade --interfaces APP VERSION-ID`. Add `--yes` to apply.
+- If the installation also needs repair, preview with `taf install APP VERSION-ID --repair --dry-run`. Remove `--dry-run` to apply.
 
 Use a regular file of 1 to 33,554,432 bytes (32 MiB) in the project's own `docs/` directory. A searchable symlinked `docs/` directory with no description still counts as missing. A dangling link or linked description fails the check.
 
@@ -190,9 +191,10 @@ spaces and tabs. It substitutes all arguments joined by spaces for the block bod
 
 ## `[meta]`
 
-`[meta]` is optional ecosystem metadata for discovery, search, documentation,
-and Hub display. Local project commands do not require it, and missing `[meta]`
-must not make an otherwise valid local project invalid.
+`[meta]` is optional. Hub and other consumers can use it for discovery,
+search and display. Local project commands do not require it. Local
+`taf search` matches fields such as package and command names and versions.
+It does not search `[meta]` fields.
 
 Recommended fields:
 
@@ -200,7 +202,7 @@ Recommended fields:
 | --- | --- | --- |
 | `domain` | string | Broad domain, for example `bioinformatics`. |
 | `category` | string | More specific area, for example `molecular-docking`. |
-| `summary` | string | One-sentence description for humans and index search. |
+| `summary` | string | One-sentence description of the App. |
 | `keywords` | string array | Search keywords and aliases. |
 
 Example:
@@ -353,13 +355,20 @@ Field rules:
 3. Empty arrays are invalid.
 4. Values are usually `latest` or an exact version ID (`<version>-r<release>`). For `taf-demo-vv0.1.0-r1`, write `taf-demo = "v0.1.0-r1"`. Keep the version's own `v`.
 
-Example:
+Check the exact version IDs against the Index you plan to use. For example,
+the following Flow requests both a specific release of Samtools and its default version.
 
 ```toml
 [dependencies]
 taf-fastqc = "0.12.1-r1"
-taf-samtools = ["1.20-r1", "latest"]
+taf-samtools = ["1.23.1-r1", "latest"]
 ```
+
+If the version contains `-v`, declare it before building. For example,
+`taf-demo = "1-v2-r1"` identifies `taf-demo-v1-v2-r1` as a release of `taf-demo`.
+`taf check` and `taf build` use the unique matching declaration. If you also
+declare `taf-demo-v1 = "2-r1"`, both commands report the ambiguity and leave
+`taffish.toml` unchanged. Keep only the intended match.
 
 When building a Flow command, `taf build` synchronizes `[[taf:...]]` references
 with `[dependencies]` in the project's `taffish.toml` before checking the build

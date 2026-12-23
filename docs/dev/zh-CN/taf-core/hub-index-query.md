@@ -17,40 +17,28 @@ index URL 来源优先级：
 1. 显式 `index-url`。
 2. 环境变量 `TAFFISH_INDEX_URL`。
 3. 运行时变量 `*taffish-index-default-url*`。
-4. system config 中的 `index-url`。
-5. `%default-index-url`。
+4. [有效配置](../../../standards/zh-CN/system-config-spec.md#配置合并顺序)中的 `[index].url`。
+5. `%default-index-url` 提供的内置 GitHub 地址。
+
+第 4 步先读系统配置，仅在用户范围内继续读个人配置。两个范围最后都会应用
+`TAFFISH_CONFIG` 指定的文件。后读的文件只有设置了 `[index].url` 才会覆盖前面的地址。
 
 下载使用 `curl`。实际选中的索引 URL 决定走官方 GitHub 还是 Gitee。
 本地索引全程离线，自定义 HTTP(S) 索引不能引导参数库请求。取件位置、镜像和离线规则见[索引规范](../../../standards/zh-CN/hub-index-spec.md)。
 
-CLI 在同一索引写锁内保存来源记录与索引。两者不匹配时暂停采用新资料。批量安装复用已验证的库前也会复查来源。第 7 代检查器核对 `help-v1` 说明是否为空，包括只含 Unicode 空白的情况。第 1 至 6 代收据的摘要历史仍保留。采用对应快照前须完整复核，包括离线查询和回退。只读复核不改写收据。缺少 `nested_bindings_checked` 的收据也须复核。大小与 SHA-256 匹配的 ZIP 仍可复用。
+即使关闭清单同步，`hub-update` 也在同一索引写锁内保存 `index/catalog-source.json`，记录索引摘要、作用域、站点与信任类别。本地镜像还记录索引绝对路径，从索引同级的 `interface-catalog/<commit>/` 取件。自定义 HTTP(S) 来源记为 `unsupported`。来源记录与索引不符时，不能采用新的库资料。
 
 自定义 HTTP(S) 索引沿用用户的 curl 客户端配置，包括镜像要求的 User-Agent。代理可通过 HTTP 203 返回完整索引，正文和大小按 HTTP 200 的相同规则检查。官方 GitHub 和 Gitee 取件使用内置传输配置。
 
 ## interface 参数库
 
-`taf update` 显式传入 `:sync-interface-catalog t`。其他调用方默认只更新索引，包括 MCP 工具 `taffish_update_index`。
-`:verbose` 只控制是否展示进度和摘要。
+`taf update` 向 `hub-update` 传入 `:sync-interface-catalog t`。Core API 和 `taffish_update_index` 默认只更新索引。MCP 的同步选项为 `syncInterfaceCatalog`。
 
-| 模块 | 职责 |
-| --- | --- |
-| `catalog-common` | 提供索引路径、有大小限制的读写、严格 JSON 解码和写锁。 |
-| `catalog-manifest` | 校验固定提交的 URL、文件位置、数量与分片表顺序。 |
-| `catalog-fetch` | 获取整包或分片，核对长度和 SHA-256。 |
-| `catalog-verify` | 逐版对照索引与来源表，核对 ZIP 精确成员集合、审核记录，并复用项目检查器校验 CWL。 |
-| `catalog-cache` | 核对收据、复用已校验对象、切换参数库指针。 |
+索引声明 `interface_source` 时，同步会核验固定提交的 `catalog.json`，并逐项比对索引选中的库资料与清单。匹配的清单可以复用。此步骤不下载逐版 ZIP，也不改动已安装的资料。只有旧字段 `interface_catalog` 时视为未声明。新旧声明不能混用。
 
-首次同步可能需要下载整套参数库，2026 年 12 月的样本约为 20 MB。
-已核对大小和 SHA-256 的相同 ZIP 可以复用。重复同步同一份已批准快照时，重新核对元数据与索引身份，无须逐份重解析 CWL。
-更新过程不改动已安装的 App。
+仅显式启用同步时，返回值增加 `:interface-catalog`，其中 `:status` 为 `:updated`、`:unchanged`、`:not-advertised`、`:failed` 或 `:superseded`。索引更新失败时 CLI 退出码为 1。保存索引后清单同步失败，CLI 发出警告，退出码为 0。
 
-仅显式启用同步时，返回值增加 `:interface-catalog`，其中 `:status` 为 `:not-advertised`、`:updated`、`:unchanged`、`:failed` 或 `:superseded`。
-索引更新失败时 CLI 退出码为 1。保存索引后参数库更新失败，CLI 向 stderr 发出警告，退出码为 0。
-使用新库前应核对实际启用的快照代号。同步失败保留原指针。索引在官方与本地来源之间切换后，新安装与修复须等同类来源的参数库同步成功才能采用其中的描述。已安装的副本仍可使用。
-
-每次激活的快照携带累积摘要表 `history.json`，收据绑定其 SHA-256，`current.json` 指向该收据。表中按官方、本地来源分别保留清单地址及其 SHA-256、每个完整发布身份加描述修订的 CWL 原文 SHA-256。当前 ZIP 缺失仍须核对这些记录，历史摘要受损时停止激活。
-
-升级早于摘要表的开发版缓存时，从当前指针选定的收据和已验证的归档目录建立起始记录。如果旧 ZIP 缺失，可用原快照或经过同一摘要认证的 `catalog.json` 恢复依据。未被指针选定的快照目录不能证明当时完成过激活。
+[安装采用的资料](hub-install-uninstall.md#安装后的参数资料检查)由该版本的 `interface` 字段决定。清单暂时无法取得时，完整的索引声明仍可用于核验指定 ZIP。清单摘要不符、缓存清单损坏或对应条目冲突时，相关选择会被拒绝。解决问题后重新运行 `taf update`，系统不会从旧库中另选修订。
 
 ## index 文件位置
 
@@ -59,10 +47,14 @@ CLI 在同一索引写锁内保存来源记录与索引。两者不匹配时暂�
 ```text
 index/current.json
 index/snapshots/index-<timestamp>.json
+index/catalog-source.json
+interface-catalog/manifests/<sha256>.json
+interface-catalog/objects/<sha256>.zip
+interface-history/<sha256>.json
 ```
 
 `current.json` 是 Hub 查询命令的默认读取对象，快照用于保留历史索引。
-参数库的独立指针与 ZIP 存储位置见 [home 布局](../../../standards/zh-CN/system-home-spec.md)。
+清单与逐版 ZIP 按内容摘要缓存。独立的修订历史在清除 ZIP 缓存后仍生效。发行身份与资料修订号相同时，CWL、审核记录或 ZIP 任一发生变化都会被拒绝。GitHub 和 Gitee 共用官方历史，本地镜像另记。旧快照收据只读，仅提供历史摘要证据。详见 [home 布局](../../../standards/zh-CN/system-home-spec.md)。
 
 ## index schema
 
@@ -85,6 +77,10 @@ schema_version = "taffish.index/v1"
 | artifact name | 扫描 package versions，匹配 artifact 名。 |
 
 解析器先去掉显式版本 ID 的前导 `v`。精确命令名已经固定版本，另传冲突版本会报错。按包名或命令名查询时，显式版本 ID 优先。未指定时，命令名查询先看 `commands[query].version`，再回退到所属包的 `packages[name].latest`。包名查询直接使用后者。未指定版本又无可用默认值时报 `package-no-latest`，选定版本不在 `versions` 中时报 `package-version-missing`。
+
+CLI 传入两个位置参数时，`%hub-index-targets` 会检查第二个参数是上游版本还是独立目标。按 `version` 原文匹配时保留前导 `v`，选择整数 `release` 最大的包装，包括预发布。两种解释都成立时需用户消歧。传入完整 ID 时，[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)会去掉一个前导小写 `v`。要选中 `v0.1.0-r1`，请传 `vv0.1.0-r1`。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
+
+`taf info --json` 对一个解析后的目标返回记录对象，对批量目标返回数组。若记录省略 `version_id`，输出会用选定的索引键补上此字段，索引本身保持不变。字段值与索引键冲突时报错。
 
 ## version 排序
 

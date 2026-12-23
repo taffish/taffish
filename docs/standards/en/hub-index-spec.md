@@ -32,27 +32,20 @@ Before replacing the current index, `taf update` requires a single UTF-8 JSON do
 | `schema_version` | string | yes | Must be `taffish.index/v1`. |
 | `packages` | object | yes | Mapping from package name to package entry. |
 | `commands` | object | yes | Mapping from command name to command entry. |
-| `interface_catalog` | object | no | `manifest_url` selects one approved interface catalog snapshot. |
+| `interface_source` | object | optional | Pinned Catalog v2 source shared by the releases in this Index. |
 
 Extra top-level fields may be added, but consumers must not depend on unspecified fields.
 
 ## Optional Interface Catalog
 
-`interface_catalog.manifest_url` must be a string in this exact form.
+The top-level `interface_source` pins repository `https://github.com/taffish/interface-catalog`, `schema_version: 2`, `profile: "help-v1"`, a full `commit` and a `manifest` with `path: "catalog.json"`, `bytes` and `sha256`. The manifest limit is 16 MiB. Only this Index selects releases. The old bulk `interface_catalog` pointer no longer supplies new descriptions.
 
-```text
-https://raw.githubusercontent.com/taffish/interface-catalog/<commit>/releases/<YYYY-MM-DD.N>/snapshot.json
-```
+In `packages[app].versions[version_id].interface`, `revision` is independent of the packaging release.
 
-`<commit>` is a 40-character lowercase hexadecimal Git ID. The date must be valid and `N` a positive integer without leading zeros. Branches, tags, alternate hosts, query strings and fragments are invalid. The index selects the snapshot. Trust in online content relies on the selected official site and HTTPS. There is no independent manifest signature in this field.
+- For `source: "bundled"`, verify `docs/interface.cwl` against the App commit and raw length and digest.
+- For `source: "catalog"`, `path` must include at least two category directories between `entries/` and the App name, as in `entries/bio/tools/<app>/<version-id>/rev-N/interface.zip`. A single category fails Catalog validation with `location` even if the Index update succeeds. The outer length and digest refer to the ZIP. Verify `interface.cwl` and `review.json` separately against `members`. Match the manifest by repository, App, version ID, command, App commit and revision. A revision cannot be repacked in place.
 
-For `locations_version: 1`, read the ZIP and App source anchors from the commit and path declared by each asset's `source`. Both share a commit and release directory, which may belong to an earlier snapshot. A parts table may use its own commit in that directory. Only a legacy manifest without `locations_version` uses files next to the manifest at its commit.
-
-Each catalog entry must match an independent source anchor and `packages[app].versions[version_id]` by repository, App name, full packaging version including `-rN`, command and source commit. The description revision is separate from the packaging release. The catalog may cover a subset of the index. An inconsistent entry prevents activation of the entire snapshot.
-
-The catalog entry, approved review and original CWL must each declare [`help-v1`](taffish-project-spec.md#app-parameter-description) and agree on the description revision. The CWL must pass the `ready` checks. One unsupported entry prevents activation of the entire snapshot. This does not undo a successful Index update. A previous snapshot must still pass verification for that source. For the same source, identity and revision, a different digest is a conflict even after a validator change.
-
-An approved `review.json` may omit the top-level `manifest_sha256`. If present, it must exactly match the SHA-256 of the frozen `help-v1/SHA256SUMS` file, `ca3d5ffbc1e2a2ccdcfd03d680db16db937c0cfe334620d042154fccbd1cfa2b`. A different value or type prevents activation of the entire catalog. In a cache or installation receipt, `manifest_sha256` identifies the snapshot manifest instead.
+`null` means unavailable in this snapshot. `{"status":"unknown"}` means unconfirmed and `{"status":"conflict"}` signals conflicting evidence. For a missing key in a legacy record, check only the bundled source. Missing, unsupported or damaged descriptions never change the selected software or revoke a verified installation.
 
 ## Package Entry
 
@@ -100,7 +93,7 @@ The current version id form is:
 <version>-r<release>
 ```
 
-Index keys, exact dependency IDs and Flow slot targets preserve every character of the version ID. Only a user-supplied version selector drops one leading lowercase `v`.
+Index keys, exact dependency IDs and Flow slot targets preserve every character of the version ID. An explicit full ID supplied by the user drops one leading lowercase `v` as a tag prefix. An upstream version supplied without a packaging release keeps its leading `v`.
 
 | Exact version ID | CLI or MCP version selector | Artifact suffix |
 | --- | --- | --- |
@@ -111,16 +104,14 @@ Local ordering compares numeric components as integers, then prerelease identifi
 
 ## Version Record
 
-A version record represents a concrete release.
-
-Core fields:
+A version record identifies a specific release. For software selection, older records may omit `name` and `version_id` or use a decimal string for `release`. When present, these fields must agree with the package and version keys.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | recommended | Package name. |
 | `kind` | string | recommended | `tool` or `flow`. |
-| `version` | string | required for install | Package version. |
-| `release` | integer/string | required for install | Release number. |
+| `version` | string | required for install | Literal upstream version. |
+| `release` | integer/string | required for install | Positive packaging release number, as an integer or a decimal string. |
 | `version_id` | string | recommended | `<version>-r<release>`. |
 | `tag` | string | optional | Git tag; defaults to `v<version-id>`. |
 | `license` | string | recommended | License id. |
@@ -135,11 +126,15 @@ Core fields:
 | `smoke` | object | optional | Declared smoke checks and index-side smoke result. |
 | `source` | object | recommended for install | Source clone/copy information. |
 | `dependencies` | object or null | optional | Dependent apps. |
+| `interface` | object or null | optional | [Description for this release](#optional-interface-catalog). |
+
+For an explicit `interface` field, the version record must include `name` and `version_id` matching the package and version keys. For `interface.source = "catalog"`, the record’s `repository_url`, `command.name` and `source.commit` must also match the manifest. If supplied, `release` must be the positive JSON integer in the version ID. For `0.1.0-r1`, use `1`. The string `"1"` passes software selection but fails Catalog validation.
 
 ## `meta`
 
 `meta` records discovery metadata from `[meta]` in `taffish.toml`. It is meant
 for search, categorization, and display. Consumers should treat it as optional.
+Local `taf search` does not match these fields.
 
 Recommended fields:
 
@@ -307,13 +302,13 @@ Values may be:
 
 `null`, `"latest"` and `"*"` request the target’s default. The installer also accepts `""` for this purpose. If the target has no default, specify its exact version ID.
 
-Example:
+Check the example version IDs against the selected Index before using them.
 
 ```json
 {
   "dependencies": {
     "taf-fastqc": "0.12.1-r1",
-    "taf-samtools": ["1.20-r1", "latest"]
+    "taf-samtools": ["1.23.1-r1", "latest"]
   }
 }
 ```
@@ -334,7 +329,23 @@ Exact artifact names have the form:
 <command.name>-v<version>-r<release>
 ```
 
-For `taf info` and ordinary indexed `taf install`, an explicit version ID takes precedence over the command or package default. An exact artifact name already fixes the version. A conflicting ID is an error.
+For `taf info` and ordinary indexed `taf install`, including `--dry-run`, the selector determines which record to use.
+
+| Example | Selection |
+| --- | --- |
+| `taf install gget` | Use the package’s `latest`. A command name uses its command default first. |
+| `taf info gget 0.30.8` | Match the record’s `version` exactly and choose the greatest numeric `release` among all matches. With r1 and r2 listed, this selects `0.30.8-r2`. |
+| `taf install gget 0.30.8-r1` | Require that full version ID. The exact artifact `taf-gget-v0.30.8-r1` selects the same record. A conflicting ID is an error. |
+
+An explicit upstream version can select any indexed release, including a prerelease, even when `latest` is lower, refers to another upstream version or is `null`. Compare packaging numbers as integers (`r10` beats `r2`). Keep case and spelling, including `18`, `1.50B` and a leading `v`. A missing match fails without falling back to the default. The availability of an interface has no effect on this choice.
+
+Full ID syntax takes precedence. For example, `1-r2` always requests that ID, even if the only entry is `1-r2-r1`. To request that entry, use its full ID or exact artifact name. If a second argument names both an upstream version and an independent target, split the requests or use an exact artifact. Two unambiguous targets such as `gget kraken2` still form a batch.
+
+In a two-word selection, a full ID such as `stable-r1` or `1-v2-r1` selects a version of the first App even if another App has that name. Address the other App separately or use two exact artifact names for a batch. This also applies to local queries, repairs and removals.
+
+An ID such as `taf-kit-v1-r1` also looks like a versioned command. If it resolves to an actual artifact, the CLI treats the two words as separate targets. If both that artifact and the first App’s exact ID exist, the CLI stops before making changes. Use `demo vtaf-kit-v1-r1` to select that ID for `demo`, or request the two targets separately.
+
+The upstream shorthand is limited to these two CLI operations. Use a full ID when pinning a dependency or specifying a version for repair, removal, local lookup or MCP.
 
 If the package has no default, `taf info demo` and `taf install demo` cannot select a version. To inspect and preview an indexed release, use `taf info demo 0.1.0-r1` and `taf install --dry-run demo 0.1.0-r1`. After installation, the unversioned launcher follows the highest installed version of that command in the same scope and bin directory. Use `taf-demo-v0.1.0-r1` to run this exact release.
 
@@ -353,17 +364,6 @@ The CLI saves an index snapshot and atomically replaces the current index.
 <home>/index/snapshots/index-<timestamp>.json
 ```
 
-Select a source with `taf update --url <INDEX-URL>` or `TAFFISH_INDEX_URL`. Catalog downloads depend on the effective index source.
+Select a source with `taf update --url <INDEX-URL>` or `TAFFISH_INDEX_URL`. GitHub and Gitee each serve the manifest and on-demand archives at the same commit and paths. Gitee never switches sites automatically. A local path or `file://` reads only `interface-catalog/<commit>/<path>` beside the Index. Other HTTP(S) URLs authorize the Index download alone.
 
-| Index source | Catalog source |
-| --- | --- |
-| Official GitHub | GitHub manifest, anchors and complete ZIP. |
-| Official Gitee | Gitee from the manifest onward. Use verified parts when declared, otherwise the complete ZIP. No automatic switch to GitHub. |
-| Local path or `file://` | Local files only, under `interface-catalog/<commit>/<path>` beside the index. Prefer the ZIP, then declared parts if the ZIP is absent. |
-| Other HTTP(S) URL | Index only. A catalog pointer produces a warning and no additional request. |
-
-An index failure exits with code 1 and leaves the previous index active. After a successful index update, the CLI exits with code 0 even if the optional catalog cannot be updated. It warns on stderr and leaves the previous catalog pointer untouched. An absent `interface_catalog` skips this step silently. See the [home layout](system-home-spec.md) for the two independent caches.
-
-Before adopting a cached description, the client checks the source recorded for the current Index. GitHub and Gitee share the official source class. Local files form a separate class. Other web sources cannot authorize adoption. If switching sources fails, the previous catalog remains on disk and already installed copies stay usable. Refresh the chosen source successfully before adopting from it. The client checks each CWL entry against a 32 MiB limit before decompression.
-
-Within each source class, an accepted manifest URL keeps its first verified SHA-256. An exact release identity and description revision likewise retain the original CWL digest across later snapshots. Returning to an earlier revision with identical bytes is allowed. A conflict leaves the current catalog pointer in place. A missing archive can be fetched again under the same pins.
+An Index failure exits 1 and retains the prior Index. The writer records scope, original Index digest, site and any local mirror location under the same lock. Refresh if this evidence is missing or mismatched. The CLI also checks and caches the small manifest, without fetching archives. Lisp and MCP default to updating the Index and origin only. Optional sync failure warns on stderr and the CLI still exits 0 after a successful Index update. A complete binding permits on-demand retrieval if the manifest is unreachable. Known contradictions block the affected candidate. Updating never scans or changes installed Apps. See the [home layout](system-home-spec.md).

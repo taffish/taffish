@@ -205,6 +205,8 @@ taf-fastqc-v0.12.1-r1 -- --version
 
 FastQC prints `FastQC v0.12.1`. The first `--` passes the following option through to FastQC. To see the TAFFISH package version and revision instead, run `taf-fastqc-v0.12.1-r1 --version`. You can now use the command at the top of this page on your own data.
 
+Run `taf info fastqc 0.12.1` to see the highest packaging revision in the local index for that exact upstream version. The same rule applies to prereleases. Before installing, you can preview the selection with `taf install --dry-run fastqc 0.12.1`. Omit the version for the package default, or use the [full version selector](docs/standards/en/hub-index-spec.md#version-id) shown above to pin a specific revision.
+
 <a name="upgrade-or-remove-taffish"></a>
 
 ## Updates and upgrades
@@ -213,11 +215,11 @@ FastQC prints `FastQC v0.12.1`. The first `--` passes the following option throu
 | --- | --- |
 | TAFFISH itself (`taf`, `taffish`, `taffish-mcp`) | Follow the [upgrade guide](install/README.md#upgrade-and-removal) to pause history writes and check personal app launchers. Then run the new installer with the original scope (`--user` or `--system`) and paths. For an offline upgrade, use `--local` with the new release's signed platform package. |
 | Bundled Skill | Run the core installer with the original scope and paths. To update the Skill without creating new links, repeat `--skill-links none` on each upgrade with standard paths. Custom paths default to `none`. [Skill options](install/README.md#agent-skill) |
-| Local Hub index | Run `taf update` to refresh available apps and versions. When the index advertises an interface catalog, TAFFISH also tries to sync it. If the sync fails, only a snapshot that still passes verification can be used. Installed apps stay unchanged. |
-| App parameter descriptions | TAFFISH accepts only `help-v1`. New installs prefer a valid bundled `interface.cwl` and consult the local catalog for an exact match only when the file is absent. Apps can run without it. For an installed version, run `taf install APP VERSION --repair --dry-run` after `taf update`. Omit `--dry-run` to apply. Healthy apps keep their existing build. |
+| Local Hub index | Run `taf update` to refresh available apps and versions. If the index advertises a catalog, TAFFISH also checks its manifest. This leaves installed apps unchanged. |
+| App parameter descriptions | New installs follow the exact version’s index recommendation and may download one verified `help-v1` description per version. Apps can run without one. After `taf update`, preview [description updates](docs/dev/en/taf-core/hub-maintenance.md#updating-only-installed-descriptions) with `taf upgrade --interfaces APP VERSION-ID` or `taf upgrade --interfaces --all-installed`. Add `--yes` to apply without rebuilding apps. |
 | Installed Hub apps | After refreshing the index, run `taf upgrade` to preview available upgrades. Run `taf upgrade --yes` to apply the plan. |
 
-To preview repairs for every installed version, run `taf install --all-installed --repair`. Add `--yes` to apply the plan.
+If the software itself needs repair, run `taf install --all-installed --repair` to preview repairs for every installed version. Add `--yes` to apply the plan, which may rebuild apps.
 
 These Hub commands default to user scope. For system-installed apps, add `--system` to `taf update` and to both previews and actual runs of `taf install … --repair` and `taf upgrade`.
 

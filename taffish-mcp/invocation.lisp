@@ -27,6 +27,7 @@
             (cons "appRef" (%schema-string "For kind=app copy appRef from taffish_get_app_interface."))
             (cons "scope" (%schema-string "App only. Match installed scope, user (default) or system."))
             (cons "interfaceSha256" (%schema-string "Copy the exact App interfaceSha256. Never invent a digest."))
+            (cons "provenanceSha256" (%schema-string "App only. Copy the installed provenanceSha256 to pin the source and review as well."))
             (cons "entry" (%schema-string "App entry ID from entries[].id."))
             (cons "scenario" (%schema-string "App use from scenarios[].key."))
             (cons "values" (%json-object (cons "type" "object")
@@ -161,8 +162,20 @@
           (taf.core:interface-default-lexemes process))
     ctx))
 
+(defun %app-plan-evidence (response view)
+  (setf (gethash "appRef" response) (getf view :artifact)
+        (gethash "scope" response) (string-downcase (getf view :scope))
+        (gethash "source" response) (getf view :source)
+        (gethash "revision" response) (getf view :revision)
+        (gethash "review" response) (getf view :review)
+        (gethash "reviewSha256" response) (or (getf view :review-sha256) :null)
+        (gethash "provenanceSha256" response) (getf view :provenance-sha256)
+        (gethash "interfaceSha256" response) (getf view :sha256))
+  response)
+
 (defun %prepare-app (args limits)
-  (%invocation-fields args '("kind" "appRef" "scope" "interfaceSha256" "entry" "scenario" "values" "context" "resources"))
+  (%invocation-fields args '("kind" "appRef" "scope" "interfaceSha256" "provenanceSha256"
+                             "entry" "scenario" "values" "context" "resources"))
   (unless (and (member (gethash "scope" args "user") '("user" "system") :test #'equal)
                (gethash "appRef" args) (gethash "interfaceSha256" args))
     (error "Copy appRef, scope and interfaceSha256 from taffish_get_app_interface. Stop if the description is unavailable."))
@@ -174,6 +187,9 @@
     (unless (and (equal ref (getf view :artifact))
                  (equal (getf view :sha256) (gethash "interfaceSha256" args)))
       (error "App identity or interface changed. Query the installed version again."))
+    (when (and (gethash "provenanceSha256" args)
+               (not (equal (gethash "provenanceSha256" args) (getf view :provenance-sha256))))
+      (error "App provenance changed. Query the installed version and re-plan."))
     (let* ((doc (%interface-document view))
            (values (gethash "values" args (%json-object)))
            (process (%interface-selection (gethash "$graph" doc (vector doc)) args))
@@ -184,10 +200,9 @@
                      (gethash "scenario" args) values (%app-preview-context args values process)))
            (argv (getf binding :argv)))
       (unless (equal (getf binding :status) "ready")
-        (let ((response (%mcp-json-value binding)))
+        (let ((response (%app-plan-evidence (%mcp-json-value binding) view)))
           (setf (gethash "executed" response) nil
-                (gethash "executionEligible" response) nil
-                (gethash "interfaceSha256" response) (getf view :sha256))
+                (gethash "executionEligible" response) nil)
           (when (and (equal (gethash "status" response) "unsupported")
                      (equal (%json-get (gethash "assessment" response) "scope") "custom"))
             (setf (gethash "notice" response)
@@ -197,11 +212,11 @@
         (error "The description names a different command."))
       (let* ((params (coerce (subseq argv 1) 'list))
              (pinned (cons ref params))
-             (summary (%json-object (cons "binding" (%mcp-json-value binding))
-                                    (cons "argv" (coerce pinned 'vector))
-                                    (cons "appRef" ref)
-                                    (cons "interfaceSha256" (getf view :sha256))
-                                    (cons "notice" "Binding ready only. Review effects and outputs. Only executionEligible=true allows requesting independent approval. Nothing ran.")))
+             (summary (%app-plan-evidence
+                       (%json-object (cons "binding" (%mcp-json-value binding))
+                                     (cons "argv" (coerce pinned 'vector))
+                                     (cons "notice" "Binding ready only. Review effects and outputs. Only executionEligible=true allows requesting independent approval. Nothing ran."))
+                       view))
              (compiled
                (handler-case
                    (progn
@@ -224,6 +239,9 @@
                        :scope (gethash "scope" args "user")
                        :entry entry :scenario (gethash "scenario" args :null)
                        :revision (getf view :revision) :interface-sha256 (getf view :sha256)
+                       :source (getf view :source) :review (getf view :review)
+                       :review-sha256 (or (getf view :review-sha256) :null)
+                       :install-root (getf view :install-root)
                        :provenance-sha256 (getf view :provenance-sha256)
                        :launcher-sha256 (han.digest:sha256-file (getf view :launcher))
                        :wrapper-sha256 (han.digest:sha256-file (getf view :command-file))
@@ -300,7 +318,7 @@
                               (cons "outputPolicy" "new_private_results")
                               (cons "authorizationRequired" t))))
       (dolist (name '("kind" "file" "compiler" "app_ref" "scope" "version" "entry" "scenario"
-                      "commit" "revision" "interface_sha256" "provenance_sha256" "argv"
+                      "commit" "revision" "source" "review" "review_sha256" "interface_sha256" "provenance_sha256" "argv"
                       "source_sha256" "program_sha256" "manifest_sha256" "outputs" "stdin" "image"))
         (when (nth-value 1 (gethash name plan)) (setf (gethash name copy) (gethash name plan))))
       (setf *mcp-plans*
@@ -355,8 +373,7 @@
     (unless (equal id (gethash "requestKey" args))
       (error "Request key does not belong to this plan."))
     (let ((prior (%runner-rpc "existing" :key id)))
-      (when (and prior (or (eq intent :review)
-                           (not (equal "awaiting_approval" (gethash "executionStatus" prior)))))
+      (when (and prior (not (equal "awaiting_approval" (gethash "executionStatus" prior))))
         (return-from %call-run-plan (%action-result prior)))
       (when (and (eq intent :start) (not prior))
         (error "No pending review. Request independent review first.")))

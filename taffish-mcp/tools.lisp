@@ -67,6 +67,17 @@
       (han.json:set-json schema "required" (coerce required 'vector)))
     schema))
 
+(defun %history-schema ()
+  (let ((schema (%schema-object
+                 (cons "scope" (%json-object (cons "type" "string") (cons "enum" #("user"))))
+                 (cons "last" (%schema-integer "Number of latest events."))
+                 (cons "id" (%schema-string "Filter by history id."))
+                 (cons "pathOnly" (%schema-boolean "Return only the history file path.")))))
+    (when (%mcp-management-p)
+      (setf (gethash "userHome" (%json-get schema "properties"))
+            (%schema-string "Override the user home containing logs/history.jsonl.")))
+    schema))
+
 (defun %tool-annotations (name)
   (let* ((effect (%mcp-tool-effect name))
          (read-p (case effect ((:read :probe :inspect-run) t))))
@@ -119,7 +130,7 @@
                                            (%schema-boolean "Read local MCP file and scope-specific installer receipt digests. Default false.")))))
           (%tool "taffish_get_help"
                  "Get TAFFISH MCP Help"
-                 "Offline TAFFISH reference. Use topic=reference for syntax. For a specific installed App use taffish_get_app_interface."
+                 "Write or fix .taf scripts and Flows with topic=flow, section=Quick start. For details use arguments, language or project-spec. Use reference for headings. No installation needed for syntax."
                  (%tool-schema
                   :properties (list (cons "topic" (%schema-string "Topic: reference, language, arguments, flow, project-spec, shell, containers, mcp, tools, compiler, hub, app, project or safety."))
                                     (cons "section" (%schema-string "Reference heading substring."))
@@ -127,7 +138,7 @@
                                     (cons "limit" (%schema-integer "Reference page length, 1..8192.")))))
           (%tool "taffish_validate_source"
                  "Validate TAF Source"
-                 "Validate a TAF source string by parsing, binding, and compiling it. Read-only; does not execute shell code."
+                 "Check draft TAF with sample args. Inspect structuredContent.ok and error even when isError is false. No execution."
                  (%tool-schema
                   :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
                                     (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
@@ -135,7 +146,7 @@
                   :required '("source")))
           (%tool "taffish_compile_source"
                  "Compile TAF Source"
-                 "Compile a TAF source string into shell code. Read-only; does not execute shell code."
+                 "Check a draft before returning TAF. Pass source and sample args, inspect shell or error.hint, correct the cause and recheck. No execution or App installation required for inline calls."
                  (%tool-schema
                   :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
                                     (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
@@ -143,7 +154,7 @@
                   :required '("source")))
           (%tool "taffish_summarize_source"
                  "Summarize TAF Source"
-                 "Inspect inline TAF steps, argument sources and redirects. Use step for child help. Static observations only. No execution."
+                 "Read TAF text for inline steps, arguments, final static streams and ordered redirects. Select step only for child help. No execution."
                  (%tool-schema
                   :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
                                     (cons "step" (%schema-integer "One-based source occurrence. Optional."))
@@ -153,7 +164,7 @@
                   :required '("source")))
           (%tool "taffish_validate_file"
                  "Validate TAF File"
-                 "Validate a local .taf file by parsing, binding, and compiling it. Read-only; does not execute shell code."
+                 "Check a .taf file with sample args. Inspect structuredContent.ok and error even when isError is false. No execution."
                  (%tool-schema
                   :properties (list (cons "path" (%schema-string "Path to a local .taf file."))
                                     (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
@@ -169,7 +180,7 @@
                   :required '("path")))
           (%tool "taffish_summarize_file"
                  "Summarize TAF File"
-                 "Read static TAF steps, parameter sources and shell connections. Select a step for offline local child help. No execution."
+                 "Read a .taf file for static steps, argument sources, streams and redirects. Omit step unless looking up an installed child. No execution."
                  (%tool-schema
                   :properties (list (cons "path" (%schema-string "TAF file."))
                                     (cons "step" (%schema-integer "One-based source occurrence. Optional."))
@@ -194,10 +205,10 @@
                  (%tool-schema))
           (%tool "taffish_update_index"
                  "Update TAFFISH Index"
-                 "Download and update the local TAFFISH index. Writes index files under TAFFISH home."
+                 "With authorization, fetch and store the local App Index and origin. Optional Catalog v2 sync caches only catalog.json. No interface ZIP download, activation or repair."
                  (%tool-schema
                   :properties (list (cons "url" (%schema-string "Override index URL."))
-                                    (cons "syncInterfaceCatalog" (%schema-boolean "Also sync the approved interface catalog. Default false.")))))
+                                    (cons "syncInterfaceCatalog" (%schema-boolean "Also verify and cache the small Catalog v2 manifest. Default false. Both modes record the Index origin. No App archives are fetched or activated.")))))
           (%tool "taffish_search_apps"
                  "Search TAFFISH Apps"
                  "Search apps from the local TAFFISH index."
@@ -207,7 +218,7 @@
                   :required '("query")))
           (%tool "taffish_get_app_info"
                  "Get TAFFISH App Info"
-                 "Resolve an app, command, or artifact from the local index and return its version record."
+                 "Read one local Index record. record.interface is the recommendation for this release. For the installed generation use taffish_locate_app or taffish_get_app_interface."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
                                     (cons "version" (%schema-app-version)))
@@ -255,20 +266,20 @@
                                     (cons "limit" (%schema-integer "Maximum result count.")))))
           (%tool "taffish_check_outdated"
                  "Check Outdated TAFFISH Apps"
-                 "Compare local installs with the local index and return an upgrade plan. Read-only."
+                 "Compare software in items and each installed release in interfaces. Check active, recommended, cached and requires_fetch separately. Read-only."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "Optional single app or command."))
                                     (cons "targets" (%schema-string-array "Optional apps or commands."))
                                     (cons "kind" (%schema-string "Filter: tool, flow, or all. Default all.")))))
           (%tool "taffish_plan_install_all"
                  "Plan Install All TAFFISH Apps"
-                 "Plan installation of all indexed apps selected by kind. Dry-run only; does not write files."
+                 "Preview software and items[].interface for selected new installations. Check needs_fetch_p for a pending Catalog ZIP. No downloads or writes."
                  (%tool-schema
                   :properties (list (cons "kind" (%schema-string "Filter: tool, flow, or all. Default all."))
                                     (cons "pruneOld" (%schema-boolean "Request safe pruning after install. Requires a valid installed index latest; protects private/newer versions. Dry-run never deletes.")))))
           (%tool "taffish_plan_upgrade"
                  "Plan TAFFISH Upgrade"
-                 "Plan installing newer indexed versions for local apps. Dry-run only; does not install."
+                 "Preview software upgrades and their interface selections. interfaces lists existing releases separately. No downloads, activation or installation."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "Optional single app or command."))
                                     (cons "targets" (%schema-string-array "Optional apps or commands."))
@@ -283,21 +294,18 @@
                                     (cons "kind" (%schema-string "Filter: tool, flow, or all. Default all.")))))
           (%tool "taffish_locate_app"
                  "Locate TAFFISH App"
-                 "Show local install paths and metadata for an installed app or command."
+                 "Show installed paths and the active interface, including provenance_sha256. Works offline without an Index or download cache. Specify an exact installed release."
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
                                     (cons "version" (%schema-app-version)))
                   :required '("target")))
           (%tool "taffish_list_history"
                  "List TAFFISH History"
-                 "Read local TAFFISH run history. Does not clear history."
-                 (%tool-schema
-                  :properties (list (cons "last" (%schema-integer "Number of latest events."))
-                                    (cons "id" (%schema-string "Filter by history id."))
-                                    (cons "pathOnly" (%schema-boolean "Return only the history file path.")))))
+                 "Read the user's private history, including runs of system-installed Apps. There is no system log or installation-scope filter. Does not clear history."
+                 (%history-schema))
           (%tool "taffish_plan_install"
                  "Preview TAFFISH App Installation"
-                 "Plan specific apps or commands from the local index. No downloads or writes. Review scope, paths, dependencies and replacement risk."
+                 "Plan specific apps from the local Index. Review scope, dependencies, replacement risk and results[].interface. needs_fetch_p indicates a pending Catalog ZIP. No downloads or writes."
                  (%package-schema t t))
           (%tool "taffish_plan_uninstall"
                  "Preview TAFFISH App Removal"
@@ -305,7 +313,7 @@
                  (%package-schema nil t))
           (%tool "taffish_install_app"
                  "Install TAFFISH App"
-                 "Defaults to dryRun=true. With authorization, dryRun=false downloads and installs apps and dependencies. Force may replace files. Prefer taffish_plan_install for previews."
+                 "Defaults to dryRun=true. With authorization, dryRun=false may fetch apps, dependencies and selected interface ZIPs, write caches and activate verified descriptions. Force may replace files. Prefer taffish_plan_install for previews."
                  (%package-schema t nil))
           (%tool "taffish_uninstall_app"
                  "Uninstall TAFFISH App"
@@ -332,7 +340,7 @@
                   :properties (list (cons "startDir" (%schema-string "Directory inside the project.")))))
           (%tool "taffish_inspect_project"
                  "Inspect TAFFISH Project"
-                 "Inspect the current TAFFISH app project: manifest, main.taf summary, docs/help.md, release.md, local artifacts, smoke, and trust metadata. Read-only."
+                 "Inspect the manifest, entry summary, docs/help.md, release.md, artifacts, smoke and trust metadata. Check project.ok before treating paths.main_file as the declared entry. Read-only."
                  (%tool-schema
                   :properties (list (cons "startDir" (%schema-string "Directory inside the project."))
                                     (cons "includeHelp" (%schema-boolean "Include docs/help.md text. Default true."))
@@ -633,8 +641,9 @@
                  :system-home (%json-string arguments "systemHome")
                  :kind (%mcp-kind arguments)
                  :verbose nil)))
+    (setf (getf result :interfaces) (taf.core::%hub-diagnostic-json-value (getf result :interfaces)))
     (%tool-success
-     (format nil "Found ~A outdated TAFFISH app(s)."
+     (format nil "Found ~A software update(s). Check interfaces separately for every installed release."
              (getf (getf result :summary) :outdated))
      (append (list :ok t) result))))
 
@@ -664,6 +673,7 @@
                  :yes-p nil
                  :prune-old-p (%json-bool arguments "pruneOld" nil)
                  :verbose nil)))
+    (setf (getf result :interfaces) (taf.core::%hub-diagnostic-json-value (getf result :interfaces)))
     (%tool-success
      (format nil "Planned upgrade for ~A TAFFISH app(s)."
              (getf (getf result :summary) :installable))
@@ -691,16 +701,22 @@
                                     :user-home (%json-string arguments "userHome")
                                     :system-home (%json-string arguments "systemHome")
                                     :verbose nil)))
+    (setf (getf result :interface)
+          (taf.core::%hub-diagnostic-json-value
+           (taf.core::%hub-active-interface result (getf result :scope))))
     (%tool-success (format nil "Located TAFFISH target ~A."
                            (getf result :query))
                    result)))
 
 (defun %call-history-list (arguments)
+  (unless (and (equal (%json-get arguments "scope" "user") "user")
+               (not (nth-value 1 (gethash "systemHome" arguments))))
+    (error "History is user-only. No system history is available. Omit systemHome and use scope=user only with permission to read personal history."))
   (let ((result (taf.core:system-history :last (%json-int arguments "last" 20)
                                          :id (%json-string arguments "id")
                                          :path-p (%json-bool arguments "pathOnly" nil)
                                          :clear-p nil
-                                         :user-home (%json-string arguments "userHome")
+                                         :user-home (%home-override arguments "userHome")
                                          :verbose nil)))
     (%tool-success (format nil "Read ~A TAFFISH history event(s)."
                            (or (getf result :count) 0))
@@ -912,4 +928,8 @@
           ((string= name "taffish_build_project") (%call-build-project args))
           (t (%tool-error (format nil "Unknown TAFFISH MCP tool: ~A" name))))
       (error (c)
-        (%business-error-result c)))))
+        (if (member name '("taffish_compile_source" "taffish_compile_file"
+                           "taffish_summarize_source" "taffish_summarize_file")
+                    :test #'equal)
+            (%compiler-business-error c)
+            (%business-error-result c))))))

@@ -65,6 +65,8 @@ taf-core
   hub/catalog-verify
   hub/catalog-fetch
   hub/catalog-cache
+  hub/catalog-history
+  hub/catalog-object
   hub/update
   hub/search
   hub/install-interface-store
@@ -76,7 +78,9 @@ taf-core
   hub/diagnostics
   hub/repair
   hub/upgrade
+  hub/interface-upgrade
   hub/installed-view
+  hub/interface-status
   hub/flow-help
   hub/invocation
   system/home
@@ -134,8 +138,9 @@ MCP 在编译时内嵌上方五份英文规范。源码构建时保留这些输�
 
 `taffish.dev.asd` 保持生产模块的加载顺序，在相应模块中加入测试。`taffish-mcp` 的专项测试包括 `reference-test`、`interface-test`、`invocation-test` 和 `runner-test`。正式二进制不含测试定义。
 
-Hub 测试还包括 `catalog-verify-test`、`catalog-fetch-test`、`catalog-test`、
-`install-interface-store-test` 和 `install-interface-test`。
+Hub 测试还包括 `catalog-manifest-test`、`catalog-verify-test`、`catalog-fetch-test`、
+`catalog-test`、`catalog-history-test`、`install-interface-store-test`、
+`install-interface-test`、`interface-upgrade-test` 和 `interface-status-test`。
 生产系统先加载项目的 interface 检查器，再加载 Hub，让 `taf check`、参数库校验和安装后检查共用同一套 CWL 规则。
 
 共享的 `display` 和 `progress` helper 也有仅开发系统加载的测试文件。

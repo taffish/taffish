@@ -90,6 +90,8 @@
        (:file "catalog-verify")
        (:file "catalog-fetch")
        (:file "catalog-cache")
+       (:file "catalog-history")
+       (:file "catalog-object")
        (:file "update")
        (:file "search")
        (:file "install-interface-store")
@@ -101,7 +103,9 @@
        (:file "diagnostics")
        (:file "repair")
        (:file "upgrade")
+       (:file "interface-upgrade")
        (:file "installed-view")
+       (:file "interface-status")
        (:file "flow-help")
        (:file "invocation")))
      (:module "system"

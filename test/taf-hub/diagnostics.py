@@ -424,7 +424,8 @@ def root_types():
     doctor("hub")  # Absent apps is a valid empty installation.
     apps.write_text("wrong type")
     data = doctor("hub", code=1)
-    assert any(i["code"] == "file-missing" and Path(i["path"]) == apps for i in issues(data)), data
+    assert any(i["code"] == "file-missing" and Path(i["path"]).resolve() == apps.resolve()
+               for i in issues(data)), data
     apps.unlink()
     outside = ROOT / "outside"
     outside.mkdir()

@@ -204,6 +204,8 @@ taf-fastqc-v0.12.1-r1 -- --version
 
 FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 FastQC 本身。若要看 TAFFISH 包的版本和修订号，运行 `taf-fastqc-v0.12.1-r1 --version`。接下来就可以用页首的命令处理自己的数据。
 
+运行 `taf info fastqc 0.12.1` 可查看本地索引中该上游版本的最高包装修订号。上游版本按原文精确匹配，预发布版本也适用。安装前可用 `taf install --dry-run fastqc 0.12.1` 预览选择结果。省略版本时采用包的默认版本，也可按上例[指定完整版本](docs/standards/zh-CN/hub-index-spec.md#version-id)锁定修订。
+
 <a name="升级或移除-taffish"></a>
 
 ## 更新与升级
@@ -212,11 +214,11 @@ FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 Fast
 | --- | --- |
 | TAFFISH 本体（`taf`、`taffish`、`taffish-mcp`） | 先按[升级指南](install/README-CN.md#升级和移除)暂停历史记录写入并检查个人 app 启动器，再运行新版安装器，沿用原来的安装范围（`--user` 或 `--system`）和路径。离线升级时，使用新版的签名平台包并加 `--local`。 |
 | 随包 Skill | 使用核心安装器，沿用原安装范围和路径。使用标准路径时，如需更新 Skill 但不新增链接，每次升级都加 `--skill-links none`。自定义路径下默认为 `none`。[Skill 选项](install/README-CN.md#agent-skill) |
-| 本地 Hub 索引 | 运行 `taf update` 刷新可用 app 及其版本。索引声明了参数库时，TAFFISH 也会尝试同步参数库。同步失败时，只有仍能通过校验的快照可用。已安装的 app 保持不变。 |
-| App 参数资料 | TAFFISH 只接受 `help-v1`。新装优先采用随包的有效 `interface.cwl`，仅在文件确实缺失时从本地参数库精确匹配。未收录参数资料的 App 仍可运行。已有版本先运行 `taf update`，再用 `taf install APP VERSION --repair --dry-run` 预览，去掉 `--dry-run` 执行。健康的 App 无需重建。 |
+| 本地 Hub 索引 | 运行 `taf update` 刷新可用 app 及其版本。索引声明参数库时，还会尝试核验清单。已安装的 app 保持不变。 |
+| App 参数资料 | 新装时按索引对该版本的推荐选用资料，可能按版本下载单件并核验 `help-v1`。没有资料的 App 仍可运行。执行 `taf update` 后，用 `taf upgrade --interfaces APP VERSION-ID` 或 `taf upgrade --interfaces --all-installed` 预览[资料更新](docs/dev/zh-CN/taf-core/hub-maintenance.md#单独更新已安装版本的说明)，加 `--yes` 仅更新资料，无需重建 App。 |
 | 已安装的 Hub app | 刷新索引后，运行 `taf upgrade` 预览可升级项目，确认后运行 `taf upgrade --yes` 应用升级计划。 |
 
-要一次预览所有已安装版本的修复计划，可运行 `taf install --all-installed --repair`，确认后加 `--yes` 执行。
+若软件本身需要修复，可运行 `taf install --all-installed --repair` 预览所有已安装版本的修复计划。确认后加 `--yes` 执行，可能会重建 App。
 
 这些 Hub 命令默认使用用户范围。维护系统安装的 app 时，请在 `taf update`、`taf install … --repair` 和 `taf upgrade` 的预览及执行命令中都加上 `--system`。
 

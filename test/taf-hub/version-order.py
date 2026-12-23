@@ -45,26 +45,136 @@ def save(index):
     INDEX.write_text(json.dumps(index), encoding="utf-8")
 
 
-def fixture(kind="flow", identities=(OLD, LATEST, AHEAD), latest=LATEST):
+def local_package(name, identities, latest, kind="flow"):
     records = {}
     for identity in identities:
-        version = identity.rsplit("-r", 1)[0]
-        parent = ROOT / "source" / version
+        version, release = identity.rsplit("-r", 1)
+        # Distinct source directories even when IDs differ only by case.
+        parent = ROOT / "source" / name / f"{len(records)}-{identity}"
         parent.mkdir(parents=True)
-        run("new", "order-demo", "--" + kind, "--version", version, cwd=parent)
-        source = parent / "order-demo"
+        run("new", name, "--" + kind, "--version", version, "--release", release, cwd=parent)
+        source = parent / name
         (source / "src/main.taf").write_text(f"<taffish>\necho '{identity}'\n", encoding="utf-8")
         records[identity] = {
-            "name": "order-demo", "kind": kind, "version": version, "release": 1,
+            "name": name, "kind": kind, "version": version, "release": int(release),
             "version_id": identity, "tag": "v" + identity, "license": "Apache-2.0",
-            "repository_url": "https://github.com/taffish/order-demo",
-            "command": {"name": "taf-order-demo"},
+            "repository_url": "https://github.com/taffish/" + name,
+            "command": {"name": "taf-" + name},
             "paths": {"main": "src/main.taf", "help": "docs/help.md"},
             "source": {"local_path": str(source), "ref": "v" + identity},
         }
-    package = {"latest": latest, "versions": records,
-               "repository_url": "https://github.com/taffish/order-demo",
-               "command": {"name": "taf-order-demo"}}
+    return {"latest": latest, "versions": records,
+            "repository_url": "https://github.com/taffish/" + name,
+            "command": {"name": "taf-" + name}}
+
+
+def case_fold():
+    upper, lower = "1.50B-r1", "1.50b-r1"
+    fixture(identities=(upper, lower), latest=upper)
+    targets = ["taf-order-demo-v" + v for v in (upper, lower)]
+    if (HOME / "INDEX").exists():
+        # Preflight runs before either target exists. Neither normal preview
+        # nor --force should allow a second target to replace the first.
+        refused("install", "--dry-run", *targets)
+        refused("install", "--force", *targets)
+        install(upper)
+        refused("install", "--force", "--dry-run", targets[1])
+        refused("install", "--force", targets[1])
+        assert versions() == {upper}
+    else:
+        run("install", "--dry-run", *targets)
+        assert not install_state()
+        run("install", "--force", *targets)
+        assert versions() == {upper, lower}
+    run("install", "--force", targets[0])
+    assert json.loads(run("which", "order-demo", upper, "--json"))["version_id"] == upper
+
+
+def dependency_identity():
+    upper, lower = "1.50B-r1", "1.50b-r1"
+    index, child = fixture(identities=(upper, lower), latest=upper)
+    parent = local_package("viewer", ["1-r1"], "1-r1")
+    index["packages"]["viewer"] = parent
+    index["commands"]["taf-order-demo"] = {"package": "order-demo", "version": upper}
+    parent["versions"]["1-r1"]["dependencies"] = {"taf-order-demo": lower}
+    # A cold recursive install and a direct target reserve the same paths.
+    child["versions"][upper]["dependencies"] = {"taf-order-demo": lower}
+    save(index)
+    if (HOME / "INDEX").exists():
+        refused("install", "--dry-run", "order-demo", upper)
+        refused("install", "order-demo", upper)
+        del child["versions"][upper]["dependencies"]
+        save(index)
+        install(upper)
+        refused("install", "viewer", "--dry-run")
+        refused("install", "viewer")
+        refused("install", "viewer", "--force")
+        assert versions() == {upper}
+    else:
+        install(upper)
+        assert versions() == {upper, lower}
+        run("install", "viewer")
+        assert (HOME / "apps/viewer/1-r1/install.json").is_file()
+
+
+def command_ownership():
+    index, _ = fixture(identities=("1-r1",), latest="1-r1")
+    alias = HOME / "bin/taf-order-demo"
+    exact = HOME / "bin/taf-order-demo-v1-r1"
+    other = "order-demo-v1-r1"
+    rival = local_package(other, ["2-r1"], "2-r1")
+    index["packages"][other] = rival
+    rival["versions"]["2-r1"]["dependencies"] = {"order-demo": "1-r1"}
+    save(index)
+    # The parent alias and the child's exact launcher occupy the same path.
+    refused("install", "--dry-run", other)
+    refused("install", other)
+    source = rival["versions"]["2-r1"]["source"]["local_path"]
+    alias.parent.mkdir(parents=True, exist_ok=True)
+    alias.write_text("local command")
+    refused("install", "order-demo")
+    alias.unlink()
+    install("1-r1")
+    for flags in ((), ("--force",), ("--dry-run",)):
+        refused("install", "--from", source, *flags)
+    assert subprocess.check_output([str(exact)], env=ENV, text=True).strip() == "1-r1"
+    alias.write_text("customized after install")
+    refused("uninstall", "order-demo", "--dry-run")
+    refused("uninstall", "order-demo")
+    refused("install", "order-demo", "--force")
+    # A separate system bin has its own owner even with the same version.
+    system = ROOT / "sysbin"
+    ENV["TAFFISH_SYSTEM_BIN_DIR"] = str(system)
+    package = index["packages"]["order-demo"]["versions"]["1-r1"]["source"]["local_path"]
+    run("install", "--system", "--from", package)
+    custom = system / alias.name
+    custom.write_text("admin command")
+    run("uninstall", "--system", "order-demo", ok=False)
+    assert custom.read_text() == "admin command" and alias.read_text() == "customized after install"
+
+
+def package_identity():
+    fixture(identities=("1-r1",), latest="1-r1")
+    install("1-r1")
+    (ROOT / "source").rename(ROOT / "first-source")
+    for name in ("Order-demo", "sibling"):
+        rec = local_package(name, ["1-r1"], "1-r1")["versions"]["1-r1"]
+        path = Path(rec["source"]["local_path"])
+        # First a shared installation root, then a shared command for another App.
+        command = "taf-other" if name == "Order-demo" else "taf-order-demo"
+        for file in (path / "taffish.toml", path / "docs/interface.cwl"):
+            file.write_text(file.read_text().replace("taf-" + name, command))
+        run("check", cwd=path)
+        if name == "Order-demo" and not (HOME / "INDEX").exists():
+            run("install", "--from", str(path), "--force")
+        else:
+            refused("install", "--from", str(path), "--force", "--dry-run")
+            refused("install", "--from", str(path), "--force")
+    assert "1-r1" in alias()
+
+
+def fixture(kind="flow", identities=(OLD, LATEST, AHEAD), latest=LATEST):
+    package = local_package("order-demo", identities, latest, kind)
     index = {"schema_version": "taffish.index/v1", "commands": {},
              "packages": {"order-demo": package}}
     save(index)
@@ -88,6 +198,224 @@ def inventory():
 def alias():
     return subprocess.check_output([str(HOME / "bin/taf-order-demo"), "--version"],
                                    env=ENV, text=True, timeout=15)
+
+
+def install_state():
+    # Include directories, modes and replacement of byte-identical launchers.
+    result = {}
+    for path in HOME.rglob("*"):
+        key = path.relative_to(HOME)
+        if key.parts[0] in ("apps", "bin"):
+            metadata = path.stat()
+            digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+            result[key] = metadata.st_ino, metadata.st_mode, digest
+    return result
+
+
+def refused(*args):
+    before = install_state()
+    result = subprocess.run([TAF, *args], env=ENV, text=True, capture_output=True, timeout=60)
+    assert result.returncode == 1 and result.stderr, result
+    assert before == install_state(), ("rejected targets changed installation", result)
+    assert "dry-run:" not in result.stdout, ("partial preview", result)
+    return result.stderr
+
+
+def check_selection(name, expected, *args):
+    before = install_state()
+    info = json.loads(run("info", *args, "--json"))
+    assert info["name"] == name and info["version_id"] == expected, info
+    preview = run("install", "--dry-run", *args)
+    artifact = f"taf-{name}-v{expected}"
+    assert artifact in preview and before == install_state(), preview
+    run("install", *args)
+    receipt = json.loads((HOME / "apps" / name / expected / "install.json").read_text())
+    assert receipt["artifact_name"] == artifact and receipt["version_id"] == expected, receipt
+    assert receipt["origin_kind"] == "hub-index" and (HOME / "bin" / artifact).is_file(), receipt
+
+
+def selector():
+    # Synthetic local sources with the same default / upstream / exact split as gget.
+    default, chosen, exact = "0.30.9-r1", "0.30.8-r2", "0.30.8-r1"
+    package = local_package("gget", [default, chosen, exact], default)
+    index = {"schema_version": "taffish.index/v1", "packages": {"gget": package},
+             "commands": {"taf-gget": {"package": "gget", "version": exact}}}
+    save(index)
+    check_selection("gget", default, "gget")
+    check_selection("gget", chosen, "gget", "0.30.8")
+    check_selection("gget", exact, "gget", exact)
+    assert versions() == {default, chosen, exact}
+    assert json.loads(run("info", "taf-gget", "--json"))["version_id"] == exact
+    assert json.loads(run("info", "taf-gget", "0.30.8", "--json"))["version_id"] == chosen
+    refused("install", "--force", "taf-gget-v" + exact, chosen)
+    refused("install", "--repair", "--dry-run", "gget", "0.30.8")
+    refused("uninstall", "--force", "gget")
+    run("uninstall", "taf-gget-v" + chosen)
+    assert versions() == {default, exact}
+
+
+def selector_literals():
+    ids = ["18-r2", "18-r10", "1.50B-r1", "v18-r1", "1-r2-r1", "3-rc1-r1"]
+    package = local_package("mmseqs2", ids, None)
+    # No default and no channel filter. Use the numeric value of a decimal string.
+    package["versions"]["18-r10"].update(release="10", prerelease=True)
+    index = {"schema_version": "taffish.index/v1", "packages": {"mmseqs2": package},
+             "commands": {}}
+    save(index)
+    refused("info", "mmseqs2")
+    refused("install", "mmseqs2")
+    for missing in ("1.50b", "1-r2"):
+        refused("info", "mmseqs2", missing)
+        refused("install", "mmseqs2", missing)
+    check_selection("mmseqs2", "18-r10", "mmseqs2", "18")
+    check_selection("mmseqs2", "v18-r1", "mmseqs2", "v18")
+    check_selection("mmseqs2", "1.50B-r1", "mmseqs2", "1.50B")
+    check_selection("mmseqs2", "1-r2-r1", "taf-mmseqs2-v1-r2-r1")
+    del package["versions"]["3-rc1-r1"]["version_id"]
+    save(index)
+    original = INDEX.read_bytes()
+    assert json.loads(run("info", "mmseqs2", "3-rc1", "--json"))["version_id"] == "3-rc1-r1"
+    assert "3-rc1-r1" in run("info", "mmseqs2", "3-rc1")
+    assert "taf-mmseqs2-v3-rc1-r1" in run("install", "--dry-run", "mmseqs2", "3-rc1")
+    assert INDEX.read_bytes() == original
+    package["versions"]["18-r10"]["version_id"] = "18-r2"
+    save(index)
+    refused("info", "mmseqs2", "18")
+    refused("install", "mmseqs2", "18", "--force")
+
+
+def batch_fixture():
+    packages = {name: local_package(name, ["0.1.0-r1"], "0.1.0-r1")
+                for name in ("gget", "kraken2", "child")}
+    packages["gget"]["versions"]["0.1.0-r1"]["dependencies"] = {"child": "0.1.0-r1"}
+    index = {"schema_version": "taffish.index/v1", "packages": packages,
+             "commands": {"taf-kraken2": {"package": "kraken2", "version": "0.1.0-r1"}}}
+    save(index)
+    return index
+
+
+def exact_id_collisions():
+    default = "2-r1"
+    ids = ["stable-r1", "1-v2-r1", "taf-kit-v1-r1"]
+    demo = local_package("demo", [default, "taf-kit-v1-r1-r2"] + ids, default)
+    packages = {name: local_package(name, ["1-r1"], "1-r1") for name in ids}
+    packages["demo"] = demo
+    index = {"schema_version": "taffish.index/v1", "packages": packages, "commands": {}}
+    save(index)
+    for name in ids:
+        check_selection("demo", name, "demo", name)
+        assert not (HOME / "apps" / "demo" / default).exists()
+        assert not (HOME / "apps" / name).exists()
+        run("install", name)
+        other = HOME / "apps" / name / "1-r1/install.json"
+        original = other.read_bytes()
+        assert json.loads(run("which", "demo", name, "--json"))["version_id"] == name
+        assert name in run("install", "--repair", "demo", name, "--dry-run")
+        run("uninstall", "demo", name)
+        assert not (HOME / "apps" / "demo" / name).exists()
+        assert other.read_bytes() == original
+        del demo["versions"][name]
+        save(index)
+        refused("install", "--force", "demo", name)
+        refused("info", "demo", name)
+    # A package whose name resembles an artifact is not a versioned command.
+    run("install", "demo")
+    refused("uninstall", "demo", "taf-kit-v1-r1")
+    before = install_state()
+    run("uninstall", "--force", "demo", "taf-kit-v1-r1")
+    assert before == install_state()
+    run("uninstall", "demo")
+    # Explicit artifact names remain a real batch.
+    run("uninstall", *(f"taf-{name}-v1-r1" for name in ids))
+    assert not versions()
+
+
+def artifact_or_id():
+    value = "taf-kit-v1-r1"
+    app = local_package("driver", ["2-r1", value], "2-r1")
+    save({"schema_version": "taffish.index/v1", "commands": {},
+          "packages": {"driver": app, "kit": local_package("kit", ["1-r1"], "1-r1")}})
+    for args in [("info",), ("install", "--force"), ("install", "--repair", "--dry-run")]:
+        assert "v" + value in refused(*args, "driver", value)
+    check_selection("driver", value, "driver", "v" + value)
+    run("install", value)
+    for args in [("which", "--json"), ("uninstall", "--dry-run"), ("uninstall", "--force")]:
+        assert "v" + value in refused(*args, "driver", value)
+    assert json.loads(run("which", "driver", "v" + value, "--json"))["version_id"] == value
+    # Two versioned commands are unambiguous for both reads and writes.
+    artifacts = ["taf-driver-v" + value, value]
+    assert len(json.loads(run("which", *artifacts, "--json"))) == 2
+    run("uninstall", *artifacts)
+    run("install", *artifacts)
+    run("uninstall", *artifacts)
+    assert not versions()
+
+
+def install_preflight():
+    exact_id_collisions()
+    artifact_or_id()
+    index = batch_fixture()
+    # Missing upstream, invalid third item and duplicate aliases must all stop
+    # before the first dependency, installation, receipt or launcher is written.
+    for flags in (("--dry-run",), (), ("--force",)):
+        assert "0.1.0-r1" in refused("install", *flags, "gget", "0.0.9")
+        refused("install", *flags, "gget", "kraken2", "missing")
+        refused("install", *flags, "gget", "kraken2", "taf-kraken2")
+    # Both a package and a command can collide with an upstream spelling.
+    versions = index["packages"]["gget"]["versions"]
+    for other in ("kraken2", "taf-kraken2"):
+        versions[other + "-r1"] = dict(versions["0.1.0-r1"], version=other, version_id=other + "-r1")
+        save(index)
+        assert "VERSION-ID" in refused("info", "gget", other)
+        assert "VERSION-ID" in refused("install", "gget", other, "--force")
+        del versions[other + "-r1"]
+    save(index)
+    result = json.loads(run("info", "gget", "kraken2", "--json"))
+    assert [row["name"] for row in result] == ["gget", "kraken2"], result
+    run("install", "gget", "kraken2")
+    for name in ("gget", "kraken2", "child"):
+        assert (HOME / "apps" / name / "0.1.0-r1/install.json").is_file(), name
+    refused("install", "--force", "gget", "0.0.9")
+
+
+def dependency_preflight():
+    index = batch_fixture()
+    before = install_state()
+    run("install", "--dry-run", "gget", "child")
+    assert install_state() == before
+    # gget installs child as a dependency before its turn as a direct target.
+    result = run("install", "gget", "child")
+    assert result.count("installed: child 0.1.0-r1") == 1, result
+    for name in ("gget", "child"):
+        assert (HOME / "apps" / name / "0.1.0-r1/install.json").is_file(), name
+    # A prior installation still blocks a new batch before any write.
+    refused("install", "kraken2", "child")
+    run("uninstall", "gget", "child")
+    # A dependency on the same package at a different ID stays pinned.
+    child = index["packages"]["child"]
+    child["latest"] = "0.1.0-r2"
+    child["versions"].update(local_package("child", ["0.1.0-r2"], "0.1.0-r2")["versions"])
+    save(index)
+    run("install", "gget", "child")
+    for release in ("0.1.0-r1", "0.1.0-r2"):
+        assert (HOME / "apps/child" / release / "install.json").is_file(), release
+
+
+def uninstall_preflight():
+    batch_fixture()
+    run("install", "gget")
+    run("install", "kraken2")
+    INDEX.unlink()
+    for flags in (("--dry-run",), (), ("--force",)):
+        assert "VERSION-ID" in refused("uninstall", *flags, "gget", "0.1.0")
+        refused("uninstall", *flags, "gget", "kraken2", "taf-kraken2")
+    refused("uninstall", "gget", "kraken2", "missing")
+    run("uninstall", "gget", "kraken2")
+    before = install_state()
+    run("uninstall", "--force", "gget", "0.1.0-r1")
+    assert install_state() == before
+    assert not (HOME / "bin/taf-gget").exists() and not (HOME / "bin/taf-kraken2").exists()
+    assert (HOME / "apps/child/0.1.0-r1/install.json").is_file()
 
 
 def prefixed():
@@ -318,6 +646,11 @@ def mcp():
 
 
 CASES = {"mixed": mixed, "prefixed": prefixed, "authoritative": authoritative, "protections": protections,
+         "selector": selector, "selector-literals": selector_literals,
+         "install-preflight": install_preflight, "uninstall-preflight": uninstall_preflight,
+         "dependency-preflight": dependency_preflight, "case-fold": case_fold,
+         "dependency-identity": dependency_identity, "command-ownership": command_ownership,
+         "package-identity": package_identity,
          "failure-scope": failure_scope, "mcp": mcp,
          "kind-tools": kind_scope, "kind-flows": kind_scope}
 if __name__ == "__main__":

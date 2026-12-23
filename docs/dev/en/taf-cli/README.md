@@ -77,23 +77,37 @@ Examples:
 
 ## Hub Maintenance Commands
 
-The package-maintenance command surface follows a conservative CLI pattern:
+Use `taf info gget 0.30.8` to inspect the highest indexed packaging release for that upstream version. Preview it with `taf install --dry-run gget 0.30.8`. To keep that release across index refreshes, pass the full ID, for example `taf install gget 0.30.8-r2`. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
+
+Only ordinary indexed installation and information queries accept this shorthand. For removal, use `taf uninstall gget 0.30.8-r2` or `taf uninstall taf-gget-v0.30.8-r2`. A batch of independent targets remains valid. Installation and removal [check the targets](../taf-core/hub-install-uninstall.md) before writing.
 
 | Command | Default behavior |
 | --- | --- |
+| `taf update` | Refresh the Index and check the optional catalog manifest. A later installation may fetch a [version-specific archive](../taf-core/hub-install-uninstall.md#interface-after-installation). |
 | `taf install --all` | Dry-run plan for all indexed apps selected by `--kind`, `--tools`, or `--flows`. |
 | `taf install TARGET... --repair` | Explicit repair of existing identities; add `--dry-run` to preview instead of applying. |
 | `taf install --all --repair` | Preview repair of already-installed index.latest identities; `--yes` applies. Kind and scope filters remain available. |
 | `taf install --all-installed --repair` | Preview repair of all locally installed versions, including historical versions; `--yes` applies. No versions or dependencies are added. |
 | `taf outdated` | Read-only comparison between local install metadata and the local index. |
 | `taf upgrade` | Dry-run upgrade plan; requires `--yes` to install newer indexed versions. |
+| `taf upgrade --interfaces` | Preview updates to installed descriptions only. Select one exact release or `--all-installed`. |
 | `taf prune` | Dry-run cleanup plan; requires `--yes` to remove older local app versions. |
 
-These commands must keep `--user` / `--system`, `--json`, kind filters, and
-target parsing consistent with the corresponding `taf-core` APIs. They must
-not remove shared container image caches.
+Use `taf which APP VERSION-ID --json` for the active description and `taf outdated --json` for the comparison with the local Index. [Description updates](../taf-core/hub-maintenance.md#updating-only-installed-descriptions) accept one package or command plus a full ID, one versioned artifact, or all installed versions in the selected scope.
 
-Default text output is change-oriented. When every item is already current or
+The first two commands assume that `agat 1.7.0-r1` is installed in user scope and the local Index recommends a description for it. If the preview reports `would-update`, use the second command to apply the update by artifact name. If it reports `current`, skip that step. The last command previews all installed versions in the same scope.
+
+```sh
+taf upgrade --interfaces agat 1.7.0-r1
+taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+taf upgrade --interfaces --all-installed --json
+```
+
+For system installations, add `--system` to `taf update`, the preview and the apply command.
+
+Previews are offline. Only `--yes` allows downloads and adoption. It conflicts with `--dry-run`. The `--interfaces` mode rejects `--all`, `--kind`, `--tools`, `--flows`, `--force`, `--prompt` and `--prune-old`. It reports each version and exits 1 on any failure. Successful changes remain in place. No maintenance command removes shared container image caches.
+
+Software maintenance text output focuses on changes. When every item is already current or
 otherwise skipped, the command should print a short `no changes` message
 instead of listing every unchanged app. JSON output remains the full
 machine-readable plan and keeps current/skipped items for automation.
@@ -108,9 +122,9 @@ them. `--all-installed --repair` enumerates every locally installed version,
 including historical versions. It never upgrades, installs missing versions or
 dependencies, or prunes. Both selectors default to preview; add `--yes` to apply.
 `--json`, scope and kind filters work with either selector. The selectors cannot
-be combined with each other or explicit targets. `--all-installed` requires
+be combined with each other or explicit targets. For `taf install`, `--all-installed` requires
 `--repair`. For explicit version targets, use `--dry-run` to preview and remove
-it to apply. Verified targets are skipped.
+it to apply. Verified builds stay in place but their descriptions may change.
 
 Unreadable/malformed installation records and versions absent from the index
 remain visible as blocked targets, not silently skipped. An unknown app kind

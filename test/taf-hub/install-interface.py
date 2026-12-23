@@ -2,10 +2,12 @@
 """Install real local Git revisions against an offline, digest-checked catalog."""
 
 import importlib
+import io
 import json
 import os
 from pathlib import Path
 import sys
+import zipfile
 
 sys.dont_write_bytecode = True
 from repair import Fixture, fingerprint
@@ -50,8 +52,9 @@ class Installation(Fixture):
         self.git_command("commit", "--quiet", "-m", "App release", cwd=self.repo)
         self.git_command("tag", "v" + VERSION, cwd=self.repo)
         self.commit = self.git_command("rev-parse", "HEAD", cwd=self.repo).stdout.strip()
+        self.releases = {}
         self.index, _ = self.release(1)
-        del self.index["interface_catalog"]
+        catalog.unbind(self.index)
         self.save()
 
     def cli(self, *args, **kwargs):
@@ -59,26 +62,34 @@ class Installation(Fixture):
         assert not self.trap.exists(), self.trap.read_text()
         return result
 
-    def release(self, revision, *, fixture=catalog.CWL):
+    def release(self, revision, *, fixture=catalog.CWL, mutation=None, number=None):
         doc = json.loads(fixture.read_bytes())
         doc["taffish:revision"] = revision
         self.raw = catalog.encode(doc)
-        index, assets = catalog.release(revision, source_commit=self.commit, document=doc)
+        index, assets = catalog.release(number or revision, mutation, source_commit=self.commit, document=doc)
         record = index["packages"][APP]["versions"][VERSION]
         record.update(kind="flow", tag="v" + VERSION, license="Apache-2.0",
                       paths={"main": "src/main.taf", "help": "docs/help.md"})
         record["source"].update(local_path=str(self.repo), repository_url=self.repo.as_uri(),
                                 ref="v" + VERSION)
+        encoded = catalog.encode(index)
+        self.releases[catalog.digest(encoded)] = json.loads(encoded), assets
         return index, assets
 
-    def sync(self, revision=1, *, fixture=catalog.CWL):
-        self.index, assets = self.release(revision, fixture=fixture)
-        folder = self.root / ("offline-" + str(revision))
-        self.cli("update", "--url", catalog.offline(folder, self.index, assets))
-        catalog.active(self.home, revision, assets)
-        folder.rename(folder.with_suffix(".unavailable"))
+    def sync(self, revision=1, *, fixture=catalog.CWL, mutation=None, number=None):
+        self.index, self.assets = self.release(revision, fixture=fixture, mutation=mutation, number=number)
+        self.mirror = self.root / ("offline-" + str(number or revision))
+        self.cli("update", "--url", catalog.offline(self.mirror, self.index, self.assets))
+        catalog.active(self.home, number or revision, self.assets)
 
-    def check(self, *, source="catalog", raw=None):
+    def archive(self):
+        binding = catalog.version_record(self.index)["interface"]
+        return self.cache / "objects" / (binding["sha256"] + ".zip")
+
+    def disconnect(self):
+        self.mirror.rename(self.mirror.with_suffix(".unavailable"))
+
+    def check(self, *, source="catalog", raw=None, site="local", status="verified"):
         if raw is None:
             raw = self.raw
         pointer = json.loads((self.copies / "current.json").read_bytes())
@@ -101,12 +112,29 @@ class Installation(Fixture):
         assert (record["app"], record["version_id"], record["source_commit"]) == (APP, VERSION, self.commit)
         assert record["static_check"] == "ready", record
         if source == "catalog":
+            assert record["schema"] == "taffish.interface-provenance/v2" and record["scope"] == "user", record
+            index, assets = self.releases[record["index_sha256"]]
+            ref = index["interface_source"]
+            prefix = ref["commit"] + "/"
+            manifest = assets[prefix + "catalog.json"]
+            entry, = json.loads(manifest)["entries"]
             origin = record["catalog"]
-            assert origin["site"] == "local" and origin["approval"] == "approved", origin
-            assert origin["generation"] == f"2026-12-10.{record['description_revision']}", origin
-            assert origin["member"].endswith("/interface.cwl"), origin
+            assert origin["site"] == site and origin["manifest_status"] == status, origin
+            assert origin["commit"] == ref["commit"] and origin["repository"] == ref["repository"], origin
+            assert origin["manifest_sha256"] == catalog.digest(manifest) and origin["entry"] == entry, origin
+            review = directory / "review.json"
+            assert not review.is_symlink()
+            with zipfile.ZipFile(io.BytesIO(assets[prefix + entry["archive"]["path"]])) as archive:
+                assert archive.read("interface.cwl") == raw
+                assert archive.read("review.json") == review.read_bytes()
         else:
             assert "catalog" not in record and record["snapshot_path"] == "docs/interface.cwl"
+            assert not (directory / "review.json").exists()
+            if (self.record(APP, VERSION).get("interface") or {}).get("source") == "bundled":
+                assert record["schema"] == "taffish.interface-provenance/v2" and record["scope"] == "user"
+                assert record["index_sha256"] == catalog.digest(self.index_path.read_bytes())
+            else:
+                assert record["schema"] == "taffish.interface-provenance/v1"
         return directory
 
     def protected(self):
@@ -119,23 +147,54 @@ class Installation(Fixture):
     def repair(self, *args):
         return self.cli("install", APP, VERSION, "--repair", *args)
 
-    def batch(self, *, dry):
+    def batch(self, *, dry, needs_fetch=None, retained=None):
         result = self.repair_json("--all-installed", *(() if dry else ("--yes",)),
                                   dry=dry, expected=EXPECTED)
-        return result["items"][0]["interface"]["status"]
+        report = result["items"][0]["interface"]
+        if needs_fetch is not None:
+            assert report["needs_fetch_p"] is needs_fetch, report
+        if retained is not None:
+            assert report["retained_p"] and report["reason"] == "revision", report
+            assert report["active"] == dict(source="catalog", revision=retained, status="current"), report
+        return report["status"]
 
 
 def bundled():
-    raw = catalog.CWL.read_bytes()  # Deliberately different from the catalog's newer revision.
+    raw = catalog.CWL.read_bytes()
     f = Installation("bundled", bundled=raw)
-    f.sync(2)
     f.install(APP, VERSION)
     f.check(source="bundled", raw=raw)
+    before = f.protected()
+    f.sync(2)
+    f.repair()
+    f.check()
+    assert f.protected() == before and (f.app / "source/docs/interface.cwl").read_bytes() == raw
+    f.cli("uninstall", APP, VERSION)
+    f.install(APP, VERSION)
+    f.check()
     assert (f.app / "source/docs/interface.cwl").read_bytes() == raw
     before = f.state()
     f.repair()
     f.unchanged(before)
-    # A present template or unsupported profile must never be supplemented.
+    # An explicit binding authorizes exactly the tracked file and revision.
+    f.cli("uninstall", APP, VERSION)
+    binding = dict(catalog.metadata(raw, "docs/interface.cwl"), source="bundled",
+                   revision=json.loads(raw)["taffish:revision"])
+    f.record(APP, VERSION)["interface"] = binding
+    f.cli("update", "--url", catalog.offline(f.root / "bundled", f.index, f.assets))
+    f.install(APP, VERSION)
+    f.check(source="bundled", raw=raw)
+    # An absent key accepts the original document. An explicit negative
+    # result, an invalid binding, or a mismatch must never select it.
+    for value in (None, {"status": "unknown"}, {"status": "conflict"},
+                  dict(binding, sha256="0" * 64), dict(binding, revision=23)):
+        f.cli("uninstall", APP, VERSION)
+        f.record(APP, VERSION)["interface"] = value
+        f.cli("update", "--url", catalog.offline(f.root / "bundled", f.index, f.assets))
+        f.install(APP, VERSION)
+        assert not f.copies.exists(), value
+        assert (f.app / "source/docs/interface.cwl").read_bytes() == raw
+    # A template or unsupported profile is unusable on a legacy Index.
     for kind in ("template", "unknown"):
         doc = json.loads(raw)
         if kind == "template":
@@ -144,13 +203,11 @@ def bundled():
             doc["taffish:profile"] = "help-v2"
         source = catalog.encode(doc)
         other = Installation(kind, bundled=source)
-        other.sync()
         other.install(APP, VERSION)
         assert not other.copies.exists()
         assert (other.app / "source/docs/interface.cwl").read_bytes() == source
     # A present but invalid document must not be silently replaced from the library.
     bad = Installation("invalid", bundled=b'{"bad":')
-    bad.sync()
     bad.install(APP, VERSION)
     assert not bad.copies.exists()
     assert (bad.app / "source/docs/interface.cwl").read_bytes() == b'{"bad":'
@@ -180,7 +237,6 @@ def git_origin():
     # checkout conversion changed bytes. An invalid original cannot fall back.
     raw = catalog.CWL.read_bytes()
     f = Installation("checkout-eol", bundled=raw)
-    f.sync(2)
     (f.repo / ".git/info/attributes").write_text(path + " text\n")
     (f.repo / path).write_bytes(raw.replace(b"\n", b"\r\n"))
     f.git_command("add", "--", path, cwd=f.repo)
@@ -193,6 +249,18 @@ def git_origin():
     assert not f.copies.exists()
 
 
+def check_blocked(f):
+    # A cold preview must report damage without writing. Apply may verify
+    # and cache the ZIP, but an inexact provenance pin cannot heal the App.
+    before = f.state()
+    assert "[damaged]" in f.repair("--dry-run").stdout
+    f.unchanged(before)
+    protected = f.protected()
+    copies = fingerprint(f.copies, directory_times=True)
+    assert "[damaged]" in f.repair().stdout
+    assert f.protected() == protected and fingerprint(f.copies, directory_times=True) == copies
+
+
 def damaged():
     f = Installation("damaged")
     f.sync(2)
@@ -203,23 +271,22 @@ def damaged():
     f.sync(1)
     assert "[downgrade]" in f.repair("--dry-run").stdout
     (old / "provenance.json").write_bytes(b"")
-    before = f.state()
-    for args in (("--dry-run",), ()):
-        assert "[damaged]" in f.repair(*args).stdout
-        f.unchanged(before)
+    check_blocked(f)
     assert (old / "interface.cwl").read_bytes() == expected
 
     # Replacing the entire broken App must not reset the revision floor.
     f.manifest(APP, VERSION).unlink()
     assert "[damaged]" in f.repair().stdout
-    f.verified(APP, VERSION)
+    f.verified(APP, VERSION, interface_issue="damaged")
     blocked = json.loads((f.copies / "blocked.json").read_bytes())
     assert blocked["provenance_sha256"] == pointer["provenance_sha256"]
     assert not (f.copies / "current.json").exists()
-    before = f.state()
+    # An explicit retry takes locks in the home and bin directories.
+    # Their timestamps can change, but all files and identities must survive.
+    before = f.protected(), fingerprint(f.home)
     assert "[damaged]" in f.repair().stdout
-    f.unchanged(before)
-    f.cli("update", "--url", str(f.root / "offline-2.unavailable/index.json"))
+    assert (f.protected(), fingerprint(f.home)) == before
+    f.cli("update", "--url", str(f.root / "offline-2/index.json"))
     protected = f.protected()
     f.repair()
     f.check(raw=expected)
@@ -240,16 +307,13 @@ def lost_pointer():
     expected = f.raw
     (f.copies / "current.json").unlink()
     f.sync(1)
-    before = f.state()
-    for args in (("--dry-run",), ()):
-        assert "[damaged]" in f.repair(*args).stdout
-        f.unchanged(before)
+    check_blocked(f)
     assert (generation / "interface.cwl").read_bytes() == expected
     f.manifest(APP, VERSION).unlink()
     assert "[damaged]" in f.repair().stdout
-    f.verified(APP, VERSION)
+    f.verified(APP, VERSION, interface_issue="damaged")
     assert not (f.copies / "current.json").exists()
-    f.cli("update", "--url", str(f.root / "offline-2.unavailable/index.json"))
+    f.cli("update", "--url", str(f.root / "offline-2/index.json"))
     protected = f.protected()
     f.repair()
     f.check(raw=expected)
@@ -278,7 +342,7 @@ def lost_pointer():
     pointer.mkdir()
     f.manifest(APP, VERSION).unlink()
     f.repair()
-    f.verified(APP, VERSION)
+    f.verified(APP, VERSION, interface_issue="damaged")
     assert not pointer.exists()
     assert json.loads((f.copies / "blocked.json").read_bytes())["provenance_sha256"] is None
     before = f.state()
@@ -293,7 +357,11 @@ def worktree():
         f.repo = f.root / "linked tree"
         f.git_command("worktree", "add", "--quiet", "--detach", str(f.repo), f.commit, cwd=primary)
         assert (f.repo / ".git").is_file()
-        f.sync()
+        if bundled_doc:
+            f.record(APP, VERSION)["source"]["local_path"] = str(f.repo)
+            f.save()
+        else:
+            f.sync()
         f.install(APP, VERSION)
         source = "bundled" if bundled_doc else "catalog"
         wanted = bundled_doc or f.raw
@@ -313,9 +381,16 @@ def worktree():
         f.repair()
         f.check(source=source, raw=wanted)
         assert f.protected() == protected
-        # Older receipts with a gitfile have no such proof. Do not follow it.
+        # A selected catalog entry uses the recorded commit. The legacy
+        # bundled fallback, however, requires the original Git blob proof.
         receipt.pop("linked_worktree_interface_blob")
         (f.app / "install.json").write_text(json.dumps(receipt))
+        if not bundled_doc:
+            before = f.state()
+            assert f.batch(dry=True) == "current"
+            f.unchanged(before)
+            catalog.unbind(f.index)
+            f.save()
         before = f.state()
         assert "[path]" in f.repair("--dry-run").stdout
         f.unchanged(before)
@@ -360,9 +435,14 @@ def fresh():
     before = f.state()
     f.cli("install", APP, VERSION, "--dry-run")
     f.unchanged(before)
-    cache = fingerprint(f.cache)
+    assert not f.archive().exists()
     f.install(APP, VERSION)
     f.check()
+    assert f.archive().read_bytes() == f.assets[next(k for k in f.assets if k.endswith(".zip"))]
+    f.disconnect()
+    f.cli("install", APP, VERSION, "--force")
+    f.check()
+    cache = fingerprint(f.cache)
     assert not (f.app / "source/docs/interface.cwl").exists()
     assert not (f.manifest(APP, VERSION).parent / "docs/interface.cwl").exists()
     f.cli("uninstall", APP, VERSION)
@@ -388,9 +468,11 @@ def repair():
     preview = f.state()
     f.repair("--dry-run")
     f.unchanged(preview)
+    assert not f.archive().exists()
     f.repair()
     f.check()
-    assert f.protected() == before
+    assert f.archive().is_file() and f.protected() == before
+    f.disconnect()
     after = f.state()
     f.repair()
     f.unchanged(after)
@@ -401,36 +483,25 @@ def repair():
 
 def old_receipts():
     f = Installation("old-receipts")
-    index, assets = f.release(1)
-    catalog.warning(f.cli("update", "--url", catalog.offline(f.root / "plain", index, {})))
-    # The requested release is valid. Only a review for a different
-    # version is invalid, so checking the chosen member alone would pass.
-    mixed = catalog.release(2, "mixed-review", source_commit=f.commit)
-    catalog.seed_receipt(f.cache, *mixed, validator=5)
+    # Earlier whole-library snapshots are history only, even when a local
+    # receipt and the App source commit both match.
+    legacy = catalog.legacy_release(source_commit=f.commit)
+    catalog.seed_receipt(f.cache, *legacy, validator=6)
     before = fingerprint(f.cache, directory_times=True)
     f.install(APP, VERSION)
     assert not f.copies.exists() and fingerprint(f.cache, directory_times=True) == before
-    for version in (5, 6, 7):  # latest receipt lacks nested_bindings_checked
-        catalog.seed_receipt(f.cache, *mixed, validator=version)
+    for version in (5, 6, 7):
+        catalog.seed_receipt(f.cache, *legacy, validator=version)
         before = f.state()
-        assert f.batch(dry=True) == f.batch(dry=False) == "invalid"
-        assert "[review]" in f.repair().stdout
+        assert f.batch(dry=True) == f.batch(dry=False) == "unavailable"
+        f.repair()
         f.unchanged(before)
-    # The old validator could certify even a bad standard digest in a
-    # different member. A complete v6 receipt cannot bypass this check.
-    wrong = catalog.release(3, "mixed-standard", source_commit=f.commit)
-    catalog.seed_receipt(f.cache, *wrong, validator=6)
+    f.sync(2)
     before = f.state()
-    assert f.batch(dry=True) == f.batch(dry=False) == "invalid"
-    assert "[review]" in f.repair().stdout
-    f.unchanged(before)
-    # Rechecking an intact earlier catalog is read-only, even on adoption.
-    catalog.seed_receipt(f.cache, index, assets, 6)
-    before = fingerprint(f.cache, directory_times=True)
     assert f.batch(dry=True) == "would-adopt"
+    f.unchanged(before)
     f.repair()
     f.check()
-    assert fingerprint(f.cache, directory_times=True) == before
 
 
 def batch():
@@ -438,7 +509,7 @@ def batch():
     f.install(APP, VERSION)
     f.sync()
     before = f.state()
-    assert f.batch(dry=True) == "would-adopt"
+    assert f.batch(dry=True, needs_fetch=True) == "would-adopt"
     f.unchanged(before)
     protected = f.protected()
     assert f.batch(dry=False) == "adopted"
@@ -457,10 +528,18 @@ def batch():
     damaged = f.check()
     (damaged / "interface.cwl").write_bytes(b"not the adopted bytes")
     f.repair()
-    assert damaged != f.check() and f.protected() == protected
+    current = f.check()
+    assert damaged != current and f.protected() == protected
+    # An intact CWL cannot vouch for a missing or modified review.
+    (current / "review.json").write_bytes(b"{}")
+    before = f.state()
+    assert f.batch(dry=True, needs_fetch=False) == "would-adopt"
+    f.unchanged(before)
+    assert f.batch(dry=False) == "adopted"
+    assert current != f.check() and f.protected() == protected
     # A valid historical catalog can become current again. It cannot undo
     # the installed upgrade from revision 1 to revision 2.
-    f.cli("update", "--url", str(f.root / "offline-1.unavailable/index.json"))
+    f.cli("update", "--url", str(f.root / "offline-1/index.json"))
     before = f.state()
     assert "[downgrade]" in f.repair().stdout
     f.unchanged(before)
@@ -470,25 +549,29 @@ def batch():
 def guards():
     f = Installation("guards")
     f.sync()
-    # Same package and version, but different real commit than the cached anchor.
+    f.install(APP, VERSION)
+    f.check()
+    archive = f.archive()
+    f.cli("uninstall", APP, VERSION)
+    # Same package and version, but different real commit than the cached entry.
     f.git_command("commit", "--quiet", "--allow-empty", "-m", "Different commit", cwd=f.repo)
     current = f.git_command("rev-parse", "HEAD", cwd=f.repo).stdout.strip()
     assert current != f.commit
     f.record(APP, VERSION)["source"]["commit"] = current
-    # A trusted local Index with a changed commit and an unavailable new
-    # catalog lets us exercise exact matching against the retained ZIP.
+    # A different commit cannot reuse the previously verified ZIP.
     f.cli("update", "--url", catalog.offline(f.root / "moved-source", f.index, {}))
     f.install(APP, VERSION)
     assert not f.copies.exists()
-    assert "No exact interface in local catalog" in f.repair().stdout
-    assert not f.copies.exists()
-    assert f.batch(dry=True) in ("unavailable", "invalid")
+    protected = f.protected()
+    f.repair()
+    assert not f.copies.exists() and f.protected() == protected
+    assert f.batch(dry=True) == "invalid"
     f.cli("uninstall", APP, VERSION)
     f.git_command("checkout", "--quiet", "--detach", f.commit, cwd=f.repo)
     # Restore the validated Index together with its origin receipt.
-    f.cli("update", "--url", str(f.root / "offline-1.unavailable/index.json"))
+    f.cli("update", "--url", str(f.root / "offline-1/index.json"))
     f.record(APP, VERSION)["source"]["commit"] = f.commit
-    archive, = (f.cache / "objects").glob("*.zip")
+    f.disconnect()
     original = archive.read_bytes()
     archive.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     f.install(APP, VERSION)
@@ -499,6 +582,86 @@ def guards():
     protected = f.protected()
     f.repair()
     assert f.copies.is_symlink() and f.protected() == protected
+
+
+def invalid_entries():
+    # The manifest and Index agree in every case. The selected ZIP, its
+    # contents or its review must still fail independent checks.
+    f = Installation("invalid-entries")
+    f.sync(1, mutation="whole")
+    f.install(APP, VERSION)
+    assert not f.copies.exists() and not f.archive().exists()
+    protected = f.protected()
+    for number, mutation in enumerate(("crc", "cwl-version", "cwl-profile", "verification",
+                                       "review-digest", "review-source", "review-revision",
+                                       "template", "cwl", "extra", "order"), start=2):
+        f.sync(number, mutation=mutation)
+        before = f.state()
+        assert f.batch(dry=True, needs_fetch=True) == "would-adopt", mutation
+        f.unchanged(before)
+        assert f.batch(dry=False) == "invalid", mutation
+        assert not f.copies.exists() and not f.archive().exists(), mutation
+        assert not list((f.home / "interface-history").glob("*.json")), mutation
+        assert f.protected() == protected, mutation
+    f.sync(20)
+    f.repair()
+    assert f.protected() == protected
+    f.check()
+
+
+def revisions():
+    f = Installation("revisions")
+    f.sync(2)
+    expected = f.raw
+    f.install(APP, VERSION)
+    f.check()
+    protected = f.protected()
+    saved = fingerprint(f.copies, directory_times=True)
+    # A different commit can still advertise the identical ZIP.
+    f.sync(2, number=3)
+    force = ("install", APP, VERSION, "--force")
+    before = f.state()
+    assert "Interface already present" in f.cli(*force, "--dry-run").stdout
+    f.unchanged(before)
+    assert f.batch(dry=False) == "current"
+    assert fingerprint(f.copies, directory_times=True) == saved
+    for number, mutation in ((4, "review-content"), (5, "revision")):
+        f.sync(2, mutation=mutation, number=number)
+        assert not f.archive().exists()
+        assert f.batch(dry=False, retained=2) == "invalid", mutation
+        assert not f.archive().exists() and fingerprint(f.copies, directory_times=True) == saved
+        assert f.protected() == protected
+        f.check(raw=expected)
+    # A malformed higher revision cannot revoke the last verified one.
+    f.sync(3, mutation="review-source", number=6)
+    f.repair()
+    assert not f.archive().exists() and fingerprint(f.copies, directory_times=True) == saved
+    assert f.protected() == protected
+    for value in (None, {"status": "unknown"}, {"status": "conflict"}):
+        f.record(APP, VERSION)["interface"] = value
+        f.cli("update", "--url", catalog.offline(f.root / "status", f.index, f.assets))
+        f.repair()
+        assert fingerprint(f.copies, directory_times=True) == saved and f.protected() == protected
+    for revision, mutation in ((1, None), (3, "review-source"), (2, "review-content")):
+        f.sync(revision, mutation=mutation, number=10 + revision)
+        before = f.state()
+        preview = f.cli(*force, "--dry-run").stdout
+        f.unchanged(before)
+        outcome = f.cli(*force).stdout
+        if revision == 1:
+            assert "[downgrade]" in preview and "[downgrade]" in outcome, (preview, outcome)
+            assert "Would save interface" not in preview, preview
+        if revision == 2:
+            assert "[revision]" in preview and "[revision]" in outcome, (preview, outcome)
+        f.verified(APP, VERSION)
+        f.check(raw=expected)
+    f.sync(3, number=20)
+    before = f.state()
+    assert "Would save interface (catalog, revision 3)" in f.cli(*force, "--dry-run").stdout
+    f.unchanged(before)
+    f.cli(*force)
+    f.verified(APP, VERSION)
+    f.check()
 
 
 def scope():
@@ -517,7 +680,6 @@ def scope():
     folder = f.root / "system-source"
     f.cli("update", "--system", "--url", catalog.offline(folder, index, assets))
     catalog.active(f.system, 1, assets)
-    folder.rename(folder.with_suffix(".unavailable"))
     f.cli("install", "--system", APP, VERSION, "--repair")
     assert [fingerprint(path) for path in paths] == before
     pointer = json.loads((copies / "current.json").read_bytes())
@@ -525,7 +687,10 @@ def scope():
     assert (directory / "interface.cwl").read_bytes() == f.raw
     for path in (copies, directory.parent, directory):
         assert path.stat().st_mode & 0o777 == 0o755, path
-    for path in (copies / "current.json", directory / "interface.cwl", directory / "provenance.json"):
+    provenance = json.loads((directory / "provenance.json").read_bytes())
+    assert provenance["scope"] == "system" and provenance["index_sha256"] == catalog.digest(catalog.encode(index))
+    for path in (copies / "current.json", directory / "interface.cwl", directory / "review.json",
+                 directory / "provenance.json"):
         assert path.stat().st_mode & 0o777 == 0o644, path
 
 
@@ -583,12 +748,34 @@ def linked_bin():
         f.cli("install", ALPHA, OLD, code=1)
         assert not f.install_root(ALPHA, OLD).exists() and not (wrong / alias.name).exists()
 
+    # Reinstalling the same release must prove launcher ownership while the
+    # old receipt is still in place, and keep the active interface generation.
+    f = Installation("force-linked-bin")
+    directory = f.home / "local commands"
+    directory.mkdir()
+    (f.home / "bin").symlink_to(directory.name, target_is_directory=True)
+    f.sync()
+    f.cli("install", APP, VERSION)
+    generation = f.check()
+    force = ("install", APP, VERSION, "--force")
+    f.cli(*force, "--dry-run")
+    f.cli(*force)
+    assert f.check() == generation
+    launcher = directory / f"taf-{APP}-v{VERSION}"
+    assert f.command([launcher]).stdout.strip() == f"{APP} {VERSION}"
+    launcher.write_bytes(b"locally maintained command")
+    before = fingerprint(f.app), fingerprint(directory)
+    f.cli(*force, "--dry-run", code=1)
+    f.cli(*force, code=1)
+    assert before == (fingerprint(f.app), fingerprint(directory))
+
 
 def rebuild():
     f = Installation("rebuild")
     f.sync()
     f.install(APP, VERSION)
     f.check()
+    f.disconnect()
     f.cache.rename(f.root / "catalog-unavailable")
     f.manifest(APP, VERSION).unlink()
     f.trace.write_bytes(b"")
@@ -596,34 +783,119 @@ def rebuild():
     assert "git clone" in f.trace.read_text(), "rebuild did not use the fixed source"
     f.verified(APP, VERSION)
     f.check()
-    assert not f.cache.exists()
+    # An attempted fetch may create the object directory. It must not
+    # leave a staged file or publish any unverified bytes.
+    assert not any(p.is_file() or p.is_symlink() for p in f.cache.rglob("*"))
+    # An intact revision number alone is insufficient to skip the ZIP.
+    f = Installation("rebuild-review")
+    f.sync()
+    f.install(APP, VERSION)
+    (f.check() / "review.json").unlink()
+    f.archive().unlink()
+    f.manifest(APP, VERSION).unlink()
+    f.repair()
+    f.check()
+    assert f.archive().is_file()
     unsupported_rebuild()
+    refresh_during_rebuild()
+
+
+def refresh_during_rebuild():
+    # Refresh at the clone barrier, between preparing the ZIP and staging the
+    # rebuilt installation. Only the Index bytes change, not the selection.
+    f = Installation("refresh-during-rebuild")
+    f.sync(1)
+    f.install(APP, VERSION)
+    original = f.raw
+    f.sync(2)
+    f.manifest(APP, VERSION).unlink()
+    index = f.mirror / "index.json"
+    index.write_bytes(index.read_bytes() + b"\n")
+    f.releases[catalog.digest(index.read_bytes())] = f.index, f.assets
+    f.env.update(REFRESH_INDEX=str(index), REAL_GIT=f.git)
+    git = f.root / "offline-bin/git"
+    git.write_text("""#!/bin/sh
+case " $* " in
+  *' clone '*) "$TAF_BIN" update --url "$REFRESH_INDEX" >&2 || exit 1 ;;
+esac
+exec "$REAL_GIT" "$@"
+""")
+    git.chmod(0o755)
+    outcome = f.repair().stdout
+    assert f.index_path.read_bytes() == index.read_bytes() and f.archive().is_file()
+    assert "[catalog-source]" in outcome and "Kept the existing interface" in outcome, outcome
+    f.verified(APP, VERSION)
+    f.check(raw=original)
+    protected = f.protected()
+    f.cli("upgrade", "--interfaces", APP, VERSION, "--yes")
+    f.check()
+    assert f.protected() == protected
+
+
+def seed_installed_v1(f, profile, revision=1):
+    """Reproduce an old generation with the original archive and both pins."""
+    text = json.loads(catalog.CWL.read_bytes())
+    text["taffish:profile"] = profile
+    text["taffish:revision"] = revision
+    index, files = catalog.legacy_release(source_commit=f.commit, document=text)
+    url = index["interface_catalog"]["manifest_url"]
+    manifest_raw = files[url[len(catalog.GH_RAW):]]
+    manifest = json.loads(manifest_raw)
+    archive = next(data for path, data in files.items() if path.endswith(catalog.LEGACY_ZIP))
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        entry, = json.loads(z.read("catalog.json"))["entries"]
+        member = entry["interface"]["path"]
+        raw = z.read(member)
+        review = z.read(entry["review"]["path"])
+    assert raw == catalog.encode(text)
+    origin = dict(site="local", approval="approved", generation=manifest["generation"],
+                  manifest_url=url, manifest_sha256=catalog.digest(manifest_raw),
+                  archive_sha256=catalog.digest(archive), member=member, review_sha256=catalog.digest(review))
+    record = dict(schema="taffish.interface-provenance/v1", source="catalog", catalog=origin,
+                  repository=entry["repository"], app=APP, version_id=VERSION, command=entry["command"],
+                  source_commit=f.commit, description_revision=revision, profile=profile, static_check="ready",
+                  entry_coverage=text["taffish:entryCoverage"], interface_bytes=len(raw),
+                  interface_sha256=catalog.digest(raw))
+    receipt = catalog.encode(record)
+    pin = catalog.digest(receipt)
+    generation = f.copies / "generations" / pin
+    catalog.write(generation / "interface.cwl", raw)
+    catalog.write(generation / "provenance.json", receipt)
+    catalog.write(f.copies / "blocked.json", catalog.encode(dict(provenance_sha256=pin)))
+    catalog.write(f.copies / "current.json", catalog.encode(dict(schema="taffish.installed-interface/v1",
+                                                               generation=pin, provenance_sha256=pin)))
+    return receipt
+
+
+def migration():
+    for profile, revision in (("help-v1", 1), ("help-v1-draft5", 99)):
+        f = Installation("migration-" + profile)
+        f.install(APP, VERSION)
+        seed_installed_v1(f, profile, revision)
+        before = f.state()
+        if profile == "help-v1":
+            assert f.batch(dry=True) == "current"
+        else:
+            assert f.batch(dry=True) == "invalid"
+        f.unchanged(before)
+        f.sync(2)
+        protected = f.protected()
+        before = f.state()
+        assert f.batch(dry=True, needs_fetch=True) == "would-adopt"
+        f.unchanged(before)
+        f.repair()
+        f.check()
+        assert f.protected() == protected
 
 
 def unsupported_rebuild():
-    # Model an intact, previously adopted pair without requiring an obsolete
-    # checker to create it. Keep both digests consistent with the old bytes.
+    # Unknown protocols do not acquire the exception for a pinned draft5.
     f = Installation("unsupported-rebuild")
-    f.sync()
     f.install(APP, VERSION)
-    generation = f.check()
+    receipt = seed_installed_v1(f, "help-v2")
+    pin = catalog.digest(receipt)
     pointer = f.copies / "current.json"
     guard = f.copies / "blocked.json"
-    text = json.loads(f.raw)
-    text["taffish:profile"] = "help-v2"
-    raw = catalog.encode(text)
-    (generation / "interface.cwl").write_bytes(raw)
-    provenance = generation / "provenance.json"
-    record = json.loads(provenance.read_bytes())
-    record.update(profile=text["taffish:profile"], interface_bytes=len(raw),
-                  interface_sha256=catalog.digest(raw))
-    receipt = catalog.encode(record)
-    provenance.write_bytes(receipt)
-    pin = catalog.digest(receipt)
-    for path in (pointer, guard):
-        path.write_bytes(catalog.encode(dict(json.loads(path.read_bytes()), provenance_sha256=pin)))
-    saved = f.root / "catalog-unavailable"
-    f.cache.rename(saved)
     before = f.state()
     for dry in (True, False):
         assert f.batch(dry=dry) == "invalid"
@@ -636,25 +908,25 @@ def unsupported_rebuild():
     for _ in range(2):
         f.manifest(APP, VERSION).unlink()
         assert "[unsupported]" in f.repair().stdout
-        f.verified(APP, VERSION)
+        f.verified(APP, VERSION, interface_issue="unsupported")
         assert not pointer.exists() and not list(f.copies.rglob("interface.cwl"))
         marker = json.loads(guard.read_bytes())
         assert marker["provenance_sha256"] == pin
         assert marker["unsupported_provenance"].encode() == receipt
-    saved.rename(f.cache)
-    before = f.state()
+    f.sync()
+    before = fingerprint(f.copies, directory_times=True)
     assert "[revision-conflict]" in f.repair().stdout
-    f.unchanged(before)
+    assert fingerprint(f.copies, directory_times=True) == before
     f.sync(2)
     valid = guard.read_bytes()
     marker["unsupported_provenance"] += " "
     guard.write_bytes(catalog.encode(marker))
-    before = f.state()
+    before = fingerprint(f.copies, directory_times=True)
     assert "[damaged]" in f.repair().stdout
-    f.unchanged(before)
+    assert fingerprint(f.copies, directory_times=True) == before
     guard.write_bytes(valid)
-    f.repair()
-    f.check()
+    assert "[revision-conflict]" in f.repair().stdout
+    assert guard.read_bytes() == valid and not pointer.exists()
 
 
 if __name__ == "__main__":
@@ -662,5 +934,6 @@ if __name__ == "__main__":
     {"linked-bin": linked_bin, "bundled": bundled, "git-origin": git_origin, "damaged": damaged,
      "catalog": fresh, "repair": repair, "batch": batch,
      "guards": guards, "scope": scope, "rebuild": rebuild,
+     "invalid-entries": invalid_entries, "revisions": revisions, "migration": migration,
      "lost-pointer": lost_pointer, "worktree": worktree, "special-files": special_files}[case]()
     print("install-interface", case, "passed with local Git and no network")

@@ -41,9 +41,10 @@ It is not a full TOML implementation. Do not treat it as a general TOML parser d
 | `[runtime]` | `pipe` | Boolean. |
 | `[runtime]` | `command_mode` | Boolean. |
 
-Optional fields include license, container image, dockerfile, build platforms,
-smoke metadata, dependencies, and ecosystem metadata such as `[meta]` and
-`[upstream]`.
+License, container image, Dockerfile, build platforms, `[meta]` and
+`[upstream]` are optional. Declaring `image` or `dockerfile` under `[container]`
+makes `[smoke]` mandatory. A Flow must list the commands it references in
+`[dependencies]`, including any versions it pins.
 
 ## Optional Ecosystem Metadata
 

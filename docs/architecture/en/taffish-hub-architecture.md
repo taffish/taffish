@@ -34,6 +34,7 @@ taffish-hub/
     README.md
     .github/
     taffish-index/
+    interface-catalog/
     taffish.github.io/
     taffish-docs/
     apps/
@@ -80,6 +81,7 @@ update = "update"
 | `repos/` | GitHub-facing repository source area | Children are published separately. |
 | `repos/apps/` | taf-app staging area | App children become independent app repositories. |
 | `repos/taffish-index/` | Static index repository source | Published as `taffish/taffish-index`. |
+| `repos/interface-catalog/` | Catalog v2 manifest and versioned archives of English descriptions | Published as `taffish/interface-catalog`. |
 | `repos/taffish.github.io/` | Web Hub source | Published as `taffish/taffish.github.io`. |
 | `repos/.github/` | GitHub organization profile | Published as `taffish/.github`. |
 | `repos/taffish-docs/` | Public documentation repository source | Published as `taffish/taffish-docs`. |
@@ -96,6 +98,7 @@ Direct children under `repos/` usually map to GitHub repositories:
 
 ```text
 repos/taffish-index       -> github.com/taffish/taffish-index
+repos/interface-catalog   -> github.com/taffish/interface-catalog
 repos/taffish.github.io   -> github.com/taffish/taffish.github.io
 repos/.github             -> github.com/taffish/.github
 repos/taffish-docs        -> github.com/taffish/taffish-docs
@@ -247,21 +250,18 @@ under `index/`. Each containerized App's own workflow builds its images.
 
 ## taffish.github.io: Web Hub
 
-`repos/taffish.github.io/` is the Web Hub source. It reads static JSON from `taffish-index`:
+`repos/taffish.github.io/` holds the Web Hub source. The build pins a
+`taffish-index` commit and the `interface-catalog` snapshot it selects, then
+verifies each release's bundled description or Catalog archive. Releases
+without descriptions still have version pages. Only verified English
+`help-v1` descriptions marked `ready` produce structured guides. An ambiguous
+binding or failed verification stops the build.
 
-```text
-https://raw.githubusercontent.com/taffish/taffish-index/main/index/index.json
-```
-
-It provides:
-
-1. app search and filters.
-2. tool / flow classification.
-3. package detail view.
-4. version list.
-5. dependencies, platform, container, meta, and upstream display.
-6. install command copy.
-7. index warnings display.
+Users can search Apps, check dependencies and platforms, and copy install
+commands. The command generator only produces editable drafts. The
+[Pages workflow](automation-pipelines.md#automation-3-web-hub-display)
+checks for updates periodically and deploys the static site when eligible.
+The published `/build-receipt.json` records build inputs and description coverage.
 
 The CLI reads the index independently of Web Hub. If no explicit `latest`
 points to a listed version, a version displayed by the site can still be
@@ -344,10 +344,13 @@ flowchart TD
     C --> D["GHCR image<br/>app workflow"]
     C --> E["taffish-index<br/>scan organization"]
     E --> F["index JSON<br/>taf update"]
-    E -.->|interface_catalog.manifest_url| K["taffish/interface-catalog<br/>pinned manifest"]
-    K --> L["taf update<br/>verified local catalog"]
-    L --> M["taf install / taf install --repair<br/>missing docs/interface.cwl"]
-    E --> G["taffish.github.io<br/>Web Hub"]
+    E -.->|interface_source| K["taffish/interface-catalog<br/>pinned v2 manifest"]
+    K --> L["taf update<br/>verified local manifest"]
+    L --> M["install / repair / upgrade --interfaces<br/>verify selected ZIP on demand"]
+    F --> M
+    E --> N["Web Hub build<br/>hub-pages.yml"]
+    K --> N
+    N -->|validated update| G["taffish.github.io<br/>GitHub Pages"]
     H["hubctl check --all"] --> I["update/updates.md<br/>review queue"]
     I --> A
     B --> J["apps-archive<br/>published snapshots"]
@@ -366,7 +369,7 @@ Current automated or semi-automated capabilities:
 | app image build | performed by each app repository's GitHub Actions. |
 | index generation | performed by `taffish-index` GitHub Actions. |
 | update review | `hubctl` checks upstream sources and helps maintain the local review queue. |
-| Web Hub display | performed by `taffish.github.io` reading static index. |
+| Web Hub display | `taffish.github.io` verifies the Index and descriptions at build time and deploys to GitHub Pages as needed. |
 
 Still manual maintainer work:
 
@@ -383,9 +386,9 @@ Still manual maintainer work:
 
 User-side `taf` does not read the `taffish-hub/` workspace. Users care that:
 
-1. `taf update` reads the index and verifies any advertised catalog before activating it locally. If the index succeeds but catalog sync fails, the CLI warns and exits with code 0. The previous catalog pointer and installed copies remain intact. New installs and repairs can use a cached catalog only if its [source class](../../standards/en/hub-index-spec.md#index-update) matches the current index. After switching between official and local sources, sync the catalog from the selected source before using it.
+1. `taf update` refreshes the Index and optional v2 manifest. If the Index succeeds but manifest retrieval fails, the CLI warns and exits 0. Installed generations stay intact. See [Index update](../../standards/en/hub-index-spec.md#index-update).
 2. `taf search` / `taf info` query the local index.
-3. `taf install` obtains the selected source ref and prefers a valid bundled `docs/interface.cwl`. New descriptions use English [`help-v1`](../../standards/en/taffish-project-spec.md#app-parameter-description). A template, invalid file or unknown profile triggers a diagnostic and prevents automatic replacement. If the file is missing, installation can fill it from the local catalog when the repository, App name, command, full package version and source commit match. An installed version uses the same lookup with `taf install --repair`. [Repair installed Apps](../../dev/en/taf-core/hub-maintenance.md#explicit-repair)
+3. For each exact App release the Index selects a bundled file, a catalog ZIP or no description. `taf install` checks the selected source and English [`help-v1`](../../standards/en/taffish-project-spec.md#app-parameter-description). Only a cache miss for a selected archive needs a ZIP download. Use [description-only updates or repair](../../dev/en/taf-core/hub-maintenance.md#updating-only-installed-descriptions) for installed releases.
 4. Installation builds the command locally. Run the versioned command separately to verify its behavior.
 5. Containerized app images can be pulled by the local runtime.
 
@@ -400,7 +403,7 @@ While `taffish-hub` continues to migrate:
 3. After app publication, copy the snapshot to `apps-archive/<app>/versions/<version>/r<release>/`.
 4. Review upstream findings before changing any App source.
 5. `taffish-index` should index canonical GitHub state, not local staging as a formal source.
-6. `taffish.github.io` should display the index and not maintain a separate app list.
+6. `taffish.github.io` builds version pages from pinned Index and Catalog data. The Index determines the App list.
 7. Keep public guides in `taffish-docs` and workspace procedures in the local Hub maintainer handbook.
 8. `taffish.com` should remain the homepage and not become the app registry.
 
@@ -414,6 +417,6 @@ When changing `taffish-hub` structure, check:
 4. `update/updates.md` remains a human review queue.
 5. `repos/<name>` can still act as an independent GitHub repository root.
 6. `taffish-index` still scans GitHub organization, not local staging as formal source.
-7. `taffish.github.io` still reads from `taffish-index`.
+7. The published `taffish.github.io` receipt identifies the Index commit and Catalog snapshot used for the build.
 8. `taffish-docs` aligns with the public documentation entry point.
 9. `taffish.com/public` contains only deployable public content.

@@ -12,7 +12,7 @@ These two files are the common foundation of `taf-core`:
 
 ## Public API Groups
 
-`taf.core` currently exports:
+The table lists selected exports from `taf.core`. See [`taf-core/package.lisp`](../../../../taf-core/package.lisp) for the full list.
 
 | Category | API |
 | --- | --- |

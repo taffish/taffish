@@ -59,7 +59,7 @@
          ("diagnostic.alias-unrecognized" "The unversioned command entry does not match the expected local version; it was not executed." "不带版本号的命令入口与预期本地版本不符；未执行它。")
          ("diagnostic.alias-impact" "This warning concerns the command shortcut, not the integrity of versioned artifacts." "此警告针对命令快捷入口，不表示版本化产物损坏。")
          ("diagnostic.remedy.alias" "Inspect the reported entry and permissions. Use the versioned command {command} only if its separate installation check passes; back up local changes before any explicit reinstall. Doctor does not rewrite shortcuts." "请检查该入口及权限。只有对应安装检查通过后，才使用带版本命令 {command}；显式重装前先备份本地修改。doctor 不改写命令入口。")
-         ("error.unowned-bin-command" "[hub] command in the linked user bin does not match an installed launcher: {path}" "[hub] 用户 bin 链接目录中的命令与已安装的启动器不符：{path}")
+         ("error.unowned-bin-command" "[hub] command does not match a managed launcher for this app: {path}" "[hub] 命令与该应用受管理的启动器不符：{path}")
          ("error.unsafe-user-bin" "[hub] user bin must be a directory or a link to a separate command directory inside the selected home: {path}" "[hub] 用户 bin 必须是目录，或指向当前 home 内单独命令目录的链接：{path}")
          ("error.unsafe-installed-path" "[hub] refusing to remove an installation with inconsistent or unsafe paths: {path}. Inspect the metadata and restore the managed paths first; no files were removed by this deletion step." "[hub] 拒绝删除路径不一致或不安全的安装：{path}。请先检查安装记录并恢复正确的受管理路径；本次删除步骤未删除任何文件。")
          ("error.unsupported-install-schema" "[hub] refusing to remove an installation with an unsupported metadata schema: {path}. Check client compatibility first." "[hub] 拒绝删除使用未知记录格式的安装：{path}。请先检查客户端与格式的兼容性。")
@@ -106,6 +106,9 @@
          ("label.version" "version" "版本")
          ("label.release" "release" "发行序号")
          ("label.version-id" "version id" "版本标识")
+         ("label.interface" "interface" "参数说明")
+         ("label.interface-recommendation" "interface recommendation" "索引推荐的参数说明")
+         ("label.interface-updates" "interface updates" "待更新的参数说明")
          ("label.tag" "tag" "标签")
          ("label.license" "license" "许可证")
          ("label.command" "command" "命令")
@@ -166,13 +169,11 @@
          ("catalog.unchanged"
           "[TAF] interface catalog is up to date: {generation} ({apps} apps, {versions} versions, {archive})"
           "[TAF] 参数库已是最新版本 {generation}（{apps} 个应用，{versions} 个包装版本，{archive}）")
-         ("catalog.reused" "reused ZIP" "复用本地 ZIP")
-         ("catalog.fetched" "fetched ZIP" "已获取 ZIP")
+         ("catalog.reused" "reused manifest" "复用本地清单")
+         ("catalog.fetched" "fetched manifest" "已获取清单")
          ("catalog.warning"
-          "[TAF-WARNING] Could not update interface catalog ({stage}, {reason}). {detail} {state}"
-          "[TAF-WARNING] 参数库更新未完成（{stage}，{reason}）。{detail} {state}")
-         ("catalog.retained" "Previous catalog retained: {generation}." "已保留原参数库 {generation}。")
-         ("catalog.unavailable" "No verified local catalog is available." "本地暂无已验证的参数库。")
+          "[TAF-WARNING] Could not update interface catalog ({stage}, {reason}). {detail}"
+          "[TAF-WARNING] 参数库更新未完成（{stage}，{reason}）。{detail}")
          ("catalog.unsupported" "No trusted catalog source is configured for this index." "此索引未配置可信的参数库来源。")
          ("error.update-race" "[update] Another update changed this index. Retry taf update."
           "[update] 另一个进程已更新索引。请重试 taf update。")
@@ -301,6 +302,24 @@
          ("error.target-missing"
           "[{command}] app name or command name missing."
           "[{command}] 缺少应用名称或命令名称。")
+         ("error.ambiguous-version"
+          "[{command}] {value} is both a target and an upstream version of {query}. Specify VERSION-ID or use separate commands."
+          "[{command}] {value} 既是独立目标，也是 {query} 的上游版本。请指定完整 VERSION-ID 或分开执行。")
+         ("error.ambiguous-artifact"
+          "[{command}] {value} is both a versioned command and a version ID of {query}. Use {query} v{value} for that version or run separate commands."
+          "[{command}] {value} 既是带版本的命令，也是 {query} 的版本 ID。请用 {query} v{value} 指定该版本，或分开执行。")
+         ("error.index-identity"
+          "[{command}] inconsistent index record for {package} {version}. Check the index or specify a valid VERSION-ID."
+          "[{command}] 索引中 {package} {version} 的版本记录不一致。请检查索引或指定有效的完整 VERSION-ID。")
+         ("error.batch-conflict"
+          "[{command}] multiple targets would change the same path {path}. Check the target list."
+          "[{command}] 多个目标会修改同一路径 {path}，请核对目标列表。")
+         ("error.target-changed"
+          "[{command}] target {query} changed after preview. Check the selection and retry."
+          "[{command}] 目标 {query} 在预检后发生变化，请核对目标后重试。")
+         ("error.uninstall-version"
+          "[uninstall] {query} does not identify a separate installed app. To remove a version, specify the full VERSION-ID or exact versioned command name."
+          "[uninstall] {query} 未匹配到独立的已安装应用。卸载指定版本请使用完整 VERSION-ID 或精确版本命令名。")
          ("error.index-missing"
           "[{command}] local TAFFISH index does not exist: {path}
 Run `taf update` first."
@@ -490,8 +509,15 @@ Candidates: {candidates}"
          ("interface.would-adopt" "Would save interface ({source}, revision {revision})." "预计保存参数资料（{source}，修订 {revision}）。")
          ("interface.current" "Interface already present ({source}, revision {revision})." "已有有效参数资料（{source}，修订 {revision}）。")
          ("interface.retained" "Kept the existing interface." "保留原有参数资料。")
-         ("interface.not-synced" "No local interface catalog. Run taf update, then taf install APP VERSION --repair in the same scope." "本地参数库尚未同步。请在同一作用域运行 taf update，再用 taf install APP VERSION --repair 补齐。")
-         ("interface.not-listed" "No exact interface in local catalog {generation}." "本地参数库 {generation} 未收录此精确版本。")
+         ("error.interface-target" "Use one installed App and its full version ID, an exact artifact, or --all-installed." "请指定一个已装 App 和完整版本 ID、精确产物名或 --all-installed。")
+         ("error.interface-confirm" "Use either --dry-run or --yes." "--dry-run 和 --yes 不能同时指定。")
+         ("interface.totals" "Interfaces: {total} total, {pending} pending, {updated} updated, {current} current, {skipped} skipped, {failed} failed." "参数说明共 {total}，待更新 {pending}，已更新 {updated}，已是当前版 {current}，跳过 {skipped}，失败 {failed}。")
+         ("interface.recovery" "Recovery requires the exact original provenance digest." "只允许按原始凭据摘要尝试恢复。")
+         ("interface.fetch" "The selected ZIP still needs to be fetched and verified." "所选 ZIP 尚须按需获取并核验。")
+         ("interface.missing" "No interface published for this release." "此包装版本暂无参数说明。")
+         ("interface.unknown" "The Index has not confirmed this interface." "索引尚未确认本版参数说明。")
+         ("interface.not-synced" "No selected interface. Run taf update in the original scope." "未选定参数说明。请在原安装范围运行 taf update。")
+
          ("interface.unverified" "No verified source commit for catalog matching." "无法核实用于匹配参数库的源码提交。")
          ("interface.private" "No bundled interface in this local project." "本地项目未随包提供参数资料。")
          ("interface.invalid" "Interface unavailable [{reason}]. {detail}" "未能采用参数资料 [{reason}]。{detail}")

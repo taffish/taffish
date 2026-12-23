@@ -1,6 +1,6 @@
 interface:
-  display_name: "Reproducible Bioinformatics"
-  short_description: "Reproduce bioinformatics work and review TAFFISH behavior"
+  display_name: "TAFFISH · Reproducible Bioinformatics"
+  short_description: "Inspect TAFFISH Apps, draft Flows and check results"
 
 policy:
   allow_implicit_invocation: true

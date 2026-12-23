@@ -80,11 +80,15 @@ uses the same query.
 2. Choose an `entry` from `entries`. Set `scenario` for examples, conditions
    and expected results, or `parameter` for one field's full description.
    `query` filters entries or the selected entry's parameters.
-3. Save `appRef` for planning. For another page of the same query, pass
-   `interfaceSha256` and `nextOffset` as `offset`. For `help-v1` also send
-   `nextCursor` as `cursor` in the same session. Optionally echo its `queryId`.
-   A new selection starts without `queryId`, `cursor` or `offset`. Restart if
-   the digest changes. `limit` accepts 1–30, defaults to 10 and caps the row count.
+3. Save `appRef` for planning. For follow-up queries and App plans, send
+   `interfaceSha256` and, when supported, `provenanceSha256` from the same local
+   response. The optional second digest pins the source and review evidence
+   even when the text is unchanged. If either digest changes, query again,
+   rebuild any plan and request a fresh review before execution.
+4. To continue the same query, keep the same server process and selectors.
+   Pass `nextOffset` as `offset` and `nextCursor` as `cursor`. You can also send
+   the matching `queryId`. For a new selection omit `queryId`, `cursor` and
+   `offset`. The row limit `limit` defaults to 10 and accepts 1–30.
 
 For a location `business-error`, read the message. For an interface failure,
 check [`status` and `reason`](../../../standards/en/mcp-interface-spec.md#installed-interface-and-invocation-plans).
@@ -117,12 +121,13 @@ Configure `TAFFISH_MCP_MODE` in the server process. Unknown values select
 
 Use `taffish_get_version` with `includeIdentity=true` to compare local files and receipts. Scope each mode to its connection. See [paired setup](usage.md#prepare-and-run-in-one-conversation). All modes expose `taffish_plan_install` and `taffish_plan_uninstall` for previews without a write option.
 
-`taffish_update_index` also syncs the approved interface catalog when the caller
-sets `syncInterfaceCatalog: true`. This leaves installed Apps untouched.
-Use the CLI for any separately authorized repair.
+`taffish_update_index` also caches the small Catalog v2 manifest when the caller
+sets `syncInterfaceCatalog: true`. This leaves installed Apps untouched. An authorized installation can fetch the selected ZIP.
+Use the CLI for separately authorized `taf upgrade --interfaces` or repair.
 
 `taffish_plan_invocation` prepares a preview. For `kind: "app"` pass
 `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and typed `values`.
+Include `provenanceSha256` from the same lookup when supported.
 For `file` or `project` use `path` or `startDir`, respectively. Declare any
 input files, expected output files and stdin source. Running local code
 requires the separate `TAFFISH_MCP_ALLOW_CODE=1` opt-in. Check the exact

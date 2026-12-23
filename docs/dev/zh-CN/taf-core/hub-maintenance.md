@@ -4,12 +4,13 @@
 
 ## 作用
 
-这些 API 回答四类问题：
+维护接口可以回答以下问题。
 
 1. 哪些已安装 app 旧于本地 index？（`hub-outdated`）
 2. 如果安装 index 中所有 app，会发生什么？（`hub-install-all`）
 3. 如果把本地 app 升级到 index latest，会发生什么？（`hub-upgrade`）
 4. 哪些本地旧版本可以安全移除？（`hub-prune`）
+5. 哪些已安装版本的参数资料可以[单独更新](#单独更新已安装版本的说明)？（`hub-upgrade-interfaces`）
 
 这些命令有意保持保守。CLI 层的 `taf install --all`、`taf upgrade` 和 `taf prune` 默认都是
 dry-run，只有显式传入 `--yes` 才会修改本地文件。
@@ -29,7 +30,7 @@ dry-run，只有显式传入 `--yes` 才会修改本地文件。
 2. `apps/*/*/install.json`
 3. 本地 install metadata 中的 package name、command name、version、origin、kind 等字段
 
-`hub-outdated` 和 `hub-upgrade` 以 index 的 `latest` record 作为在线目标。
+比较软件版本时，`hub-outdated` 和 `hub-upgrade` 以索引的 `latest` 记录为目标。
 该身份已经安装时视为 current，否则用统一版本比较器判断本地优先级，不自动降级。
 如果本地安装 metadata 标记
 `origin_kind = local-project`，则认为它是本地/私有安装，不会用公开 index 自动升级。
@@ -38,7 +39,7 @@ dry-run，只有显式传入 `--yes` 才会修改本地文件。
 
 ## Kind 过滤
 
-批量操作支持 `:tool`、`:flow` 或 `:all`。
+软件维护支持 `:tool`、`:flow` 或 `:all`。单独更新资料不接受类型筛选。
 
 kind 优先来自 install metadata。对于旧安装，代码会回退到 index metadata，
 或检查已安装源码项目。
@@ -119,7 +120,7 @@ app 都会影响耗时。测试方式见[规模测试](../../../../test/README.m
 
 ## JSON 契约
 
-普通维护结果（未设置 `:repair-p t`）使用机器可读 schema：
+`hub-install-all`、`hub-outdated`、`hub-upgrade` 和 `hub-prune` 在修复模式以外的软件维护计划使用以下 schema。
 
 ```text
 taffish.package-plan/v1
@@ -137,11 +138,11 @@ taffish.package-plan/v1
 item 还增量提供 `validation` / `validations` 证据，包括 state、问题代码、路径和详情。
 缺省可选值或空 issues 列表可能为 JSON `null`，调用者不能假设每个 item 都有验证信息。
 
-典型 status 包括 `current`、`outdated`、`ahead`、`missing-index`、
-`local-project` 和 `not-installed`。
+软件维护结果中，JSON 字段 `items[].status` 的常见值有 `current`、
+`outdated`、`ahead`、`missing_index`、`local_project` 和 `not_installed`。
 
-典型 action 包括 `skip`、`install`、`upgrade`、`install-latest` 和
-`remove-old`。
+`items[].action` 的常见值有 `skip`、`install`、`upgrade`、`install_latest` 和
+`remove_old`。
 
 ## 文本展示契约
 
@@ -156,6 +157,22 @@ entries，方便自动化检查完整决策集合。
 `taf doctor hub --verbose` 保留逐项检查及依据；`--json` 保留全部结构化条目和问题。
 摘要不会截断底层结果。共享显示宽度 helper 使用保守 Unicode 宽度，不按语言补空格；
 长字段或复杂文本退回 label/value 分行，字段值不截断。
+
+## 单独更新已安装版本的说明
+
+`taf outdated --json` 的 `items` 列出软件，`interfaces` 逐个安装版本比较资料。查看 `active`、`recommended`、`cached` 和 `requires_fetch`。即使软件已是最新版，也可能有新说明。用 `taf which APP VERSION-ID --json` 查看本地凭据，用 `taf info APP VERSION-ID --json` 查看 Index 记录。
+
+预演 `taf install --all` 和软件升级时，`items[].interface` 描述目标发行版。选用 Catalog 时，`needs_fetch_p` 表示是否还需获取 ZIP。`interfaces` 中已知的来源或清单拒绝会显示 `invalid`、具体原因和 `requires_fetch=false`。本地启用的资料另行列出。
+
+```sh
+taf upgrade --interfaces agat 1.7.0-r1
+taf upgrade --interfaces agat 1.7.0-r1 --yes
+taf upgrade --interfaces --all-installed --json
+```
+
+指定包名或命令名加完整包装版本、一个精确产物名，或显式传入 `--all-installed`，系统安装沿用 `--system`。默认只读本地预演，只有 `--yes` 允许获取并启用，不能和 `--dry-run` 并用。此模式不与软件升级、清理或强制安装混用。本体损坏需单独修复。
+
+`taf.core:hub-upgrade-interfaces` 接受 `:targets` 或 `:all-installed-p t`、安装范围及目录选项、`:dry-run-p`、`:yes-p`、`:verbose` 和 `:json-p`。JSON 协议 `taffish.interface-upgrade/v1` 按版本报告 `would-update`、`current`、`updated`、`skipped` 或 `failed`。批量可跳过私有 App 或明确无推荐的版本。显式请求未满足或任一项失败返回 1。解决原因后重试，已成功的版本保持不变。
 
 ## 显式修复
 
@@ -172,16 +189,20 @@ taf install --all-installed --repair --user
 taf install --all-installed --repair --user --yes
 ```
 
-批量修复有两种选择方式：`--all --repair` 只检查已安装的 `index.latest`，
-未安装的最新版会跳过，不会补装。`--all-installed --repair` 从本地枚举全部已安装版本，
+批量修复有两种选择方式。`--all --repair` 只检查已安装的 `index.latest` 推荐版本，
+跳过未安装的推荐版本，不会补装。`latest: null` 的包没有修复目标，不计入
+`skipped_not_installed`。`--all-installed --repair` 从本地枚举全部已安装版本，
 包括历史版本；不升级、不安装缺失版本或依赖、不清理。两者都默认预览，确认后加
 `--yes` 才执行，也都支持 `--json`、作用域和类型筛选。两种选择器不能并用，也不能与
-显式目标并用；`--all-installed` 必须配合 `--repair`。显式版本目标使用 `--dry-run`
+显式目标并用；在 `taf install` 中，`--all-installed` 必须配合 `--repair`。显式版本目标使用 `--dry-run`
 预览，去掉该参数即执行。
 
-已通过验证的 App 本体仍记为 `skip / already-verified`。[共享的安装后检查](hub-install-uninstall.md)
-仍可补齐缺失的参数资料，或为完全相同的安装身份采用更高的库描述修订。拒绝库修订降级和
-同修订不同正文。资料无变化时无需写入。仅补资料时全程离线，只写对应版本的 `interfaces/`，
+已通过验证的 App 本体仍记为 `skip / already-verified`。[共享的安装后检查](hub-install-uninstall.md#安装后的参数资料检查)
+仍可为同一发行版补齐缺失资料、采用更高修订，或在原文相同时切换来源。
+拒绝降级和同修订不同正文。资料无变化时无需写入或下载。
+
+预检通过后，实际修复可在获取安装写锁前下载指定 ZIP，锁内复核计划。
+仅更新资料时，启用的副本位于对应版本的 `interfaces/`，
 保持源码、构建快照、`install.json`、依赖、启动器及别名不变。
 
 缺失或不可读的安装记录、已不在索引中的版本会保留为受阻目标，不会静默漏掉。
@@ -193,7 +214,7 @@ taf install --all-installed --repair --user --yes
 旧清单缺失只能由重新构建并验证产生新证据，不能伪造历史摘要。未知元数据格式、私有/未知/
 冲突来源、自定义命令入口、不安全或不可读路径均拒绝覆盖。
 
-执行前在 home/bin 写锁内重新检查计划。原本只补资料的操作不能在复查时扩大为重建。
+改动安装前在 home/bin 写锁内重新检查计划。原本只补资料的操作不能在复查时扩大为重建。
 每次重建 App 时，在暂存根准备匹配的参数资料，适用时保留核验过的副本。
 切换前后都验证 App 本体。备份和回滚覆盖整个安装根及其资料。重建失败时保留恢复材料。
 运行中断保留事务日志并阻止盲目重试。应保留日志和备份供恢复核对，不能通过删除

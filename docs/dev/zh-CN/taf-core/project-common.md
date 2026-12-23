@@ -12,7 +12,7 @@
 
 ## 公开 API 分组
 
-`taf.core` 当前导出：
+下表选列 `taf.core` 的部分导出符号。完整清单见 [`taf-core/package.lisp`](../../../../taf-core/package.lisp)。
 
 | 类别 | API |
 | --- | --- |

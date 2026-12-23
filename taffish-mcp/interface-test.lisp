@@ -10,6 +10,7 @@
   (let* ((schema (gethash "inputSchema" (%interface-tool)))
          (fields (gethash "properties" schema)))
     (han.test:check-equal '("target") (coerce (gethash "required" schema) 'list))
+    (han.test:check-true (gethash "provenanceSha256" fields))
     (han.test:check-true (search "entries[].id" (gethash "description" (gethash "entry" fields))))
     (han.test:check-true (search "scenarios[].key" (gethash "description" (gethash "scenario" fields))))))
 
@@ -54,7 +55,8 @@
                   {\"id\":\"#count\",\"baseCommand\":[\"taf-example\",\"count\"],
                    \"inputs\":[{\"id\":\"literal.id\",\"type\":\"boolean\",\"default\":false}],
                    \"taffish:form\":{},\"outputs\":[] }]}"))
-         (view (list :document doc :scope :user :profile "help-v1" :sha256 "fixture"))
+         (view (list :document doc :scope :user :profile "help-v1" :sha256 "fixture"
+                     :review "verified" :review-sha256 "review" :provenance-sha256 "first"))
          (first (%interface-data view (%json-object (cons "limit" 1))))
          (second (%interface-data view (%json-object (cons "limit" 1) (cons "offset" 1)
                                                      (cons "cursor" (gethash "nextCursor" first))
@@ -65,6 +67,12 @@
     (han.test:check-equal 1 (gethash "nextOffset" first))
     (han.test:check-equal :null (gethash "nextOffset" second))
     (han.test:check-equal "#count" (gethash "id" (aref (gethash "entries" second) 0)))
+    (han.test:check-equal "review" (gethash "reviewSha256" first))
+    (setf (getf view :provenance-sha256) "second")
+    (han.test:check-error (error)
+      (%interface-data view (%json-object (cons "limit" 1) (cons "offset" 1)
+                                         (cons "cursor" (gethash "nextCursor" first))
+                                         (cons "interfaceSha256" "fixture"))))
     (han.test:check-equal "literal.id" (gethash "id" (aref (gethash "parameters" entry) 0)))
     (han.test:check-equal nil (gethash "default" (gethash "parameter" param) :missing))
     (han.test:check-error (error) (%interface-data view (%json-object (cons "offset" 1))))

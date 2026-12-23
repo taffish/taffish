@@ -12,6 +12,26 @@ This page records the TAF language draft. It is more concrete than [TAF Language
 | `<taffish>` inline composition syntax | Experimental | implementation exists, but full language boundary needs Hub/flow cases. |
 | `taf-app` command mode | Experimental | usable now; user-visible semantics may still be refined. |
 
+## Positional Inputs and Inline Calls
+
+Here `::$1::` is the first required positional argument and `::$2::` the next.
+Positions must be contiguous and can start at one or zero. If `::$0::` is
+present, `::$1::` refers to the second argument. These
+tokens work directly without an `ARGS` block. A bare `$1` belongs to the
+generated shell. Keep shell syntax outside the inline call.
+
+```taf
+RUN
+<taffish>
+[[taf: taf-report-v1.0.0-r1 ]] > "::$1::"
+```
+
+This example uses a placeholder launcher and a trusted output path. Quotes
+preserve ordinary spaces. Substitution inserts raw text, so arbitrary shell
+characters need separate review. See [argument passing](argument-passing.md#required-positional-arguments)
+for a compile check and [parent and child Flows](argument-passing.md#parent-and-child-flows)
+for pipelines.
+
 ## File Model
 
 A TAF file is a text file. The current lexer supports LF, CRLF, and CR line endings. The compiler converts TAF source into shell; runtime behavior is determined by emitters matched by tags.

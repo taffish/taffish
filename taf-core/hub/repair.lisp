@@ -353,7 +353,6 @@ the --all caller alone may count not-installed as skipped-not-installed."
 ;;;; No automatic stale-lock stealing or journal replay. Interrupted transactions
 ;;;; retain their owner record, intent journal, backups, and failed artifacts.
 
-(defvar *hub-write-lock-token* nil)
 (defvar *hub-repair-transaction-test-hook* nil)
 (defvar *hub-repair-active-journal* nil)
 
@@ -791,6 +790,24 @@ Callers must bypass this function for dry runs and missing-target no-ops."
           (han.path:->namestring (han.path:join-path source "target/" (getf result :artifact-name))))
     (%hub-post-install staged :previous-root (getf transaction :root))))
 
+(defun %hub-repair-switch-root (transaction result interface)
+  (let ((object (getf transaction :journal-object))
+        (root (getf transaction :root)))
+    (flet ((switch ()
+             (%hub-repair-journal-phase transaction "backup-root-intent")
+             (%hub-repair-rename root (getf transaction :backup-root) t)
+             (setf (gethash "old_root_moved" object) t)
+             (%hub-repair-journal-phase transaction "root-backed-up")
+             (%hub-repair-journal-phase transaction "switch-root-intent")
+             (%hub-repair-rename (getf transaction :stage-root) root t)
+             (setf (gethash "new_root_placed" object) t)
+             (%hub-repair-journal-phase transaction "root-switched")))
+      ;; Only a newly adopted selection needs the Index locked across
+      ;; publication. Rebuilding or retaining a previous copy needs no fetch.
+      (if (eq (getf interface :status) :adopted)
+          (%hub-publish-interface result #'switch)
+          (switch)))))
+
 (defun %hub-repair-apply-one (plan)
   "Apply one installed-identity repair under the caller's matching writer lock."
   (unless (%hub-repair-lock-covers-p (getf plan :home) (getf plan :bin-dir))
@@ -847,14 +864,7 @@ Callers must bypass this function for dry runs and missing-target no-ops."
             ;; old permissions (especially for system installs used by others).
             (%hub-repair-run "chmod" (list (han.json:get-json object "old_root_mode")
                                            (han.path:->namestring (getf transaction :stage-root))))
-            (%hub-repair-journal-phase transaction "backup-root-intent")
-            (%hub-repair-rename (getf transaction :root) (getf transaction :backup-root) t)
-            (setf (gethash "old_root_moved" object) t)
-            (%hub-repair-journal-phase transaction "root-backed-up")
-            (%hub-repair-journal-phase transaction "switch-root-intent")
-            (%hub-repair-rename (getf transaction :stage-root) (getf transaction :root) t)
-            (setf (gethash "new_root_placed" object) t)
-            (%hub-repair-journal-phase transaction "root-switched")
+            (%hub-repair-switch-root transaction result (getf plan :interface))
             (dolist (entry (getf transaction :entries))
               (unless (han.json:get-json entry "unchanged")
               (let* ((role (han.json:get-json entry "role")) (final (han.json:get-json entry "final"))

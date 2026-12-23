@@ -544,16 +544,28 @@
                           (getf info :release))
                   t))))))
 
-(defun %normalize-dependency-query (query existing)
-  (multiple-value-bind (command version exact-p)
-      (%parse-artifact-dependency-query query)
-    (unless exact-p
-      (setf command query
-            version (cdr (assoc query existing :test #'string=))))
-    (list :command command
-          :version (or version "latest")
-          :query query
-          :exact-p exact-p)))
+(defun %normalize-dependency-query (query existing error-prefix)
+  ;; Both command names and versions can contain "-v". Resolve a declared
+  ;; command or artifact before inferring a split for a new dependency.
+  (let ((declared (assoc query existing :test #'string=))
+        (exact-p nil))
+    (loop for split = (search "-v" query) then (search "-v" query :start2 (+ split 2))
+          while split
+          do (let ((pair (cons (subseq query 0 split) (subseq query (+ split 2)))))
+               (when (and (member pair existing :test #'equal)
+                          (%parse-dependency-version-tag (subseq query (1+ split))))
+                 (when declared
+                   (%project-error "check-dependency-ambiguous"
+                                   :prefix error-prefix :query query))
+                 (setf declared pair exact-p t))))
+    (multiple-value-bind (command version exact)
+        (if declared
+            (values (car declared) (cdr declared) exact-p)
+            (%parse-artifact-dependency-query query))
+      (list :command (or command query)
+            :version (or version "latest")
+            :query query
+            :exact-p exact))))
 
 (defun %add-normalized-dependency (dependency dependencies
                                    &key (error-prefix "[check]"))
@@ -580,7 +592,7 @@
     (dolist (query queries)
       (setf dependencies
             (%add-normalized-dependency
-             (%normalize-dependency-query query existing)
+             (%normalize-dependency-query query existing error-prefix)
              dependencies
              :error-prefix error-prefix)))
     (nreverse dependencies)))

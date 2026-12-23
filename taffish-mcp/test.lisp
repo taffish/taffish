@@ -388,6 +388,52 @@ Initial MCP project test release.
     (han.test:check-true (search "Purpose:" english))
     (han.test:check-false (search "用途：" chinese))))
 
+(han.test:deftest test-taffish-mcp-history-only-reads-user-log ()
+  (let ((root (%mcp-test-temp-root)))
+    (unwind-protect
+         (with-mcp-env ("TAFFISH_MCP_MODE" "classic")
+           (let* ((tool (%mcp-test-tool "taffish_list_history"))
+                  (fields (%json-get (%json-get tool "inputSchema") "properties"))
+                  (args (%json-object (cons "userHome" (han.path:->namestring root))
+                                      (cons "scope" "user"))))
+             (han.test:check-true (%json-get fields "userHome"))
+             (han.test:check-false (%json-get fields "systemHome"))
+             (han.test:check-equal '("user") (coerce (%json-get (%json-get fields "scope") "enum") 'list))
+             (%mcp-test-write-file (han.path:join-path root "logs/history.jsonl")
+                                   (format nil "{\"id\":\"personal\"}~%"))
+             (flet ((query () (call-tool "taffish_list_history" args)))
+               (han.test:check-equal 1 (%json-get (%mcp-test-structured (query)) "count"))
+               (setf (gethash "scope" args) "system")
+               (han.test:check-true (%json-get (query) "isError"))
+               (remhash "scope" args)
+               (setf (gethash "systemHome" args) (han.path:->namestring root))
+               (han.test:check-true (%json-get (query) "isError"))
+               (remhash "systemHome" args)
+               (dolist (bad '(:null "" 123))
+                 (setf (gethash "userHome" args) bad)
+                 (han.test:check-true (%json-get (query) "isError"))))))
+      (han.path:delete-directory-tree root :if-does-not-exist :ignore))))
+
+(han.test:deftest test-taffish-mcp-flow-step-home-selection ()
+  (let ((root (%mcp-test-temp-root)))
+    (unwind-protect
+         (let* ((bad (han.path:join-path root "bad/"))
+                (empty (han.path:join-path root "empty/"))
+                (args (%json-object (cons "step" 1)
+                                    (cons "userHome" (han.path:->namestring bad))
+                                    (cons "systemHome" (han.path:->namestring empty))))
+                (steps (vector (list :command "taf-demo-v0.1-r1"))))
+           (ensure-directories-exist empty)
+           (%mcp-test-write-file (han.path:join-path bad "apps/demo/0.1-r1/install.json") "{")
+           (with-mcp-env ("TAFFISH_USER_HOME" (han.path:->namestring empty))
+             (with-mcp-env ("TAFFISH_SYSTEM_HOME" (han.path:->namestring bad))
+               (han.test:check-equal "installation" (getf (%flow-selection steps args) :reason))
+               (setf (gethash "scope" args) "system")
+               (han.test:check-equal "not-installed" (getf (%flow-selection steps args) :reason))
+               (remhash "systemHome" args)
+               (han.test:check-equal "installation" (getf (%flow-selection steps args) :reason)))))
+      (han.path:delete-directory-tree root :if-does-not-exist :ignore))))
+
 (han.test:deftest test-taffish-mcp-get-config-observes-default-auto ()
   (let ((root (%mcp-test-temp-root)))
     (unwind-protect
@@ -456,6 +502,21 @@ Initial MCP project test release.
     (han.test:check-true
      (search "taffish_compile_source"
              (han.json:get-json structured "text")))))
+
+(han.test:deftest test-taffish-mcp-positional-help ()
+  (dolist (topic '("language" "arguments" "flow"))
+    (let* ((reply (call-tool "taffish_get_help" (%json-object (cons "topic" topic))))
+           (page (han.json:get-json (%mcp-test-structured reply) "text")))
+      (han.test:check-true (search "::$1::" page))
+      (unless (string= topic "arguments")
+        (han.test:check-true (search "[[taf:" page))))))
+
+(han.test:deftest test-taffish-mcp-positional-bases ()
+  (dolist (body '("echo ::$0:: ::$1::" "echo ::$1:: ::$2::"))
+    (let* ((args (%json-object (cons "source" (format nil "<shell>~%~A~%" body))
+                               (cons "args" (vector "first" "second"))))
+           (data (%mcp-test-structured (call-tool "taffish_compile_source" args))))
+      (han.test:check-true (search "echo first second" (han.json:get-json data "shell"))))))
 
 (han.test:deftest test-taffish-mcp-get-app-help ()
   (let* ((result (call-tool
@@ -1143,6 +1204,16 @@ Initial MCP project test release.
                             (han.json:get-json structured "operation"))
       (han.test:check-equal 1 (han.json:get-json summary "total"))
       (han.test:check-equal 0 (han.json:get-json summary "outdated"))
+      (let* ((item (aref (gethash "interfaces" structured) 0))
+             (active (gethash "active" item))
+             (args (%json-object (cons "target" "taf-mcp-demo-v0.1.0-r1")
+                                 (cons "userHome" (han.path:->namestring user-home))
+                                 (cons "systemHome" (han.path:->namestring system-home)))))
+        (han.test:check-equal "unavailable" (gethash "status" active))
+        (han.test:check-equal :null (gethash "provenance_sha256" active))
+        (delete-file (han.path:join-path user-home "index/current.json"))
+        (han.test:check-true
+         (equalp active (gethash "interface" (%mcp-test-structured (call-tool "taffish_locate_app" args))))))
       (han.test:check-equal 1 (han.json:get-json summary "current")))))
 
 (han.test:deftest test-taffish-mcp-plan-install-all-is-dry-run ()
@@ -1155,10 +1226,14 @@ Initial MCP project test release.
            (ensure-directories-exist source-root)
            (uiop:with-current-directory (source-root)
              (taf.core:project-new "mcp-demo" '("--tool")))
-           (%mcp-test-write-current-index
-            user-home
-            (%mcp-test-app-index
-             (han.path:join-path source-root "mcp-demo")))
+           (let* ((index (han.json:parse-json (%mcp-test-app-index (han.path:join-path source-root "mcp-demo"))))
+                  (package (gethash "mcp-demo" (gethash "packages" index)))
+                  (record (gethash "0.1.0-r1" (gethash "versions" package))))
+             (setf (gethash "interface" record)
+                   (%json-object (cons "source" "bundled") (cons "revision" 2)
+                                 (cons "path" "docs/interface.cwl") (cons "bytes" 8)
+                                 (cons "sha256" (make-string 64 :initial-element #\a))))
+             (%mcp-test-write-current-index user-home (han.json:encode-json index)))
            (let* ((result (call-tool
                            "taffish_plan_install_all"
                            (%json-object
@@ -1171,6 +1246,10 @@ Initial MCP project test release.
              (han.test:check-equal t (han.json:get-json structured "ok"))
              (han.test:check-equal "install_all"
                                    (han.json:get-json structured "operation"))
+             (let ((preview (gethash "interface" (aref (gethash "items" structured) 0))))
+               (han.test:check-equal "would_adopt" (gethash "status" preview))
+               (han.test:check-equal "bundled" (gethash "source" preview))
+               (han.test:check-equal 2 (gethash "revision" preview)))
              (han.test:check-equal t
                                    (han.json:get-json structured "dry_run_p"))
              (han.test:check-equal 1 (han.json:get-json summary "total"))
@@ -1663,3 +1742,23 @@ Initial MCP project test release.
        (error () t)))
     (setf (gethash "entry" query) "other")
     (han.test:check-true (eq other (%interface-selection entries query)))))
+
+(han.test:deftest test-taffish-mcp-app-help-binding-and-slot-queries ()
+  (let* ((args (%json-object (cons "topic" "app")))
+         (text (%mcp-test-reply-text (call-tool "taffish_get_help" args))))
+    (dolist (field '("executionEligible" "binding.diagnostics" "binding.assessment.effects"
+                     "diagnostics and assessment.effects" "slotResolution.helpQuery unchanged"
+                     "slotResolution.trail separately"))
+      (han.test:check-true (search field text)))))
+
+(han.test:deftest test-taffish-mcp-project-prompts-use-declared-entry ()
+  (let ((prompts (han.json:get-json (prompts-list) "prompts")))
+    (dolist (name '("debug-taffish-project" "explain-taf-script"))
+      (let* ((prompt (find name prompts :test #'equal
+                           :key (lambda (item) (han.json:get-json item "name"))))
+             (result (get-prompt name (%json-object)))
+             (message (aref (han.json:get-json result "messages") 0))
+             (text (han.json:get-json (han.json:get-json message "content") "text")))
+        (han.test:check-false (search "main.taf" (han.json:get-json prompt "description")))
+        (dolist (field '("project.ok" "paths.main_file" "project.error"))
+          (han.test:check-true (search field text)))))))

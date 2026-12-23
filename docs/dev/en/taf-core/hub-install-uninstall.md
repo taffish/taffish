@@ -8,7 +8,7 @@
 
 1. Resolve query and version.
 2. Resolve source URL and apply source rewrite.
-3. Resolve dependencies.
+3. Resolve dependencies. Before taking installation locks, prepare the selected descriptions for the targets and any missing dependencies.
 4. Clone or copy source.
 5. If the index provides `source.commit`, verify Git `HEAD` and clean worktree.
 6. Call `project-build` to build command wrapper.
@@ -22,6 +22,14 @@ reading the index. It uses `%read-checked-project` to validate the project and
 builds an in-memory record from `taffish.toml`. The same installer records
 `[local-project] <PROJECT-DIR>` as the origin. This path does not automatically
 install dependencies and accepts only a bundled interface.
+
+## Checking multiple targets
+
+`hub-install-many` resolves all direct targets against one index snapshot before installing any app or dependency. An unknown, ambiguous or duplicate target blocks the batch, including with `--force`. Preview and installation use the same [selection rules](../../../standards/en/hub-index-spec.md#query-resolution). Later failures during download, dependency installation or build can leave earlier successful installations in place.
+
+On case-insensitive volumes, versions that differ only in letter case can share a path. Even `--force` cannot replace a different version at that path. On case-sensitive volumes they can coexist.
+
+If an earlier app installs a later target as a dependency in the same batch, the installer reuses that result only for the same package and full ID. If the dependency pins r1 and the direct target selects r2, both versions are installed. Installations that predate the batch still undergo the normal duplicate check.
 
 ## Installation Directory
 
@@ -38,9 +46,11 @@ source/
 install.json
 interfaces/                 # optional, specific to this installed version
   current.json
+  blocked.json              # recovery pin
   generations/<id>/
     interface.cwl
     provenance.json
+    review.json             # v2 catalog selections only
 ```
 
 User installs place launchers under the user home. System installs use the configured system bin directory. The user paths are as follows.
@@ -54,24 +64,18 @@ The artifact launcher selects the exact version. The unversioned alias selects t
 
 ## Interface After Installation
 
-`hub/install-interface.lisp` checks the installed identity and prefers the
-original `docs/interface.cwl`. The source and frozen copy must agree, and
-the document must pass the shared static checks as `ready`. A template,
-invalid file or unsupported profile is reported and prevents catalog fallback.
-The same checks apply to installed copies. The only supported profile is [`help-v1`](../../../standards/en/taffish-project-spec.md#app-parameter-description).
+The local Index selects the description for the exact App version. An explicit recommendation requires the installed project, scope, receipt, repository, command, version and verified source commit to agree. Only a ready English [`help-v1` description](../../../standards/en/taffish-project-spec.md#app-parameter-description) can be adopted.
 
-For a pinned Git source, the regular file in the selected commit must match the installed bytes, even when checkout filters apply. An ignored file absent from that commit cannot qualify as bundled. A confirmed absence allows lookup in the same scope's [local catalog](hub-index-query.md). Without local Git objects, a verified legacy receipt can support this lookup only if both the source and the frozen copy lack the file. The canonical repository,
-app name, complete version including `-rN`, command and verified source commit
-must match exactly. The reader checks the selected CWL and approval record
-offline. Missing or rejected data does not roll back a successful app install.
-Run `taf update` to refresh the catalog, then use
-[`taf install APP VERSION --repair`](hub-maintenance.md) for an existing version.
-Ordinary repeat installation retains its duplicate check.
+| Index `interface` | Installer behavior |
+| --- | --- |
+| `source: bundled` | Verify the revision, length and SHA-256 of `docs/interface.cwl`. The installed source and frozen copy must agree. For pinned Git sources the bytes must match a regular file in that commit, including when checkout filters apply. |
+| `source: catalog` | Use the [selected ZIP](hub-index-query.md#interface-catalog) even if the App ships a file. Check the archive, its two members (`interface.cwl` and `review.json`), their lengths and digests, the review and the release identity. |
+| `null`, `status: unknown` or `status: conflict` | Respect the distinction between no recommendation, an unconfirmed choice and a conflict. None authorizes new data. |
+| Field absent on a legacy record | Check only the bundled file. Private `--from` installations also use only their own bundle. |
 
-`hub/install-interface-store.lisp` writes the original bytes and provenance
-as a pair, then atomically switches `interfaces/current.json`. The installed
-copy remains readable without the shared catalog. Uninstall removes it with
-that version's root and leaves the shared catalog intact.
+An actual install may fetch the exact version ZIP on a cache miss. It rechecks cached bytes and checks the Index again before publishing. A failed check never authorizes another source. Missing or rejected data leaves a successful App installation in place. Repeating an ordinary install for an existing version does not refresh its data. Use [`taf upgrade --interfaces`](hub-maintenance.md#updating-only-installed-descriptions) for that.
+
+`hub/install-interface-store.lisp` stores the original bytes with provenance and, for new catalog entries, the review. It pins the provenance digest in `blocked.json` before atomically switching `interfaces/current.json`. A valid installed copy remains readable without the Index or shared cache. Uninstall removes it with the version root and leaves the shared cache intact.
 
 ## Install Metadata
 
@@ -127,11 +131,13 @@ Install recursively installs dependencies and uses `*hub-install-stack*` to dete
 
 ## force And dry-run
 
-`force-p` allows replacing an existing install root or launcher. `dry-run-p` returns only the planned result and does not clone, build, or write files.
+`force-p` allows reinstallation of the same App and version. It cannot take over an unrelated directory or command. `dry-run-p` returns only the planned result and does not clone, build, or write files.
 
-The preview adds `:path-effects`, `:install-dependencies-p` and `:dependency-preview` to each installation result. It examines direct dependencies against the local index and paths without refreshing aliases. See [package preview fields](../../../standards/en/mcp-interface-spec.md#package-previews) for the JSON equivalents and their limits.
+The preview adds `:path-effects`, `:install-dependencies-p` and `:dependency-preview` to each installation result. It checks the selected paths for conflicts with recursively required installations. It reports direct dependencies against local records without refreshing aliases. See [package preview fields](../../../standards/en/mcp-interface-spec.md#package-previews) for the JSON equivalents and their limits.
 
-On installation failure, written launchers and install root are cleaned up to avoid half-installed state.
+On a forced reinstall, TAFFISH preserves prior generations and recovery pins only for the same verified Hub release, including the scope, repository, package, command, version and commit. A failed rebuild attempts to restore the original root when safe. Check the launcher separately as it may already have been removed.
+
+Before a forced reinstall or full repair, TAFFISH skips the ZIP if it can verify that the active description will be kept at the same or a higher revision. Damaged descriptions can still be retrieved. If the Index changes during a full repair, TAFFISH rechecks the existing description before retaining it. Retry the description update after refreshing the Index.
 
 ## Role Of uninstall
 
@@ -151,7 +157,9 @@ Uninstall can match:
 2. artifact name.
 3. command base.
 
-If multiple versions match and no version-id is specified, the user is asked to specify the version explicitly.
+Removal uses only local installation records in the selected scope. When several versions match, give a full ID or an exact artifact name. A bare upstream version cannot select a package for removal.
+
+`hub-uninstall-many` checks the direct targets before the first deletion. The CLI accepts `taf uninstall gget kraken2` if both names resolve independently. If `0.30.8` does not name another installed target, `taf uninstall gget 0.30.8` fails without deleting anything, even with `--force`. Repeating `taf uninstall --force gget 0.30.8-r2` still succeeds when the exact version is already absent.
 
 ## Modification Guide
 

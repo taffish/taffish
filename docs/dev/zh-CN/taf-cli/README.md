@@ -69,22 +69,37 @@ user
 
 ## Hub 维护命令
 
-package 维护命令面采用保守 CLI 模式：
+用 `taf info gget 0.30.8` 查看该上游版本已收录的最高包装号，用 `taf install --dry-run gget 0.30.8` 预演安装。若要在索引刷新后仍指定同一包装，请传完整 ID，例如 `taf install gget 0.30.8-r2`。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
+
+只有普通索引安装和信息查询支持这一简写。卸载时可用 `taf uninstall gget 0.30.8-r2` 或 `taf uninstall taf-gget-v0.30.8-r2`。仍可批量指定相互独立的目标，安装和卸载会在写入前[检查目标](../taf-core/hub-install-uninstall.md)。
 
 | 命令 | 默认行为 |
 | --- | --- |
+| `taf update` | 刷新索引并检查可选的参数库清单。后续安装时可能获取[指定版本的单件 ZIP](../taf-core/hub-install-uninstall.md#安装后的参数资料检查)。 |
 | `taf install --all` | 为 `--kind`、`--tools` 或 `--flows` 选中的全部 indexed apps 输出 dry-run 计划。 |
 | `taf install TARGET... --repair` | 显式修复已有身份；添加 `--dry-run` 才只预览、不执行。 |
 | `taf install --all --repair` | 默认预览已安装的 index.latest 身份，`--yes` 才执行；保留 kind 和 scope 筛选。 |
 | `taf install --all-installed --repair` | 默认预览本地全部已安装版本（含历史版本），`--yes` 才执行；不新增版本或依赖。 |
 | `taf outdated` | 只读比较本地 install metadata 和本地 index。 |
 | `taf upgrade` | 输出 dry-run upgrade 计划；必须显式 `--yes` 才会安装新 indexed 版本。 |
+| `taf upgrade --interfaces` | 仅预演已安装版本的资料更新，须指定一个精确版本或 `--all-installed`。 |
 | `taf prune` | 输出 dry-run cleanup 计划；必须显式 `--yes` 才会删除本地旧 app 版本。 |
 
-这些命令要和对应 `taf-core` API 保持 `--user` / `--system`、`--json`、
-kind filter 和 target 解析一致。它们不能删除共享容器镜像缓存。
+用 `taf which APP VERSION-ID --json` 查看实际启用的资料，`taf outdated --json` 查看与本地索引的比较结果。[单独更新资料](../taf-core/hub-maintenance.md#单独更新已安装版本的说明)接受一个包名或命令名加完整 ID、一个带版本的产物名，或选定作用域下的全部已安装版本。
 
-默认文本输出以“变化”为中心。当所有 item 都已经是 current 或被 skipped 时，
+前两条命令假设个人范围已安装 `agat 1.7.0-r1`，且本地索引为该版本推荐了参数资料。预演显示 `would-update` 时，用第二条命令按产物名执行更新。若显示 `current`，可跳过这一步。最后一条命令预演同一范围的全部已安装版本。
+
+```sh
+taf upgrade --interfaces agat 1.7.0-r1
+taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+taf upgrade --interfaces --all-installed --json
+```
+
+对于系统级安装，在 `taf update`、预演和执行命令中都加上 `--system`。
+
+预演全程离线。只有 `--yes` 允许下载和启用，不能与 `--dry-run` 并用。`--interfaces` 模式拒绝 `--all`、`--kind`、`--tools`、`--flows`、`--force`、`--prompt` 和 `--prune-old`。该模式逐版报告，任一项失败退出码为 1，已成功的变更保留。维护命令均不删除共享容器镜像缓存。
+
+软件维护的默认文本输出以“变化”为中心。当所有 item 都已经是 current 或被 skipped 时，
 命令应输出简短的 `no changes`，而不是逐条列出所有未变化 app。JSON 输出仍然是
 完整机器可读 plan，会保留 current/skipped items，供自动化使用。
 即使版本没有变化，unverified/invalid/unknown 的安装诊断也会保留在文本中，按问题
@@ -95,8 +110,8 @@ kind filter 和 target 解析一致。它们不能删除共享容器镜像缓存
 未安装的最新版会跳过，不会补装。`--all-installed --repair` 从本地枚举全部已安装版本，
 包括历史版本；不升级、不安装缺失版本或依赖、不清理。两者都默认预览，确认后加
 `--yes` 才执行，也都支持 `--json`、作用域和类型筛选。两种选择器不能并用，也不能与
-显式目标并用；`--all-installed` 必须配合 `--repair`。显式版本目标使用 `--dry-run`
-预览，去掉该参数即执行。已通过验证的目标跳过。
+显式目标并用；在 `taf install` 中，`--all-installed` 必须配合 `--repair`。显式版本目标使用 `--dry-run`
+预览，去掉该参数即执行。已通过验证的构建保留，资料仍可能更新。
 
 缺失或不可读的安装记录、已不在索引中的版本会保留为受阻目标，不会静默漏掉。
 无法确定类型的目标不能被类型筛选静默排除，私有安装不从公共索引覆盖。

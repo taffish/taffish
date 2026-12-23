@@ -82,6 +82,9 @@ sh install-taffish.sh --local --archive /path/to/my-package --verify gpg
 指定的文件优先于自动查找。即使本地文件已改名，安装器也按所选版本和平台在官方清单中的原始条目校验。
 要选择安装器默认版本以外的版本，可加 `--version`。传统或自定义归档仍可单独用 `--archive FILE` 安装。
 
+单独使用 `--archive FILE` 只指定文件，安装后仍可能联网更新索引。离线安装官方包时请按上例使用
+`--local`。`--no-update` 仅跳过安装后的 `taf update`。
+
 联网时也可以给 `--url` 传入具有标准文件名的平台包 URL，从同一目录取包和相邻校验文件。
 解包前用 `ARCHIVE-SHA256SUMS` 核对整包，安装前用包内 `target/SHA256SUMS` 逐个核对
 三个程序。`--verify gpg` 要求两份清单都通过固定发布公钥的签名验证。
@@ -186,7 +189,8 @@ TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 
 安装器需要 macOS/Linux 的标准 POSIX 用户态，包括 `sh`、`tar`、`mktemp`、文件工具、
 `awk`、`sed`、`grep`、`tr`、`stat` 和 `id`。官方载荷校验需要 `sha256sum` 或
-`shasum`；在线来源需要 `curl` 或 `wget`。默认 `auto` 模式下，`gpg` 和 `gpgv` 是
+`shasum`。安装器可用 `curl` 或 `wget` 下载软件包。安装后，`taf` 在线更新索引和按需下载
+Catalog 资料需要 `curl`。默认 `auto` 模式下，`gpg` 和 `gpgv` 是
 可选签名增强；严格 `--verify gpg` 模式要求两者都存在。
 
 0.13.0 构建的三个命令均内置 Han Lisp 0.5.1。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
@@ -378,8 +382,10 @@ GitHub 安装器默认使用 `taffish/taffish`，Gitee 安装器默认使用 `ta
 手动切换站点时一并指定 `--provider` 和 `--repo`。自定义镜像可用 `--raw-base-url` 指定固定标签根地址。
 `--os` 和 `--arch` 可指定平台。默认下载模式下，`--share-url` 可单独指定补全和 Vim
 文件的归档。显式 `--archive`、`--url` 使用所选安装包内的配套文件。
-只要指定 `--taf-url`、`--taffish-url`、`--taffish-mcp-url` 中任一选项，就会切换到逐个下载
-程序的旧式布局。其余程序也需提供 URL，或指定仍提供其余裸程序的 `--raw-base-url` 镜像。
+未指定安装包时，传入 `--taf-url`、`--taffish-url`、`--taffish-mcp-url` 中任一选项就会
+逐个下载程序。其余程序也需提供 URL，或指定仍提供其余裸程序的 `--raw-base-url` 镜像。
+在这种模式下，安装器拒绝 `--show-runtime-license`，不会提示接受运行时条款，
+也不会在收据中写入运行时许可字段。
 
 ## 运行时许可
 
@@ -392,7 +398,7 @@ LispWorks 专有运行时的使用条款。Professional 版允许应用交付，
 无需另行购买或安装 LispWorks。TAFFISH 源码和独立开源组件分别适用各自许可。
 [SBCL 声明](../licenses/SBCL-NOTICES.txt) · [Linux 运行时条款](../licenses/LISPWORKS-RUNTIME.txt)
 
-安装前可直接查看本地包中的文本。
+若本地安装包附有运行时许可文本，可在安装前查看。
 
 ```sh
 sh install/install-taffish.sh --local --show-runtime-license
@@ -402,15 +408,16 @@ sh install/install-taffish.sh --local --show-runtime-license
 待安装程序或写入安装目录。可加 `--verify gpg` 严格验签。在线查看时去掉
 `--local`，版本、下载来源及验证选项照常生效。
 
-Linux 的普通交互式安装会在控制终端显示条款，要求输入 `yes`。拒绝或输入结束会
-停止安装。脚本和 CI 安装请先阅读条款，再显式传入接受选项。
+选用含 `licenses/LISPWORKS-RUNTIME.txt` 的 Linux 安装包时，每次安装、重装或升级
+都需确认接受该包的条款。交互式安装会在控制终端显示条款，要求输入 `yes`。
+拒绝或输入结束会停止安装。脚本和 CI 安装请先阅读条款，仅在有权且同意接受时传入以下选项。
 
 ```sh
 sh install/install-taffish.sh --local --accept-runtime-license
 ```
 
-该选项也适用于 `--user`、`--system` 和在线安装。每次 Linux 安装、重装或升级都
-确认本次选定的文本；没有控制终端时必须显式传参。收据记录 `runtime_license_file`、
+该选项也适用于 `--user`、`--system` 和在线安装。安装这类包时，若没有控制终端，
+必须显式传参。接受条款后，收据记录 `runtime_license_file`、
 `runtime_license_sha256` 和 `runtime_license_acceptance`（`flag` 或 `terminal`）。
 共享安装应安排使用者阅读、接受条款，或由具有相应授权的管理员代为接受。
 macOS 安装无需运行时接受操作。旧版与自定义包按各自随附的许可材料使用。
@@ -471,7 +478,9 @@ macOS 安装无需运行时接受操作。旧版与自定义包按各自随附�
 已有收据必须是普通文件。无论首次安装还是重复安装，如果收据路径是符号链接，
 即使其目标不存在，安装器也会停止。
 
-在线安装默认会尝试运行 `taf update`，本地模式跳过此步骤。网络失败会产生警告，已完成的核心安装仍保留。
+安装器默认尝试运行 `taf update`，使用 `--local` 或 `--no-update` 时跳过。自动化安装请同时检查退出码和
+`post-install: doctor=… config=… update=…` 汇总。每一步均标为 `ok`、`skipped` 或 `warning`。
+即使核心安装成功且退出码为 0，初始化或索引更新仍可能失败并给出警告。
 
 全局安装时，安装器默认运行 `taf doctor --init --system`，按需运行 `taf config init --system`。联网更新索引时也会显式使用系统范围，运行 `taf update --system`。
 
@@ -489,6 +498,10 @@ command -v taffish-mcp
 ```
 
 三个路径都应指向准备升级的核心命令目录。如果路径与预期不符，先检查命令别名和 `PATH` 中的目录顺序，暂时保留原文件。
+
+如果设置过 `TAFFISH`，也请用 `printenv TAFFISH` 检查。App 启动器仅在该变量未设置或为空时，
+才从 `PATH` 查找 `taffish`。若它仍指向旧编译器，请更新设置，或运行 `unset TAFFISH`
+并移除 shell 启动文件中的旧设置。
 
 下例使用[个人安装的默认路径](#默认路径和-scope)。全局安装时，将 `bin_dir` 改为 `/usr/local/bin`，将 `receipt` 改为 `/opt/taffish/install-receipt.toml`。如果安装时自定义了路径，请使用原来的命令目录和对应 TAFFISH 数据目录中的收据。
 
@@ -586,14 +599,18 @@ macOS 用户从 0.11.0 的 SBCL 构建升级时，请保留 Homebrew 的 `zstd`�
 
 **更新[随包 Skill](#agent-skill)。** 使用同一安装器，每次升级时重新指定所需的 `--skill-links` 模式。若要沿用此前的 `--no-skill` 选择，请省略所有 Skill 选项。`taf update` 和 `taf upgrade` 都不会更新 Skill。
 
-**单独维护 Hub app。** 先运行 `taf update` 刷新索引及其声明的参数库，再按需选择下表中的操作。默认使用个人范围。维护系统安装的 app 时，在更新索引、预览和执行命令中都加上 `--system`，执行写入操作的账号须有相应权限。
+**单独维护 Hub app。** 先运行 `taf update` 刷新索引并核验可选的参数库清单。TAFFISH 按需获取单个版本的参数资料。默认使用个人范围。维护系统安装的 app 时，在更新索引、预览和执行命令中都加上 `--system`，执行写入操作的账号须有相应权限。
 
 | 操作 | 预览 | 执行 |
 | --- | --- | --- |
+| 仅更新一个已安装版本的参数资料 | `taf upgrade --interfaces APP VERSION` | `taf upgrade --interfaces APP VERSION --yes` |
+| 仅更新全部已安装版本的参数资料 | `taf upgrade --interfaces --all-installed` | `taf upgrade --interfaces --all-installed --yes` |
 | 修复一个已安装版本及其参数资料 | `taf install APP VERSION --repair --dry-run` | `taf install APP VERSION --repair` |
 | 修复全部已安装版本，包括历史版本 | `taf install --all-installed --repair` | `taf install --all-installed --repair --yes` |
 | 升级可更新的 Hub app | `taf upgrade` | `taf upgrade --yes` |
 
-`VERSION` 填写完整包版本，例如 `0.12.1-r1`。修复时可以补齐或更新参数资料，健康的 app 无需重建。批量执行前请先核对受阻项目。[App 维护说明](../docs/dev/zh-CN/taf-core/hub-maintenance.md)
+`VERSION` 按[完整版本选择规则](../docs/standards/zh-CN/hub-index-spec.md#version-id)填写，例如 `0.12.1-r1`。指定完整版本时，开头的一个小写 `v` 会被当作标签前缀。要选中已安装的 `v0.1.0-r1`，请传 `vv0.1.0-r1`。传 `v0.1.0-r1` 会选中 `0.1.0-r1`。实际修改前请核对预览中的版本 ID。
+
+修复时可以补齐或更新参数资料，健康的 app 无需重建。批量执行前请先核对受阻项目。[App 维护说明](../docs/dev/zh-CN/taf-core/hub-maintenance.md)
 
 删除目标目录之前先移除 [Skill 链接](#agent-skill)。目前没有专门的核心卸载器。先按原范围卸载不再使用的 app，备份自定义的 `config.toml`。确认无需保留任何 app、索引、日志或镜像缓存后，才可移除三个核心命令文件和对应的 TAFFISH 数据目录。

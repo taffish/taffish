@@ -4,11 +4,14 @@ This directory contains shell-level tests for built TAFFISH binaries. These
 tests complement the Common Lisp unit tests by exercising the delivered
 `taf`, `taffish`, and `taffish-mcp` commands as external programs.
 
-Prerequisites are a POSIX shell with the standard macOS/Linux command-line
-utilities, Git, Python 3, `curl`, and the three executable binaries for the current
-OS/architecture. The suite is supported on macOS and Linux, matching TAFFISH's
-release platforms. Run it from a complete TAFFISH checkout because the i18n
-contract also inspects the tracked Bash, Zsh, and Fish completion fixtures.
+The full suite requires a POSIX shell, standard macOS or Linux command-line
+utilities, Git, `curl`, Python 3.9 or later and all three binaries for the host
+OS and architecture. The [repair tests](taf-hub/repair.py) use `Path.is_relative_to()`.
+The runner needs an available UTF-8 locale (`C.UTF-8` or `en_US.UTF-8`, including
+their `.utf8` spellings). The [catalog tests](taf-hub/interface-catalog.py) need
+permission to listen on a temporary loopback port at `127.0.0.1`.
+Run from a complete checkout because the i18n contract also inspects the
+tracked Bash, Zsh and Fish completion fixtures.
 
 Run [signed package preparation](ci-release-payloads.sh) as a non-root user.
 It checks personal Skill links that the installer skips when root selects user scope.
@@ -23,7 +26,8 @@ scratch=$(mktemp -d) &&
   ./test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
-This path requires `bash`, Python 3, `gpg` and `gpgv`. The runner infers the version from `taffish.asd`. When working with versioned executables directly under `target/`, you can omit `--target-dir` or add `--version VERSION` to select a different version.
+Signed package preparation also requires `bash`, `gpg`, `gpgv` and `shasum`.
+On macOS it also calls `lipo` and `otool`. The runner infers the version from `taffish.asd`. When working with versioned executables directly under `target/`, you can omit `--target-dir` or add `--version VERSION` to select a different version.
 
 For local unsuffixed builds:
 
@@ -190,10 +194,15 @@ Current suites:
   that default text output hides unchanged/current apps while JSON output keeps
   structured detail, and verifies repeat-install, dry-run, and uninstall
   filesystem invariants.
-  `taf-hub/version-order.py` adds five offline cases for mixed numeric versions,
+  `taf-hub/version-order.py` covers upstream version selection by numeric packaging release,
+  IDs shaped like command names, missing and ambiguous targets, batch checks before the first
+  install or uninstall (including forced removal), mixed numeric versions,
   authoritative index.latest (including a nonmaximum latest), aliases without an
   index, invalid/missing retention targets, private/unknown/conflicting sources,
-  failed upgrades, kind/scope isolation, and CLI/MCP dry-run agreement. Run this
+  failed upgrades, kind/scope isolation, and CLI/MCP dry-run agreement. It checks
+  recursive version collisions and launcher ownership on install and removal.
+  `taf-project/flow-dependency-identity` checks explicit dependencies when a
+  command or version contains `-v`, including ambiguous declarations. Run the Hub
   subset with `--filter taf-hub/version-order-`. These require freshly built
   binaries containing the shared comparator and maintenance fix.
   `taf-hub/diagnostics.py` includes fifteen offline cases for legacy manifests,
@@ -228,6 +237,11 @@ Current suites:
   installed descriptions and pagination, and `--filter taf-system/mcp-invocation`
   for planning and preview checks. Pass the three binary paths explicitly for
   an unsigned development build.
+  `--filter taf-system/mcp-catalog` compares the installed generation with the
+  Index recommendation, records mock network requests and checks old cursors
+  and plans after the text or its provenance changes. An isolated pending
+  review uses a local engine stub that only reports image metadata. This case
+  creates no approval and launches no container.
   `taf-system/display.py` adds `display-layout` and `display-progress-streams`:
   conservative Unicode layout, long/complex field fallback, TTY in-place progress,
   redirected/closed stderr, `TERM=dumb`, and JSON/MCP progress isolation. Run with
@@ -268,14 +282,43 @@ while selected kinds still fail safely and planning does not change installed fi
 
 ### Interface catalog and old-version upgrades
 
+`--filter taf-hub/interface-catalog-` checks Index updates through the CLI and MCP.
+The CLI fetches only the pinned v2 manifest. MCP fetches it on explicit request.
+Both record the Index source even when there is no manifest to fetch. Mocked
+GitHub and Gitee requests, local mirrors and a loopback HTTP server cover origin
+changes, cache recovery and concurrent refreshes. The tests keep legacy catalog
+receipts intact and reject unexpected archive downloads.
+
+`--filter taf-hub/catalog-boundary-` covers scope, path aliases, size limits,
+and old launcher paths. `--filter taf-hub/catalog-installed-` checks the exact
+requests for cold and cached installs on GitHub and Gitee, retry behavior,
+and repair across home aliases. A paused transfer lets a newer Index arrive
+before repair can publish its selection.
+
+`--filter taf-hub/install-interface-` checks fresh installs, forced reinstalls,
+private projects and repairs against pinned local Git commits. The cases compare
+the installed CWL and public review with the exact ZIP members and verify their
+provenance against the selected Index. They cover preview without downloads,
+bundled fallback on older indexes, legacy receipts, damaged pointers,
+mismatched releases and same-revision changes to the document or review.
+Fingerprints protect the existing software during description-only repairs.
+
+`--filter taf-hub/upgrade-interfaces-` checks exact and bulk description
+updates with two versions of one App installed. The cases compare per-version
+JSON results with actual request counts, installed files and launcher identities.
+They cover preview, retries after partial failure, private and damaged
+installations, scope isolation and offline queries after removing the Index
+or cache. A compiler or container invocation fails the test.
+
 The offline Hub cases run against local Git repositories and isolated homes. They exercise catalog refresh, cache recovery, bundled and catalog descriptions, and version selection when old receipts spell the same directory differently. To test an actual upgrade, set `TAFFISH_TEST_V012_BIN` to a directory containing the published 0.12.0 `taf` and `taffish`, and select the candidate binaries as usual. The case `taf-hub/catalog-boundary-upgrade-paths` installs with the old programs and then uses the candidate to upgrade or install alongside it, execute the default command, and uninstall. Without that directory the case constructs an equivalent old-style receipt.
 
 ### Hub Scale Tests
 
 `taf-hub/performance.py` adds two offline cases with 300 and 1000 small installed
 apps. Each has real launchers, frozen files and matching build-manifest hashes.
-The cases time a no-op `install --all --yes`, a full `doctor hub --json` scan and
-a targeted doctor scan. They check human progress, complete JSON plans/doctor
+The cases time a no-op `install --all --yes`, a full `doctor hub --json` scan,
+an `install --all-installed --repair --json` preview and a targeted doctor scan.
+They check human progress, complete JSON plans/doctor
 evidence and a 300-app MCP plan's stderr isolation, compare filesystem inventories, then corrupt a wrapper to verify
 that the next invocation detects it and refuses writes. They never fetch images
 or contact a repository. Temporary disk space is required for the fixtures.
@@ -286,8 +329,9 @@ TAFFISH_TEST_PERFORMANCE_MAX_SECONDS=5 ./test/run-tests.sh \
   --taffish-mcp ./target/taffish-mcp --filter taf-hub/performance- --keep-tmp
 ```
 
-The limit applies to the 300-app no-op command and full doctor scan and scales
-proportionally for 1000 apps; targeted scan timing is reported separately.
+The limit applies separately to the no-op command, full doctor scan and repair
+preview for 300 apps. It scales proportionally for 1000 apps. The targeted scan
+time is reported separately.
 The general suite defaults to 30 seconds to tolerate shared CI
 hosts; use 5 for the focused local-disk performance acceptance check. Fixture
 creation is not timed. Preserved per-case logs include `[perf]` measurements.

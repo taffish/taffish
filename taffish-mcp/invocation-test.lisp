@@ -4,7 +4,7 @@
   (let* ((schema (gethash "inputSchema" (aref (%invocation-tools) 0)))
          (fields (gethash "properties" schema)))
     (han.test:check-equal '("kind") (coerce (gethash "required" schema) 'list))
-    (dolist (k '("kind" "entry" "scenario" "values"))
+    (dolist (k '("kind" "entry" "scenario" "values" "provenanceSha256"))
       (han.test:check-true (plusp (length (gethash "description" (gethash k fields)))))))
   (dolist (case '(("{\"appRef\":\"demo\"}" "Missing kind")
                   ("{\"kind\":\"app\",\"args\":[]}" "values")
@@ -22,6 +22,18 @@
   (dolist (name '("taffish_run_plan" "taffish_get_run_result" "taffish_get_plan_summary"
                   "taffish_request_run_review" "taffish_start_approved_run"))
     (han.test:check-true (gethash "isError" (call-tool name (%json-object))))))
+
+(han.test:deftest test-mcp-plan-app-interface-evidence ()
+  (let* ((view '(:artifact "taf-demo-v1-r1" :scope :system :source "catalog"
+                 :revision 2 :sha256 "body" :provenance-sha256 "receipt"
+                 :review "verified" :review-sha256 "review"))
+         (summary (%app-plan-evidence (%json-object) view)))
+    (han.test:check-equal "system" (gethash "scope" summary))
+    (han.test:check-equal "body" (gethash "interfaceSha256" summary))
+    (han.test:check-equal "receipt" (gethash "provenanceSha256" summary))
+    (han.test:check-equal "verified" (gethash "review" summary))
+    (han.test:check-equal "review" (gethash "reviewSha256" summary))
+    (han.test:check-false (gethash "executionEligible" summary))))
 
 (han.test:deftest test-mcp-plan-summary-is-a-session-snapshot ()
   (let* ((id (%run-random 32))

@@ -33,13 +33,17 @@
     (subseq text start (find-if (lambda (n) (> n start)) (mapcar #'cdr sections)))))
 
 (defun %flow-reference (arguments project)
-  (format nil "# Writing a Flow~%~%
+  (format nil "# Writing a Flow~%~%~A~%## Flow project~%~%
 Create a new Flow with `taf new <name> --flow` or, when available,
 taffish_create_project with kind=flow. Keep exact dependency versions.
 Check the source, then check the project. If the only issue is unsynchronized
 dependencies, request permission for a command build to update the manifest
 and wrapper, then check again. Compilation does not run the Flow. Prepare
-docs/help.md and a ready docs/interface.cwl before sharing.~%~%~A~%~A~%~A"
+docs/help.md and a ready docs/interface.cwl before sharing. Check the installed
+parent and each child separately with taffish_get_app_interface. Keep both
+interfaceSha256 and provenanceSha256 per release. Slot help cannot prove
+that arguments or streams reach the child.~%~%~A~%~A~%~A"
+          (%reference-section arguments "Quick start")
           (%reference-section arguments "Parent And Child Flows")
           (%reference-section project "[dependencies]")
           (%reference-section project "Build Artifacts")))

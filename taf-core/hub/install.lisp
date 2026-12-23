@@ -5,6 +5,11 @@
 ;;;; ============================================================
 
 (defparameter *hub-install-stack* nil)
+(defvar *hub-install-index* nil
+  "The local Index snapshot shared by one install and its dependencies.")
+(defvar *hub-batch-dependency-installs* nil
+  "New dependency installs in this locked batch, keyed by exact receipt path.")
+(defvar *hub-write-lock-token* nil)
 
 (defun %hub-install-safe-path-part (value label)
   (unless (%hub-non-empty-string-p value)
@@ -380,14 +385,13 @@ exec ~A \"$@\"
          #'%hub-version-id-newer-p
          :key (lambda (entry) (getf entry :version-id)))))
 
-(defun %hub-install-refresh-command-alias (home command-name command-bin-dir)
+(defun %hub-install-refresh-command-alias (home command-name command-bin-dir package)
   (when (%hub-non-empty-string-p command-name)
     (let* ((bin-dir (han.path:directory-pathname command-bin-dir))
            (alias-file (han.path:join-path bin-dir command-name))
            (latest (%hub-install-latest-command-entry
-                    (%hub-install-command-entries home
-                                                  command-name
-                                                  bin-dir))))
+                    (remove-if-not (lambda (entry) (equal package (getf entry :package-name)))
+                                   (%hub-install-command-entries home command-name bin-dir)))))
       (cond
         (latest
          (%hub-install-write-launcher
@@ -404,12 +408,24 @@ exec ~A \"$@\"
                :alias-version-id nil
                :alias-artifact-name nil))))))
 
+(defun %hub-check-install-spelling (path existing)
+  ;; --force can replace this version, not a different version reached
+  ;; through case folding. Check the leaf, not aliases of the selected home.
+  (when existing
+    (let ((wanted (%directory-leaf-name path))
+          (found (%directory-leaf-name existing)))
+      (when (and (string-equal wanted found) (string/= wanted found))
+        (%hub-error "batch-conflict" :command "install" :path path)))))
+
 (defun %hub-install-ensure-free-paths
     (install-root launcher-file force-p dry-run-p)
   (let ((install-exists-p
           (han.path:directory-exists-p (han.path:directory-pathname install-root)))
         (launcher-exists-p
           (han.path:file-exists-p launcher-file)))
+    (when force-p
+      (%hub-check-install-spelling install-root install-exists-p)
+      (%hub-check-install-spelling launcher-file launcher-exists-p))
     (cond
       ((and force-p install-exists-p (not dry-run-p))
        (%hub-install-delete-dir-if-exists install-root))
@@ -424,6 +440,51 @@ exec ~A \"$@\"
        (unless force-p
          (%hub-error "install-command-exists"
                      :path (han.path:->namestring launcher-file)))))))
+
+(defun %hub-reinstall-same-release-p (result)
+  ;; Do not inherit an old pin merely because a private project or another
+  ;; repository used this package name and version.
+  (let ((file (getf result :metadata-file)) (record (getf result :record)))
+    (when (and (eq (getf result :origin-kind) :hub-index) (%catalog-safe-file file t))
+      (let ((old (handler-case (%catalog-bounded-json file +catalog-manifest-limit+)
+                   (%catalog-error () nil) (file-error () nil) (stream-error () nil))))
+        (and (equal "taffish.install/v1" (han.json:get-json old "schema_version"))
+             (equal (gethash "scope" old) (string-downcase (getf result :scope)))
+             (equal (gethash "name" old) (getf result :package-name))
+             (equal (gethash "command_name" old) (getf result :command-name))
+             (equal (gethash "version_id" old) (getf result :version-id))
+             (%hub-non-empty-string-p (gethash "repository_url" old))
+             (equal (gethash "repository_url" old) (gethash "repository_url" record))
+             (%hub-interface-verified-commit record old))))))
+
+(defun %hub-reinstall-preserves-interfaces-p (result)
+  (and (getf result :force-p)
+       (%catalog-path-present-p (han.path:join-path (getf result :install-root) "interfaces/")
+                                "directory" t)
+       (%hub-reinstall-same-release-p result)))
+
+(defun %hub-call-with-reinstall (result install)
+  ;; Under the installation lock, move the old root aside on its own
+  ;; filesystem. Keep it recoverable until the new App has been built.
+  (let ((root (getf result :install-root)))
+    (unless (%hub-reinstall-preserves-interfaces-p result)
+      (return-from %hub-call-with-reinstall (funcall install nil)))
+    (let* ((stage (%catalog-private-directory
+                   (han.path:join-path (getf result :home) "apps/" (getf result :package-name))))
+           (previous (han.path:join-path stage "previous/"))
+           (finished nil))
+      (unwind-protect
+           (progn
+             (%hub-repair-rename root previous t)
+             (multiple-value-prog1 (funcall install previous) (setf finished t)))
+        ;; A failed rebuild may still have removed the old launcher. Never
+        ;; destroy the backup if its root cannot safely be put back.
+        (unless finished
+          (when (and (%catalog-path-present-p previous "directory" t)
+                     (not (%catalog-path-present-p root "directory" t)))
+            (%hub-repair-rename previous root t)))
+        (when (or finished (not (%catalog-path-present-p previous "directory" t)))
+          (%hub-install-delete-dir-if-exists stage))))))
 
 (defun %hub-install-print-result (result)
   (%operation-progress-yield)
@@ -538,31 +599,21 @@ exec ~A \"$@\"
 (defun %hub-install-key (package-name version-id)
   (format nil "~A@~A" package-name version-id))
 
-(defun %hub-install-installed-p
-    (home package-name version-id artifact-name command-bin-dir
-     &key command-name user-bin-p)
-  (let* ((paths (%hub-install-paths home
-                                    package-name
-                                    version-id
-                                    artifact-name
-                                    :bin-dir command-bin-dir
-                                    :command-name command-name))
-         (metadata-file (getf paths :metadata-file))
-         (launcher-file (getf paths :launcher-file))
-         (command-launcher-file (getf paths :command-launcher-file)))
-    (when (and (han.path:file-exists-p metadata-file)
-               (han.path:file-exists-p launcher-file))
-      (when (and command-name
-                 command-launcher-file
-                 (not (string= command-name artifact-name)))
-        (when (and user-bin-p (%hub-diagnostic-test "-L" command-bin-dir))
-          (%hub-check-linked-launchers home command-name artifact-name (%hub-checked-user-bin home)))
-        (%hub-install-refresh-command-alias home
-                                           command-name
-                                           command-bin-dir))
-      t)))
+(defun %hub-install-matching-receipt-p (plan)
+  ;; The filesystem may resolve several spellings to the same directory.
+  ;; Compare the stored identity literally, including the App name.
+  (let* ((home (getf plan :home))
+         (file (getf plan :metadata-file))
+         (entry (and (eq :present (%hub-install-path-state file :regular))
+                     (%hub-uninstall-read-entry home file))))
+    (and entry
+         (every (lambda (key) (equal (getf plan key) (getf entry key)))
+                '(:package-name :version-id :artifact-name))
+         (equal (%hub-installed-path-key (getf plan :bin-dir) t)
+                (%hub-installed-path-key (getf entry :bin-dir) t))
+         (null (%hub-installed-path-problem entry)))))
 
-(defun %hub-install-resolve-dependency (dependency index)
+(defun %hub-install-resolve-dependency (dependency index home bin)
   (let* ((query (getf dependency :query))
          (version-id (getf dependency :version-id))
          (resolved (%hub-resolve-info-target index query (%hub-version-selector version-id) "install"))
@@ -578,7 +629,12 @@ exec ~A \"$@\"
            (%hub-install-safe-path-part
             (%hub-install-artifact-name record resolved-version-id)
             "dependency artifact name")))
-    (values package-name resolved-version-id artifact-name record)))
+    (let ((command (%hub-install-command-name record)))
+      (list* :home home :package-name package-name :version-id resolved-version-id
+             :command-name command :artifact-name artifact-name :record record
+             :origin-kind :hub-index
+             (%hub-install-paths home package-name resolved-version-id artifact-name
+                                 :bin-dir bin :command-name command)))))
 
 (defun %hub-install-path-state (path expected-type)
   ;; Only ENOENT establishes absence. A link or an unexpected type is
@@ -605,7 +661,7 @@ exec ~A \"$@\"
         (launcher (%hub-install-path-state (getf paths :launcher-file) :regular)))
     (cond ((and (eq root :missing) (eq launcher :missing)) :missing)
           ((and (eq root :present) (eq launcher :present)
-                (eq :present (%hub-install-path-state (getf paths :metadata-file) :regular)))
+                (%hub-install-matching-receipt-p paths))
            :present)
           (t :unverified))))
 
@@ -616,56 +672,65 @@ exec ~A \"$@\"
       ((not enabled) (list* :status :skipped requested))
       ((not index) (list* :status :unverified requested))
       (t
-       (multiple-value-bind (package version artifact)
-           (handler-case (%hub-install-resolve-dependency dependency index)
-             (error () (return-from %hub-install-preview-dependency
-                         (list* :status :unresolved requested))))
-         (let ((paths (%hub-install-paths home package version artifact :bin-dir bin-dir)))
-           (list* :status (%hub-install-dependency-state paths)
-                  :package-name package :resolved-version-id version
-                  :artifact-name artifact requested)))))))
+       (let ((plan (handler-case (%hub-install-resolve-dependency dependency index home bin-dir)
+                     (error () (return-from %hub-install-preview-dependency
+                                 (list* :status :unresolved requested))))))
+         (list* :status (%hub-install-dependency-state plan)
+                :package-name (getf plan :package-name) :resolved-version-id (getf plan :version-id)
+                :artifact-name (getf plan :artifact-name) requested))))))
+
+(defun %hub-check-dependency (plan preview-p)
+  (let ((state (%hub-install-dependency-state plan)))
+    (if (eq state :unverified)
+        (progn
+          ;; A known path collision also blocks previews. Incomplete evidence
+          ;; remains visible as unverified and cannot authorize an install.
+          (let ((root (getf plan :install-root)))
+            (%hub-check-install-spelling root (han.path:directory-exists-p root)))
+          (unless preview-p
+            (%hub-error "installed-invalid" :command "install" :query (getf plan :package-name)
+                        :version (format nil " ~A" (getf plan :version-id)))))
+        (%hub-check-managed-launchers (getf plan :home) (getf plan :package-name)
+                                      (getf plan :command-name) (getf plan :artifact-name)
+                                      (getf plan :bin-dir)))
+    state))
+
+(defun %hub-prepare-install-interfaces (plans index dependencies-p &optional preview-p)
+  ;; Reserve the whole set before fetching or replacing anything. Direct
+  ;; plans carry the original receipt and force flag for interface reuse.
+  (let ((seen (make-hash-table :test #'equal)) (pending nil))
+    (labels ((visit (plan)
+               (let ((key (list (getf plan :package-name) (getf plan :version-id))))
+                 (when (gethash key seen) (return-from visit))
+                 (setf (gethash key seen) t))
+               (push plan pending)
+               (when (and index dependencies-p)
+                 (dolist (dep (%hub-install-record-dependencies (getf plan :record)))
+                   (let ((child (handler-case
+                                    (%hub-install-resolve-dependency
+                                     dep index (getf plan :home) (getf plan :bin-dir))
+                                  (error (e) (unless preview-p (error e))))))
+                     (when (and child (eq :missing (%hub-check-dependency child preview-p)))
+                       (visit (list* :scope (getf plan :scope) child))))))))
+      (mapc #'visit plans))
+    (%hub-check-batch-paths pending "install")
+    (unless preview-p (mapc #'%hub-prepare-interface (nreverse pending)))))
 
 (defun %hub-install-dependency
-    (dependency index scope home user-home system-home system-bin-dir
-     force-p dry-run-p prompt-p verbose)
-  (let ((query (getf dependency :query))
-        (command-bin-dir (%taffish-command-bin-dir scope home system-bin-dir)))
-    (multiple-value-bind (package-name resolved-version-id artifact-name record)
-        (%hub-install-resolve-dependency dependency index)
-      (cond
-        ((%hub-install-installed-p home
-                                  package-name
-                                  resolved-version-id
-                                  artifact-name
-                                  command-bin-dir
-                                  :user-bin-p (eq scope :user)
-                                  :command-name (unless dry-run-p
-                                                  (%hub-install-command-name record)))
-         (list :query query
-               :version-id resolved-version-id
-               :package-name package-name
-               :artifact-name artifact-name
-               :installed-p t
-               :skipped-p t))
-        (dry-run-p
-         (list :query query
-               :version-id resolved-version-id
-               :package-name package-name
-               :artifact-name artifact-name
-               :installed-p nil
-               :dry-run-p t))
-        (t
-         (hub-install :query query
-                      :version-id (%hub-version-selector resolved-version-id)
-                      :scope scope
-                      :user-home user-home
-                      :system-home system-home
-                      :system-bin-dir system-bin-dir
-                      :force-p force-p
-                      :dry-run-p nil
-                      :prompt-p prompt-p
-                      :install-dependencies-p t
-                      :verbose verbose))))))
+    (dependency index scope home user-home system-home system-bin-dir prompt-p verbose)
+  (let* ((query (getf dependency :query))
+         (bin (%taffish-command-bin-dir scope home system-bin-dir))
+         (plan (%hub-install-resolve-dependency dependency index home bin))
+         (id (getf plan :version-id)))
+    (if (eq :present (%hub-check-dependency plan nil))
+        (progn
+          (%hub-install-refresh-command-alias home (getf plan :command-name) bin
+                                              (getf plan :package-name))
+          (list :query query :version-id id :package-name (getf plan :package-name)
+                :artifact-name (getf plan :artifact-name) :installed-p t :skipped-p t))
+        (hub-install :query query :version-id (%hub-version-selector id)
+                     :scope scope :user-home user-home :system-home system-home
+                     :system-bin-dir system-bin-dir :prompt-p prompt-p :verbose verbose))))
 
 (defun hub-install (&key
                       repair-p
@@ -702,7 +767,7 @@ exec ~A \"$@\"
                                :user-home user-home-path
                                :system-home system-home-path)))
          (index (unless record
-                  (%hub-load-index home "install")))
+                  (or *hub-install-index* (%hub-load-index home "install"))))
          (resolved (and index
                         (%hub-resolve-info-target index
                                                   query
@@ -756,6 +821,7 @@ exec ~A \"$@\"
          (command-launcher-file (getf paths :command-launcher-file))
          (metadata-file (getf paths :metadata-file))
          (dependencies (%hub-install-record-dependencies record))
+         (dependency-results nil)
          (install-key (%hub-install-key package-name resolved-version-id))
          (origin-kind (or origin-kind :hub-index))
          (origin (or origin record-repository-url source-url))
@@ -793,21 +859,46 @@ exec ~A \"$@\"
                   :chain (format nil "~{~A~^ -> ~}"
                                  (reverse *hub-install-stack*))
                   :package install-key))
-    (flet ((perform-install ()
-      (let ((*hub-install-stack* (cons install-key *hub-install-stack*)))
-      (when (eq normalized-scope :user)
-        (multiple-value-bind (selected linked-p) (%hub-checked-user-bin home)
-          (unless (equal (%hub-installed-path-key selected t)
-                         (%hub-installed-path-key command-bin-dir t))
-            (%hub-error "unsafe-user-bin" :path (%directory-namestring selected)))
-          (when linked-p
-            (%hub-check-linked-launchers home command-name artifact-name selected))))
+    ;; A preceding Flow can already have installed a later direct target.
+    ;; Keep its result without reinstalling or printing it twice. Existing
+    ;; installations skipped by dependency lookup never enter this table.
+    (let ((completed (and *hub-batch-dependency-installs* (null *hub-install-stack*)
+                          (not dry-run-p) (gethash metadata-file *hub-batch-dependency-installs*))))
+      (when completed
+        (unless (and (equal launcher-file (getf completed :launcher-file))
+                     (han.path:file-exists-p metadata-file) (han.path:file-exists-p launcher-file))
+          (%hub-error "target-changed" :command "install" :query query))
+        (let ((direct (copy-list completed)))
+          (setf (getf direct :query) query
+                (getf direct :query-kind) (getf result :query-kind)
+                (getf direct :force-p) force-p)
+          (return-from hub-install direct))))
+    (flet ((check-bin ()
+             (%hub-check-install-spelling command-launcher-file
+                                          (han.path:file-exists-p command-launcher-file))
+             ;; Check ownership while the original receipt is still in place.
+             (when (and (eq normalized-scope :user)
+                        (not (equal (%hub-installed-path-key (%hub-checked-user-bin home) t)
+                                    (%hub-installed-path-key command-bin-dir t))))
+               (%hub-error "unsafe-user-bin" :path bin-dir))
+             (when (and force-p
+                        (not (eq :missing (%hub-install-path-state install-root :directory)))
+                        (not (%hub-install-matching-receipt-p result)))
+               (%hub-error "batch-conflict" :command "install" :path install-root))
+             (%hub-check-managed-launchers home package-name command-name artifact-name command-bin-dir))
+           (perform-install (previous)
+      (let ((*hub-install-stack* (cons install-key *hub-install-stack*))
+            (*hub-install-index* index))
       (%hub-install-ensure-free-paths install-root
                                       launcher-file
                                       force-p
                                       dry-run-p)
       (cond
         (dry-run-p
+         (setf (getf result :interface)
+               (if (%hub-reinstall-preserves-interfaces-p result)
+                   (%hub-post-install result :dry-run-p t)
+                   (%hub-preview-interface result)))
          (when verbose
            (%hub-install-print-result result))
          (append result
@@ -822,25 +913,9 @@ exec ~A \"$@\"
         (t
          (let ((success-p nil)
                (wrote-command-launcher-p nil)
-               (alias-result nil)
-               (dependency-results nil))
+               (alias-result nil))
            (handler-case
                (progn
-                 (when install-dependencies-p
-                   (dolist (dependency dependencies)
-                     (push (%hub-install-dependency dependency
-                                                   index
-                                                   normalized-scope
-                                                   home
-                                                   user-home-path
-                                                   system-home-path
-                                                   system-bin-path
-                                                   nil
-                                                   nil
-                                                   prompt-p
-                                                   verbose)
-                           dependency-results))
-                   (setf dependency-results (nreverse dependency-results)))
                  (%ensure-directory (%taffish-home-dir home "apps"))
                  (%ensure-directory bin-dir)
                  (%ensure-directory install-root)
@@ -862,12 +937,10 @@ exec ~A \"$@\"
                           :source-url resolved-source-url
                           :source-ref source-ref)))
                    (when actual-source-commit
-                     (setf result
-                           (append
-                            (list :actual-source-commit actual-source-commit
-                                  :source-commit-verified-p t)
-                            (%hub-install-linked-blob result
-                              (%hub-install-local-source-dir resolved-source-url) actual-source-commit)))))
+                     (setf (getf result :actual-source-commit) actual-source-commit
+                           (getf result :source-commit-verified-p) t
+                           result (%hub-install-linked-blob result
+                                   (%hub-install-local-source-dir resolved-source-url) actual-source-commit))))
                  (%operation-stage "build" :target artifact-name)
                  (let* ((build (project-build :start-dir source-dir
                                               :command-p t
@@ -888,14 +961,10 @@ exec ~A \"$@\"
                                                 command-file
                                                 :launcher-name artifact-name
                                                 :artifact-name artifact-name)
-                   (setf result
-                         (append
-                          (list :command-file command-file
-                                :command-launcher-file command-launcher-file
-                                :dependency-results dependency-results
-                                :build build
-                                :installed-p t)
-                          result))
+                   (setf (getf result :command-file) command-file
+                         (getf result :dependency-results) dependency-results
+                         (getf result :build) build
+                         (getf result :installed-p) t)
                    (%hub-install-write-json-file
                     metadata-file
                     (%hub-install-metadata-json result record))
@@ -905,12 +974,19 @@ exec ~A \"$@\"
                            (%hub-install-refresh-command-alias
                             home
                             command-name
-                            command-bin-dir)
+                            command-bin-dir package-name)
                            wrote-command-launcher-p t)
                      (setf result (append alias-result result)))
+                   ;; Restore the exact previous generations and guards before
+                   ;; comparing the new recommendation. No CWL is copied.
+                   (when previous
+                     (%hub-repair-rename (han.path:join-path previous "interfaces/")
+                                         (han.path:join-path install-root "interfaces/") t))
                    ;; Optional resources must never trigger App rollback.
                    (setf success-p t)
                    (setf (getf result :interface) (%hub-post-install result))
+                   (when (and *hub-batch-dependency-installs* (rest *hub-install-stack*))
+                     (setf (gethash metadata-file *hub-batch-dependency-installs*) result))
                    (when verbose
                      (%hub-install-print-result result))
                    result))
@@ -922,9 +998,33 @@ exec ~A \"$@\"
                  (%hub-install-delete-dir-if-exists install-root))
              (error c)))))))))
       (if dry-run-p
-          (perform-install)
+          (progn
+            (check-bin)
+            (when (and install-dependencies-p dependencies)
+              (%hub-prepare-install-interfaces (list result) index t t))
+            (perform-install nil))
           (%with-interface-catalog-cache ()
-            (%hub-call-with-write-locks home command-bin-dir #'perform-install)))))))
+            (unless *hub-write-lock-token*
+              (check-bin)
+              (%hub-install-ensure-free-paths install-root launcher-file force-p t)
+              (%hub-prepare-install-interfaces (list result) index install-dependencies-p))
+            (%hub-call-with-write-locks
+             home command-bin-dir
+             (lambda ()
+               (check-bin)
+               ;; Resolve children before moving the parent or entering its
+               ;; cleanup handler. A child can occupy a previously free path.
+               (when (and install-dependencies-p dependencies)
+                 (%hub-install-ensure-free-paths install-root launcher-file force-p t)
+                 (let ((*hub-install-stack* (cons install-key *hub-install-stack*))
+                       (*hub-install-index* index))
+                   (setf dependency-results
+                         (loop for dep in dependencies collect
+                               (%hub-install-dependency dep index normalized-scope home
+                                                        user-home-path system-home-path
+                                                        system-bin-path prompt-p verbose))))
+                 (check-bin))
+               (%hub-call-with-reinstall result #'perform-install)))))))))
 
 (defun %hub-install-project-version-id (project)
   (format nil "~A-r~A"
@@ -1049,9 +1149,96 @@ exec ~A \"$@\"
                                    (getf result :query)))
                              results))))
 
+(defun %hub-path-folds-case-p (path)
+  ;; Probe only possible collisions. A cold preview has no apps/ or bin/
+  ;; yet, so try another spelling of an existing ancestor without writing.
+  (loop for dir = (%parent-directory path) then (%parent-directory dir)
+        for parent = (and dir (%parent-directory dir))
+        for leaf = (and parent (%directory-leaf-name dir))
+        while parent
+        when (and (some #'both-case-p leaf) (han.path:directory-exists-p dir))
+          do (let* ((alt (if (some #'lower-case-p leaf)
+                             (string-upcase leaf) (string-downcase leaf)))
+                    (other (han.path:join-path parent alt)))
+               (return (and (han.path:directory-exists-p other)
+                            (let ((a (han.host:file-info dir)) (b (han.host:file-info other)))
+                              (and (= (getf a :device) (getf b :device))
+                                   (= (getf a :inode) (getf b :inode)))))))))
+
+(defun %hub-check-batch-paths (plans label)
+  ;; Versions of the same package may share the unversioned command, but
+  ;; every installation directory and exact launcher must be unique.
+  (let ((seen (make-hash-table :test #'equal))
+        (spelling (make-hash-table :test #'equalp)))
+    (flet ((reserve (path &optional alias-owner)
+             (when path
+               (let ((owner (gethash path seen)) (prior (gethash path spelling)))
+                 (when (or (and owner (not (equal owner alias-owner)))
+                           (and prior (not (equal prior path)) (%hub-path-folds-case-p path)))
+                   (%hub-error "batch-conflict" :command label :path path)))
+               (setf (gethash path seen) (or alias-owner t)
+                     (gethash path spelling) path))))
+      (dolist (plan plans)
+        (reserve (getf plan :install-root))
+        (reserve (getf plan :launcher-file))
+        (reserve (getf plan :command-launcher-file) (getf plan :package-name))))))
+
+(defun %hub-apply-batch (home label items dry-run-p verbose action printer &optional prepare)
+  "Check every direct target before taking any write lock. A later build or
+network failure does not roll back earlier successful operations."
+  (when (null (rest items))
+    (incf *operation-item*)
+    (return-from %hub-apply-batch (list (funcall action (first items) dry-run-p verbose))))
+  (flet ((preview (item) (funcall action item t nil)))
+    (let* ((plans (mapcar #'preview items))
+           (bins (remove nil (mapcar (lambda (plan) (getf plan :bin-dir)) plans))))
+      ;; Check explicit targets before dependency traversal coalesces shared nodes.
+      (%hub-check-batch-paths plans label)
+      (when prepare (funcall prepare plans dry-run-p))
+      (cond
+        ((or dry-run-p (null bins))
+         (unless dry-run-p
+           (dolist (plan plans) (setf (getf plan :dry-run-p) nil)))
+         (when verbose (mapc printer plans))
+         plans)
+        (t
+         (%hub-call-with-write-locks
+          home bins
+          (lambda ()
+            ;; Recheck the whole selection together. In particular an alias
+            ;; must not start pointing at a different uninstall target.
+            (loop for item in items for plan in plans
+                  for fresh = (preview item)
+                  unless (every (lambda (key) (equal (getf plan key) (getf fresh key)))
+                                '(:package-name :version-id :artifact-name :install-root
+                                  :bin-dir :launcher-file :command-launcher-file))
+                    do (%hub-error "target-changed" :command label :query (getf item :query)))
+            (loop for item in items
+                  do (incf *operation-item*)
+                  collect (funcall action item nil verbose)))))))))
+
+(defun %hub-install-batch (home index items scope user-home system-home system-bin-dir
+                           force-p dry-run-p prompt-p dependencies-p verbose)
+  (let ((*hub-install-index* index)
+        (*hub-batch-dependency-installs* (and (rest items) (not dry-run-p)
+                                              (make-hash-table :test #'equal)))
+        (*operation-item* 0) (*operation-total* (length items)))
+    (flet ((install (item preview-p print-p)
+             (hub-install :query (getf item :query) :version-id (getf item :version-id)
+                          :scope scope :user-home user-home :system-home system-home
+                          :system-bin-dir system-bin-dir :force-p force-p
+                          :dry-run-p preview-p :prompt-p prompt-p
+                          :install-dependencies-p dependencies-p :verbose print-p))
+           (prepare (plans preview-p)
+             (%hub-prepare-install-interfaces plans index dependencies-p preview-p)))
+      (%with-interface-catalog-cache ()
+        (%hub-apply-batch home "install" items dry-run-p verbose
+                          #'install #'%hub-install-print-result #'prepare)))))
+
 (defun hub-install-many (&key
                            repair-p
                            targets
+                           positionals-p
                            (scope :user)
                            user-home
                            system-home
@@ -1065,35 +1252,19 @@ exec ~A \"$@\"
   (when repair-p
     (when force-p (%hub-error "repair-conflict"))
     (return-from hub-install-many
-      (%hub-repair-install :targets targets :scope scope
+      (%hub-repair-install :targets targets :positionals-p positionals-p
+                           :scope scope
                            :user-home user-home :system-home system-home
                            :system-bin-dir system-bin-dir :dry-run-p dry-run-p
                            :prompt-p prompt-p :verbose verbose)))
-  (let* ((items (%hub-normalize-targets targets "install"))
-         (results nil) (*operation-item* 0) (*operation-total* (length items)))
-    (%with-interface-catalog-cache ()
-      (dolist (item items)
-        (incf *operation-item*)
-        (push (hub-install :query (getf item :query)
-                           :version-id (getf item :version-id)
-                           :scope scope
-                           :user-home user-home
-                           :system-home system-home
-                           :system-bin-dir system-bin-dir
-                           :force-p force-p
-                           :dry-run-p dry-run-p
-                           :prompt-p prompt-p
-                           :install-dependencies-p install-dependencies-p
-                           :verbose verbose)
-              results)))
-    (let* ((ordered-results (nreverse results))
-           (summary (list :scope scope
-                          :target-count (length ordered-results)
-                          :targets items
-                          :results ordered-results
-                          :dry-run-p dry-run-p
-                          :force-p force-p)))
-      (when (and verbose
-                 (> (length ordered-results) 1))
-        (%hub-install-print-many-summary ordered-results))
-      summary))))
+  (let* ((normalized (%hub-normalize-targets targets "install" positionals-p))
+         (home (%hub-selected-root (%taffish-home :scope scope :user-home user-home
+                                                  :system-home system-home)))
+         (index (%hub-load-index home "install"))
+         (items (%hub-index-targets index normalized "install" positionals-p))
+         (results (%hub-install-batch home index items scope user-home system-home system-bin-dir
+                                      force-p dry-run-p prompt-p install-dependencies-p verbose)))
+    (when (and verbose (> (length results) 1))
+      (%hub-install-print-many-summary results))
+    (list :scope scope :target-count (length results) :targets items
+          :results results :dry-run-p dry-run-p :force-p force-p))))

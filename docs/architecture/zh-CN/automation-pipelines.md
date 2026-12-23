@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | App 镜像 | 各 App 仓库 | `taf new NAME --tool --docker` 生成 `.github/workflows/build-image.yml`。推送版本标签或手动触发即可启动构建。 |
 | 索引 | `taffish-index` | 定时检查或手动请求可启动更新。只有聚合任务有权发布变更。 |
+| Web Hub | `taffish.github.io` | 构建时核验索引和参数描述，符合发布条件后部署到 GitHub Pages。 |
 | 更新审查 | Hub 维护者 | `hubctl` 检查上游来源并协助维护队列。全量检查可能改变队列记录。 |
 
 维护者负责审查迁移、许可证、测试结果和科学有效性，决定是否发布并归档源码。
@@ -27,9 +28,14 @@ flowchart TD
     C --> F["index workflow<br/>taffish-index build-index.yml"]
     F --> G["taffish-index<br/>index/index.json"]
     G --> H["taf update/search/info/install"]
-    G --> I["taffish.github.io<br/>Web Hub"]
+    G -.->|interface_source| N["taffish/interface-catalog<br/>pinned manifest and ZIPs"]
+    N --> H
+    G --> O["Web Hub build<br/>hub-pages.yml"]
+    N --> O
+    O -->|validated update| I["taffish.github.io<br/>GitHub Pages"]
     C --> J["Gitee mirror<br/>taffish-org/&lt;app&gt;"]
     G --> K["Gitee mirror<br/>taffish-org/taffish-index"]
+    N --> P["Gitee mirror<br/>taffish-org/interface-catalog"]
     L["hubctl<br/>update review"] --> M["update/updates.md<br/>maintainer queue"]
 ```
 
@@ -131,10 +137,15 @@ workflow，必须作为独立、经过审查的维护变更处理。
 
 ## 自动化三：Web Hub 展示
 
-`taffish.github.io` 是展示层。它消费 `taffish-index` 的静态 JSON，为用户提供搜索、筛选、详情页和安装命令。
+Web Hub 在构建时固定 `taffish-index` 提交和索引指定的 `interface-catalog` 快照，逐版核验参数描述。
+浏览器使用已部署的静态页面和数据。新收录的版本要等网站重新构建并部署后才会显示。
 
-浏览器在访问时读取索引。常规索引更新无需重新部署网站。实时请求失败时，网页可能显示缓存副本和警告。
-复制安装命令前，请核对所选版本和同步状态。CLI 通过 `taf update` 维护自己的缓存，使用时无需访问网页。
+`.github/workflows/hub-pages.yml` 在推送到 `main` 和向该分支提交 PR 时运行检查，手动运行默认只校验。
+正式仓库启用 `HUB_PAGES_ENABLED=true` 后，定时任务每小时第 43 分钟（UTC）比对索引和线上
+`/build-receipt.json`。仅生成时间变化时可沿用原构建。只有 `main` 上通过校验且需要更新的站点才能部署。
+
+网页与 CLI 显示不一致时，先核对最近一次成功的 Pages 部署和线上收据中的 `index_commit`、
+`interface_source.commit`，再对照 CLI 的索引地址、本地缓存和完整版本 ID。`taf update` 独立刷新本地索引。
 
 ## 自动化四：Gitee 镜像同步
 
@@ -147,9 +158,9 @@ taffish-org
 它是中国用户的读取和安装优化层，不是 canonical 发布源。镜像同步可以是人工脚本、Gitee 仓库镜像功能，也可以是单独的 GitHub Actions。无论采用哪种方式，都应保持这些原则：
 
 1. GitHub `taffish` 仍是 canonical identity。
-2. Gitee `taffish-org` 只镜像仓库、tag 和 index 文件。
+2. Gitee `taffish-org` 同步仓库、标签、索引，以及索引指定的 `interface-catalog` 提交、`catalog.json` 和各版本所需的 `interface.zip`。
 3. index 中的 source record 不应被改写成 Gitee。
-4. 用户侧通过 `[index].url` 和 `[[source.rewrite]]` 改变读取路径。
+4. 官方 Gitee 索引地址同时选定 Gitee 参数库站点。`[[source.rewrite]]` 只改写 App 源码地址。
 5. `taf publish` 仍只面向 GitHub，不直接发布到 Gitee。
 
 中国 profile 的典型配置是：
@@ -190,7 +201,7 @@ App 变更仍需维护者审查并另行发布。
 | --- | --- | --- | --- | --- |
 | app image build | `taffish/<app>` | tag push `v*` / 手动 | GHCR package | 影响该 app 的容器运行。 |
 | index build | `taffish/taffish-index` | 定时检查更新间隔或手动触发 | `index/` JSON 文件 | 影响 app 发现、搜索和安装元数据更新。 |
-| Web Hub deploy | `taffish.github.io` | 站点文件变化或手动触发 | GitHub Pages | 只影响网页展示。 |
+| Web Hub | `taffish.github.io` | 每小时检查、推送到 `main`、PR 或手动运行 | 通过发布检查后更新 GitHub Pages | 只影响网页展示。 |
 | Gitee mirror sync | 镜像维护流水线 | 定时或手动 | `gitee.com/taffish-org/*` | 只影响中国镜像访问路径。 |
 | 更新审查 | 本地 `taffish-hub` | 维护者发起 | `update/updates.md` | 只影响维护者更新队列。 |
 
@@ -216,7 +227,7 @@ App 变更仍需维护者审查并另行发布。
 4. 等待 app 仓库的 `build-image.yml` 完成，并确认 GHCR package 是 public。
 5. 手动触发或等待 `taffish-index` 的 `build-index.yml` 执行常规更新。按完整版本核对收录结果和 `[smoke]` 检查记录。
 6. 运行 `taf update` 和 `taf install <app> <version-id>` 并核对来源提交。再用带版本的命令运行最小示例，检查输出和退出状态。
-7. 同步 Gitee 镜像，另用测试 home 和 China profile 验证同一版本的安装。
+7. 同步 Gitee 镜像，另用测试 home 和 China profile 验证同一版本的安装。再按[镜像验证步骤](app-release-lifecycle.md#阶段十gitee-和中国镜像验证)核对一个使用参数库的版本。
 
 完整的 App 发布状态、人工检查点和失败恢复步骤见 [App 发布生命周期](app-release-lifecycle.md)。
 
@@ -229,5 +240,5 @@ App 变更仍需维护者审查并另行发布。
 3. `taf publish --yes` 是否仍确保存在对应的 `v<version>-r<release>` tag。
 4. `taffish-index` 是否仍扫描 GitHub `taffish` 组织。
 5. `taffish-index` 是否仍只写静态 JSON，不构建镜像。
-6. Gitee mirror 是否仍保留 canonical GitHub 身份。
+6. Gitee 是否保留 GitHub 身份，并能按索引指定的提交提供参数库清单和所选 ZIP。
 7. `hubctl` 的检查是否保留 App 源码和已发布版本的原状。

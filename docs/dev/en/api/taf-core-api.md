@@ -11,7 +11,7 @@ Stability: semi-stable.
 | `*default-github-host*` | Default GitHub host, currently `github.com`. |
 | `*default-github-owner*` | Default GitHub owner, currently `taffish`. |
 | `*default-container-registry*` | Default container registry, currently `ghcr.io`. |
-| `*default-docker-base-image*` | Default base image for `taf new --docker`. |
+| `*default-docker-base-image*` | Default base image for `taf new NAME --tool --docker`. |
 | `*default-index-repository*` | Default index repository. |
 | `*default-index-branch*` | Default index branch. |
 
@@ -58,7 +58,7 @@ Return fields include:
 :dependencies :smoke :dockerfile :container-build-platforms
 ```
 
-The result always includes `:interface-status` (`:missing`, `:template` or `:ready`). For a present file, the additional fields report its profile, revision, coverage, diagnostics and SHA-256. [Project check result](../taf-core/project-check.md#output-project-plist)
+On success, `:interface-status` is `:missing`, `:template` or `:ready`. For a valid file, the result also includes its profile, revision, entry coverage and SHA-256. Two reserved fields have fixed values, `:interface-stale-translations` = `0` and `:interface-binding-notes` = `nil`. Validation failures signal an error. [Project check result](../taf-core/project-check.md#output-project-plist)
 
 Side effects: prints a summary when verbose by default; does not modify files.
 
@@ -207,9 +207,11 @@ evolve independently of the [MCP contract](../../../standards/en/mcp-interface-s
 (taf.core:plan-interface-invocation document entry scenario values &optional context)
 ```
 
-1. Read the installed version first. Only `:status :ready` carries a verified local `:document`. Keep its profile, revision, source, SHA-256 and review status with the selected installation. The reader neither updates the catalog nor repairs the installation.
+1. Read the installed version first. Only `:status :ready` carries a verified local `:document`. Keep its profile, revision, source, `:sha256` and `:provenance-sha256` with that installation. A change of provenance can leave the CWL digest unchanged. Reading is offline and does not repair the installation.
 2. Select an entry ID and scenario key in the verified `help-v1` document. Pass `values` as a JSON object keyed by input ID. The evaluator returns a JSON object with effective inputs, rule outcomes, logical words when known, risks, gaps and diagnostics. Missing interaction or stream information can limit the plan.
 3. Use the planner for wrapper arguments. Inspect the returned plist's `:status`, `:diagnostics`, `:assessment` and any `:collection-restriction`. A ready argument plan grants no permission and runs no command.
+
+For a ready installation, `:review` is `"verified"` when the v2 catalog review was checked, `"approved"` for legacy catalog evidence of approval or `"not-attested"` for a bundled file. Use `:review-sha256` when a review digest is available.
 
 Both calls require a previously checked `ready` document. An unknown profile string makes the evaluator signal an error and the planner return `:status "unsupported"` with an empty `:argv`. Missing or non-string profiles give the planner `:status "invalid"`. Neither call replaces full document validation.
 
@@ -218,12 +220,14 @@ When a numerical spelling matters, wrap document and input reads and evaluation 
 ### `taf.core:flow-step-help`
 
 ```lisp
-(taf.core:flow-step-help step &key (scope :user) entry scenario)
+(taf.core:flow-step-help step &key (scope :user) entry scenario user-home system-home)
 ```
 
 Pass one step plist from [`analyze-taf-flow`](taffish-core-api.md#taffishcoreanalyze-taf-flow).
 Choose the local scope (`:user` or `:system`) and optionally a child entry ID
-and scenario key. Inspect the returned plist's `:status`.
+and scenario key. The lookup passes `:user-home` and `:system-home` to
+`installed-interface-view`. If you omit the override for the selected scope,
+the process resolves that home as usual. Inspect the returned plist's `:status`.
 
 | Status | Meaning |
 | --- | --- |
@@ -289,7 +293,7 @@ Stability: stable.
 
 Reads a remote or local index, writes `index/current.json` and a snapshot, and returns `:scope`, `:home`, `:source`, `:current-file`, `:snapshot-file`, `:timestamp` and `:bytes`.
 
-The keyword `:sync-interface-catalog` defaults to `nil`. The CLI command `taf update` passes `t` to synchronize the optional catalog advertised by the index. This can download files and update the local catalog cache. With this option, the result also contains an `:interface-catalog` plist. Its `:status` reports catalog success or failure separately from the index update. [Interface catalog](../taf-core/hub-index-query.md#interface-catalog)
+The Index and its origin record (`index/catalog-source.json`) share a writer lock. The keyword `:sync-interface-catalog` defaults to `nil`. The CLI command `taf update` passes `t` to check and cache only the optional [catalog manifest](../taf-core/hub-index-query.md#interface-catalog). The additional `:interface-catalog` plist reports its own `:status`. The update never downloads version ZIPs or changes installed descriptions.
 
 ### `taf.core:hub-info` / `hub-info-many`
 
@@ -299,7 +303,9 @@ Role: resolve package, command, or artifact queries from the local index.
 
 Side effects: prints results when verbose by default; does not modify files.
 
-Return: resolution plist containing `:package-name`, `:version-id`, `:record`, and related fields.
+`hub-info` returns a resolution plist containing `:package-name`, `:version-id` and `:record`. `hub-info-many` returns a summary with `:targets`, `:target-count` and `:results`.
+
+The `:version-id` argument always specifies an exact ID. `hub-info-many` and ordinary `hub-install-many` treat `:targets` as independent requests by default. The CLI passes `:positionals-p t` to enable [two-argument selection](../../../standards/en/hub-index-spec.md#query-resolution). The default is `nil`.
 
 ### `taf.core:hub-search`
 
@@ -313,7 +319,7 @@ Return: plist containing `:query`, `:terms`, `:total`, and `:matches`.
 
 Stability: stable.
 
-Role: install Hub apps.
+`hub-install-many` checks direct targets for resolution and path conflicts before writing. The selection and its dependencies use one index snapshot. If a later fetch or build fails, earlier installations can remain in place.
 
 Side effects:
 
@@ -323,18 +329,20 @@ Side effects:
 4. Write launcher.
 5. Write install metadata.
 6. Recursively install dependencies.
+7. Prepare and adopt [the selected description](../taf-core/hub-install-uninstall.md#interface-after-installation). A real install can fetch an exact version ZIP and write cache and history records. The optional `:interface` result reports adoption separately from software success.
 
-Supports `dry-run-p`. Dry-run should not write files.
+With `:dry-run-p t`, preview is offline and makes no changes.
 
 Optional `:repair-p` defaults to `nil`. With `t`, these APIs preflight the whole
 selected set read-only and rebuild only existing indexed identities whose
 source, identity, managed paths and fixed source commit pass repair checks.
-Verified targets are skipped. Any blocked target prevents batch writes; absent
+Verified builds stay in place but descriptions can still change.
+Any blocked target prevents batch writes. For example, absent
 explicit targets, unknown schemas, private sources and custom launchers are
 blocked. Repair does not recursively install dependencies and rejects `:force-p`;
 the single-target API also rejects caller-supplied `:record` in repair mode.
 Use `:dry-run-p t` to preview; explicit single/multiple repair otherwise applies.
-The opt-in result is `taffish.repair-plan/v1`; ordinary-call results are unchanged.
+The opt-in result uses `taffish.repair-plan/v1`. Each `:items` row can include a separate `:interface` report.
 See [repair policy](../taf-core/hub-maintenance.md#explicit-repair) for staging,
 backups, validation, rollback and interrupted-journal limits. No MCP repair
 parameter or execution entry is added.
@@ -380,8 +388,7 @@ same all-target preflight and `taffish.repair-plan/v1` result as above.
 come from all installed local versions rather than index.latest. Missing or
 unresolvable records remain blocked. Kind/scope filtering, preview/yes, and the
 existing safety preflight still apply. The repair result adds `selection` with
-`index-latest`, `installed-all-versions`, or `explicit`; existing fields and
-ordinary-install results are unchanged.
+`index-latest`, `installed-all-versions` or `explicit`. Existing software fields stay unchanged.
 
 ### `taf.core:hub-outdated`
 
@@ -391,6 +398,8 @@ Role: compare local install metadata with the local index and report outdated,
 current, ahead, missing-index, local-project, or not-installed states.
 
 Side effects: prints when verbose by default; does not modify files.
+
+The `:items` software comparison is independent of `:interfaces`, a vector with one row per selected installed version. Each row reports `:active` and, when available, `:recommended`, `:cached` and `:requires-fetch`. The comparison never fetches missing data.
 
 ### `taf.core:hub-upgrade`
 
@@ -402,6 +411,17 @@ Side effects: same as `hub-install` for outdated packages when `yes-p` is true.
 Local/private `local-project` installs are skipped.
 
 Supports `dry-run-p`; dry-run should not write files.
+
+### `taf.core:hub-upgrade-interfaces`
+
+```lisp
+(taf.core:hub-upgrade-interfaces &key targets all-installed-p (scope :user)
+  user-home system-home system-bin-dir dry-run-p yes-p json-p (verbose t))
+```
+
+Use one exact target such as `:targets '((:query "agat" :version-id "1.7.0-r1"))` or `:targets '("taf-agat-v1.7.0-r1")`. To include all installed releases, omit `:targets` and pass `:all-installed-p t`.
+
+By default this [description update](../taf-core/hub-maintenance.md#updating-only-installed-descriptions) previews offline. Only `:yes-p t` allows fetching and activation. It conflicts with `:dry-run-p t`. The function never repairs or upgrades software. The returned plist contains `:schema "taffish.interface-upgrade/v1"`, `:summary`, an `:items` vector and `:exit-code`. Any failed item sets the code to 1. Successful updates remain in place. Use `:verbose nil` to consume the result without printing.
 
 ### `taf.core:hub-prune`
 
@@ -442,7 +462,7 @@ maintenance does not automatically downgrade. See the [Hub version policy](../ta
 
 Stability: stable.
 
-Role: uninstall local apps.
+`hub-uninstall-many` checks local targets in the selected scope before deleting anything. The optional `:positionals-p` defaults to `nil`. The CLI passes `t` to [guard against ambiguous removals](../taf-core/hub-install-uninstall.md#query-matching), even with `:force-p t`. Neither API selects a packaging release from an upstream version.
 
 Side effects:
 
@@ -473,7 +493,9 @@ Stability: stable.
 
 Role: locate paths for installed apps, including launcher, command file, source, and metadata.
 
-Supports JSON output, with JSON schema `taffish.which/v1`.
+`hub-which-many` treats targets independently by default. The CLI passes `:positionals-p t` to distinguish a full version ID from a second installed artifact using local receipts.
+
+The `taffish.which/v1` JSON output includes an [`interface` field](../taf-core/hub-list-which.md#hubwhich) for the locally active description. It can be inspected without an Index.
 
 ## System API
 
@@ -586,11 +608,12 @@ native events. See the [history contract](../../../standards/en/history-spec.md)
 | `project-run` | Executes generated shell. |
 | `project-build` | May rewrite Flow dependencies, replace target artifacts or build an image. |
 | `project-publish` | Performs git/gh publication operations. |
-| `hub-update` | Writes the index and may access the network. Enabling `:sync-interface-catalog` also allows catalog cache updates. |
-| `hub-install` | Clones/copies/builds/writes launchers. |
+| `hub-update` | Writes the Index and origin. May fetch the Index and, with `:sync-interface-catalog t`, the manifest. |
+| `hub-install` | Clones or copies source, builds launchers and may fetch and adopt the selected description. |
 | `hub-install-from-project` | Copies and builds local project files and writes installation metadata and launchers. |
 | `hub-install-all` | May clone/copy/build/write many launchers when `yes-p` is true. |
 | `hub-upgrade` | May install newer app versions when `yes-p` is true. |
+| `hub-upgrade-interfaces` | With `:yes-p t`, may download selected ZIPs, write cache and history, and switch installed descriptions. |
 | `hub-prune` | Deletes older local install roots and launchers when `yes-p` is true. |
 | `hub-uninstall` | Deletes install directories and launchers. |
 | `system-config-init` | Writes config. |

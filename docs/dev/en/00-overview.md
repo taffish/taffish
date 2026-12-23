@@ -64,11 +64,17 @@ taf compile / build / run
   -> compile TAF, build a wrapper or run the project
 
 taf update
-  -> refresh the local Hub index and sync its optional interface catalog
+  -> refresh the local Hub index and verify the optional catalog manifest
 
 taf install / taf install --repair
-  -> prefer the bundled description
-  -> if missing, look for an exact match in the local catalog
+  -> follow the index selection for the exact App release
+  -> verify the bundled description or fetch the selected ZIP on demand
+  -> skip new descriptions if interface is null, unknown or conflicting
+  -> for legacy records without the interface field and private installs, check only the bundle
+
+taf upgrade --interfaces
+  -> preview description updates for one exact release or all installed releases
+  -> apply with --yes without rebuilding Apps
 
 taf info / search / outdated / upgrade / prune / list / which / uninstall
   -> query the Hub index or manage installed Apps and versions

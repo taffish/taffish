@@ -32,11 +32,17 @@ flowchart TD
     C --> E["GHCR image<br/>ghcr.io/taffish/&lt;app&gt;:&lt;version&gt;-r&lt;release&gt;"]
     C --> F["taffish/taffish-index<br/>static index.json"]
     F --> G["taf update/search/info/install<br/>local user commands"]
-    F --> H["taffish.github.io<br/>web Hub"]
+    F -.->|interface_source| K["taffish/interface-catalog<br/>pinned manifest and ZIPs"]
+    K --> G
+    F --> H["Web Hub build<br/>hub-pages.yml"]
+    K --> H
+    H -->|validated update| M["taffish.github.io<br/>GitHub Pages"]
     C --> I["gitee.com/taffish-org/&lt;app&gt;<br/>mirror"]
     F --> J["gitee.com/taffish-org/taffish-index<br/>mirror index"]
     I --> G
     J --> G
+    K --> L["gitee.com/taffish-org/interface-catalog<br/>mirror"]
+    L --> G
 ```
 
 ## Repository Types In The Organization
@@ -55,7 +61,7 @@ Start with [the core repository](../../../README.md#quick-install) to install th
 | Repository | Role | Notes |
 | --- | --- | --- |
 | `taffish/taffish-docs` | Public docs repository | Public documentation for users, developers, and taf-app authors. |
-| `taffish/taffish.github.io` | Web Hub source repository | Generates or hosts `taffish.github.io`. |
+| `taffish/taffish.github.io` | Web Hub source repository | Builds a static site from a pinned Index commit and Catalog snapshot. |
 
 The `docs/` directory in this repository records implementation, specification, and architecture knowledge for the source tree. It complements the public website/user documentation rather than replacing it.
 
@@ -64,7 +70,7 @@ The `docs/` directory in this repository records implementation, specification, 
 | Repository | Role | Notes |
 | --- | --- | --- |
 | `taffish/taffish-index` | Static App index | Publishes `index/index.json` for `taf update`. |
-| `taffish/interface-catalog` | Versioned App parameter descriptions | When the index advertises a catalog snapshot, `taf update` verifies it before local use. |
+| `taffish/interface-catalog` | Versioned App parameter descriptions | `taf update` verifies the optional Catalog v2 manifest pinned by the Index. The client fetches the ZIP for the selected version only when needed. |
 
 Default index URL:
 
@@ -203,7 +209,7 @@ The TAFFISH ecosystem has at least four independent automations:
 | --- | --- | --- |
 | app image build | `taffish/<app>/.github/workflows/build-image.yml` | Build and push that app's GHCR image. |
 | index build | `taffish/taffish-index/.github/workflows/build-index.yml` | Scan the GitHub organization and generate static JSON index files. |
-| Web Hub deploy/read | `taffish/taffish.github.io` | Display apps, versions, dependencies, and install commands from the index. |
+| Web Hub | `taffish/taffish.github.io/.github/workflows/hub-pages.yml` | [Check periodically and deploy as needed](automation-pipelines.md#automation-3-web-hub-display). The published `/build-receipt.json` records the build inputs. |
 | Gitee mirror sync | Mirror-maintenance pipeline | Mirror canonical GitHub repositories to `taffish-org`. |
 
 In the [Hub workspace](taffish-hub-architecture.md), maintainers use
@@ -225,7 +231,12 @@ It is used to mirror:
 
 1. `taffish/taffish`, for install scripts and binaries.
 2. `taffish/taffish-index`, for `taf update`.
-3. app repositories, for `taf install` source cloning.
+3. App repositories and release tags, for `taf install` to fetch source.
+4. `taffish/interface-catalog`, including `catalog.json` and the selected release's `interface.zip` at the commit pinned by the Index.
+
+The official Gitee index URL also selects the Gitee Catalog site. The rewrite
+below applies only to App source. [Mirror verification](app-release-lifecycle.md#phase-10-gitee-and-china-mirror-verification)
+includes a separate check of the installed description.
 
 Gitee does not change an app's canonical identity. Even when an app is cloned from Gitee, its index record, repository URL, and package identity should still be based on GitHub `taffish/<app>`.
 
@@ -303,6 +314,6 @@ When changing GitHub/Gitee organization architecture, check:
 2. `taf publish` still targets GitHub canonical repositories only.
 3. `taf config init --china` index URL and source rewrite.
 4. `taffish-index` still uses canonical GitHub source.
-5. Gitee mirrors cover `taffish`, `taffish-index`, and app repositories.
+5. Gitee mirrors cover `taffish`, `taffish-index`, `interface-catalog` and App repositories and preserve the commits and files selected by the Index.
 6. GHCR image naming matches app repo, version id, and container tag.
 7. README, public docs, and Hub pages are updated together.

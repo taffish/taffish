@@ -14,9 +14,9 @@ fixture = importlib.import_module("install-interface")
 APP, VERSION = fixture.APP, fixture.VERSION
 
 
-def tool_calls(f, name, *calls):
+def tool_calls(f, name, *calls, mode="readonly"):
     before = f.state()
-    f.env["TAFFISH_MCP_MODE"] = "readonly"
+    f.env["TAFFISH_MCP_MODE"] = mode
     requests = [{"jsonrpc": "2.0", "method": "initialize", "id": 0, "params": {
         "protocolVersion": "2025-11-25", "capabilities": {},
         "clientInfo": {"name": "interface-check", "version": "1"}}},
@@ -52,11 +52,13 @@ def check_preview(f, view):
     assert data["argv"] == [view["appRef"], "--count", "0", "--quiet"], data
     assert data["binding"]["effective"] == args["values"]
     assert data["binding"]["results"][0]["kind"] == "stdout"
+    assert data["binding"]["diagnostics"] == [] and data["binding"]["assessment"]["effects"] == []
     invalid = negative["structuredContent"]
     assert invalid["status"] == "invalid" and invalid["argv"] == [], invalid
     note = invalid["diagnostics"][0]
     assert note["code"] == "invalid" and note["rule"] == "nonnegative", note
     assert invalid["assessment"]["invalid"] and "planId" not in invalid
+    assert invalid["assessment"]["effects"] == []
     assert stale["isError"] and "planId" not in stale["structuredContent"], stale
 
 
@@ -248,9 +250,10 @@ def check_unavailable():
         hint = result["structuredContent"]["next"]
         assert "No typed plan" in hint and "taffish_compile_app_invocation" in hint
         assert hint in result["content"][0]["text"]
-        assert ("repair" in hint) == (reason == "missing")
+        assert "repair" not in hint
         if reason == "missing":
-            assert "scope" in hint and "--system" in hint and "--dry-run" in hint
+            assert all(k in hint for k in ("taffish_check_outdated", "taf upgrade --interfaces",
+                                            "scope", "--system", "--dry-run")), hint
             # Private staging is not a published generation. A lost pointer
             # with real remnants is still damage, even with no temp storage.
             generations = f.copies / "generations"
@@ -558,6 +561,7 @@ def check_frozen():
             assert not result["isError"] and len(result["content"][0]["text"].encode()) <= 16384
             chunk = result["structuredContent"]
             assert chunk["status"] == "fragment" and chunk["part"] == sum(map(len, parts))
+            assert chunk["provenanceSha256"] == head["provenanceSha256"]
             if not parts:
                 frame, chain = chunk["frameSha256"], chunk["queryId"]
             assert (chunk["frameSha256"], chunk["queryId"]) == (frame, chain)

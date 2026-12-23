@@ -189,6 +189,20 @@
        (or (null version-id)
            (string= version-id (getf entry :version-id)))))
 
+(defun %hub-installed-targets (targets label positionals-p home)
+  (let* ((items (%hub-normalize-targets targets label positionals-p))
+         (query (getf (first items) :query))
+         (value (getf (second items) :query)))
+    (if (and (%hub-positional-pair-p items positionals-p) (%version-id-info value))
+        (let ((entries (%hub-uninstall-installed-entries home)))
+          (if (find query entries :key (lambda (e) (getf e :artifact-name)) :test #'equal)
+              items
+              (%hub-id-or-artifact
+               items label
+               (find value entries :key (lambda (e) (getf e :artifact-name)) :test #'equal)
+               (some (lambda (e) (%hub-uninstall-entry-match-p e query value)) entries))))
+        items)))
+
 (defun %hub-uninstall-candidate-string (entry)
   (format nil "~A ~A (~A)"
           (getf entry :package-name)
@@ -222,33 +236,24 @@
       (t
        (first matches)))))
 
-(defun %hub-uninstall-owned-command-launcher-p (entry)
-  (let ((command-launcher-file (getf entry :command-launcher-file))
-        (command-file (getf entry :command-file)))
-    (and command-launcher-file
-         command-file
-         (han.path:file-exists-p command-launcher-file)
-         (ignore-errors
-           (not (null (search command-file
-                              (han.os:load-string command-launcher-file)
-                              :test #'char=)))))))
-
-(defun %hub-check-linked-launchers (home command artifact bin)
-  ;; A user-selected directory may also contain unrelated commands. Before
-  ;; replacing or removing either name, match its bytes to a valid receipt.
+(defun %hub-check-managed-launchers (home package command artifact bin)
+  ;; Default aliases can be shared by versions of one App only. Never
+  ;; repurpose another App's exact command, even in the ordinary user bin.
   (let ((entries nil) (loaded nil))
-    (dolist (name (remove-duplicates (list artifact command) :test #'equal))
-      (let ((path (han.path:join-path bin name)))
-        (when (or (%hub-diagnostic-test "-L" path) (%hub-diagnostic-test "-e" path))
+    (dolist (name (list artifact command))
+      (let* ((path (han.path:join-path bin name))
+             (state (%hub-install-path-state path :regular)))
+        (unless (eq :missing state)
           (unless loaded
             (setf entries (remove-if-not
                            (lambda (entry)
-                             (and (equal command (getf entry :command-base))
+                             (and (equal package (getf entry :package-name))
+                                  (equal command (getf entry :command-base))
                                   (equal (%hub-installed-path-key (getf entry :bin-dir) t)
                                          (%hub-installed-path-key bin t))))
                            (%hub-uninstall-installed-entries home))
                   loaded t))
-          (unless (and (not (%hub-diagnostic-test "-L" path)) (%hub-diagnostic-test "-f" path)
+          (unless (and (eq :present state)
                        (%hub-repair-launcher-owned-p
                         path name (if (equal name command) entries
                                       (remove-if-not (lambda (entry) (equal artifact (getf entry :artifact-name)))
@@ -267,11 +272,9 @@
     (let ((schema (han.json:get-json (getf fresh :metadata) "schema_version" :missing)))
       (unless (or (eq schema :missing) (equal schema "taffish.install/v1"))
         (%hub-error "unsupported-install-schema" :path (getf entry :metadata-file)))))
-  (let ((home (getf entry :installation-home)))
-    (when (and (not (equal (%hub-json-string (getf entry :metadata) "scope") "system"))
-               (%hub-diagnostic-test "-L" (%taffish-home-dir home "bin")))
-      (%hub-check-linked-launchers home (getf entry :command-base)
-                                   (getf entry :artifact-name) (%hub-checked-user-bin home))))
+  (%hub-check-managed-launchers (getf entry :installation-home) (getf entry :package-name)
+                                (getf entry :command-base) (getf entry :artifact-name)
+                                (getf entry :bin-dir))
   (let* ((install-root (getf entry :install-root))
          (launcher-file (getf entry :launcher-file))
          (command-launcher-file (getf entry :command-launcher-file))
@@ -280,7 +283,9 @@
          (launcher-exists-p
            (han.path:file-exists-p launcher-file))
          (command-launcher-owned-p
-           (%hub-uninstall-owned-command-launcher-p entry))
+           (and command-launcher-file (han.path:file-exists-p command-launcher-file)
+                (%hub-repair-launcher-owned-p command-launcher-file
+                                              (getf entry :command-base) (list entry))))
          (install-root-present-p (not (null install-root-exists-p)))
          (launcher-present-p (not (null launcher-exists-p))))
     (unless dry-run-p
@@ -362,7 +367,8 @@
                                 (%hub-install-refresh-command-alias
                                  home
                                  (getf delete-result :command-base)
-                                 (getf delete-result :bin-dir)))))
+                                 (getf delete-result :bin-dir)
+                                 (getf delete-result :package-name)))))
                     (declare (ignore notice))
                     (append
                      alias-result
@@ -397,7 +403,12 @@
                (lambda ()
                  ;; A cooperating writer may have changed this entry while the
                  ;; caller was planning. Resolve again before deleting anything.
-                 (setf entry (%hub-uninstall-find-installed home query version-id force-p))
+                 (let ((fresh (%hub-uninstall-find-installed home query version-id force-p)))
+                   (when (and fresh
+                              (not (equal (getf fresh :metadata-file)
+                                          (getf entry :metadata-file))))
+                     (%hub-error "target-changed" :command "uninstall" :query query))
+                   (setf entry fresh))
                  (when (and entry
                             (not (equal locked-bin
                                         (%hub-installed-path-key (getf entry :bin-dir) t))))
@@ -420,6 +431,7 @@
 
 (defun hub-uninstall-many (&key
                              targets
+                             positionals-p
                              (scope :user)
                              user-home
                              system-home
@@ -427,27 +439,27 @@
                              dry-run-p
                              (verbose t))
   (%with-operation-progress (verbose)
-  (let* ((items (%hub-normalize-targets targets "uninstall"))
-         (results nil) (*operation-item* 0) (*operation-total* (length items)))
-    (dolist (item items)
-      (incf *operation-item*)
-      (push (hub-uninstall :query (getf item :query)
-                           :version-id (getf item :version-id)
-                           :scope scope
-                           :user-home user-home
-                           :system-home system-home
-                           :force-p force-p
-                           :dry-run-p dry-run-p
-                           :verbose verbose)
-            results))
-    (let* ((ordered-results (nreverse results))
-           (summary (list :scope scope
-                          :target-count (length ordered-results)
-                          :targets items
-                          :results ordered-results
-                          :dry-run-p dry-run-p
-                          :force-p force-p)))
-      (when (and verbose
-                 (> (length ordered-results) 1))
-        (%hub-uninstall-print-many-summary ordered-results))
-      summary))))
+  (let* ((home (%taffish-home :scope scope :user-home user-home :system-home system-home))
+         (items (%hub-installed-targets targets "uninstall" positionals-p home))
+         (*operation-item* 0) (*operation-total* (length items)))
+    (flet ((uninstall (item preview-p print-p)
+             (let* ((query (getf item :query))
+                    ;; A bare positional after an app may be an upstream
+                    ;; version. Even --force needs a known independent target.
+                    (check-p (and positionals-p preview-p (not (eq item (first items)))
+                                  (null (getf item :version-id))
+                                  (not (nth-value 2 (%parse-artifact-dependency-query query)))))
+                    (result (hub-uninstall :query query :version-id (getf item :version-id)
+                                           :scope scope :user-home user-home :system-home system-home
+                                           :force-p (or force-p check-p)
+                                           :dry-run-p preview-p :verbose print-p)))
+               (when (and check-p (getf result :missing-p))
+                 (%hub-error "uninstall-version" :query query))
+               (setf (getf result :force-p) force-p)
+               result)))
+      (let ((results (%hub-apply-batch home "uninstall" items dry-run-p verbose
+                                       #'uninstall #'%hub-uninstall-print-result)))
+        (when (and verbose (> (length results) 1))
+          (%hub-uninstall-print-many-summary results))
+        (list :scope scope :target-count (length results) :targets items
+              :results results :dry-run-p dry-run-p :force-p force-p))))))

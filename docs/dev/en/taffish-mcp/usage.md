@@ -91,6 +91,12 @@ Clients that support multiple servers can connect two separate processes to the 
    | Read wrapper help when the interface is missing | Try `taffish_summarize_app_usage` with `target`. It needs a matching local Index entry. Report any gaps. Never invent an ID, digest or flag. |
    | Preview the wrapper for exact arguments | Pass `target` and the original string array as `args` to `taffish_compile_app_invocation`. This needs a local Index entry and installed source. Compilation checks TAF binding. Whether the underlying tool accepts those options remains unknown. |
 
+   For follow-up queries, pagination and App plans, pass `interfaceSha256` and,
+   when supported, `provenanceSha256` from the same local `taffish_get_app_interface`
+   response. The optional second digest pins the source and review evidence.
+   If either digest changes, repeat the lookup and planning. Request a fresh
+   review before execution.
+
    The installed interface lookup works without writable temporary storage.
    A result of `not-installed` applies to the requested version and scope.
    If the lookup reports `inspection-failed`, keep any independent launcher evidence,
@@ -113,7 +119,7 @@ Clients that support multiple servers can connect two separate processes to the 
 
    Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
 
-2. **One-off script**. Open the `reference` topic with `taffish_get_help`. Look up `language`, `arguments` or `shell` as needed. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
+2. **One-off script**. Use `taffish_get_help` with `language` for syntax, `arguments` for required positions such as `::$1::`, or `flow` for inline pipelines. Use `reference` to find section names. Check the matching example before retrying a failed compile. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
 3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` connection to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
 
 ```text
@@ -129,22 +135,35 @@ File and project `args` take an array of strings. Set `stdin` to a file in `inpu
 
 ## Missing App descriptions
 
-Confirm the installed version (including `-rN`) and scope. If the lookup reports `inspection-failed`, check access and retry. A `missing` description on an installed App is a separate case. With permission, use the same scope for the update and repair below. Add `--dry-run` to the repair command to preview the changes.
+Confirm the full installed version ID (including `-rN`) and scope. For `inspection-failed`, check access and retry. With permission, refresh the Index in the original scope. For a healthy installation, preview the recommended description update. Preview a repair only if the App itself needs it.
 
-| Installation | Update | Repair the installed version |
-| --- | --- | --- |
-| User | `taf update` | `taf install APP VERSION --repair` |
-| System | `taf update --system` | `taf install --system APP VERSION --repair` |
+In the commands below, replace `VERSION-ID` with the [version selector](../../../standards/en/hub-index-spec.md#version-id). If the installed ID starts with a lowercase `v`, prefix it with another `v`. For example, use `vv0.1.0-r1` for `v0.1.0-r1`. Verify the ID in the preview before approving any change.
 
-In `classic` mode, `taffish_update_index` updates only the Index by default. To sync the catalog too, set `syncInterfaceCatalog: true` with the matching `scope` and inspect `interface_catalog.status` separately. Repair and publication stay in the CLI.
+| Installation | Refresh the Index | Preview a description update | Preview a repair |
+| --- | --- | --- | --- |
+| User | `taf update` | `taf upgrade --interfaces APP VERSION-ID` | `taf install APP VERSION-ID --repair --dry-run` |
+| System | `taf update --system` | `taf upgrade --interfaces APP VERSION-ID --system` | `taf install --system APP VERSION-ID --repair --dry-run` |
+
+After approval, add `--yes` to the description update or remove `--dry-run` from the repair. Either operation may fetch one ZIP for that release.
+
+In `classic` mode, `taffish_update_index` refreshes only the Index by default. Set `syncInterfaceCatalog: true` to cache the v2 manifest too. Inspect `interface_catalog.status` separately. Description updates, repair and publication stay in the CLI.
 
 ## Inspect a Flow without running it
+
+For a minimal example request `taffish_get_help` with `topic=flow` and
+`section=Quick start`. Summarize to read steps and local `streams`. Check
+redirects in order even when the final destination is known. Compile a draft
+with representative `args` and inspect the shell. On failure, read the native
+message and optional `error.hint` before trying a correction.
 
 Ask which step reads from a pipe, whether a file may be truncated, and which
 parameters the parent already supplies. Start with `taffish_summarize_file`
 and the saved `.taf` path. Repeat with `step=1` for local help on the first
-inline call. Check the selected version and use `flow.child.help_query` with
-`taffish_get_app_interface` if available. Check redirects in order. In `a | b < file`,
+inline call. Check the selected version. If you used `userHome` or `systemHome`
+in `classic`, connect to a server using that same directory before following
+`flow.child.help_query` with `taffish_get_app_interface`. For a declared slot, send
+`helpQuery` unchanged. Save `trail` for the next slot lookup.
+Check redirects in order. In `a | b < file`,
 `b` takes stdin from the file. A static pipe cannot prove that data flowed.
 Inspect a declared `slot` separately. A parent preview leaves
 child overrides and forwarding unverified. See the [Flow response fields](../../../standards/en/mcp-interface-spec.md#inspecting-flow-steps).
@@ -152,6 +171,10 @@ child overrides and forwarding unverified. See the [Flow response fields](../../
 ## Enable local execution only when needed
 
 The runner ships inside `taffish-mcp`. Set `TAFFISH_MCP_RUNNER` to the absolute path of the **same executable** that starts the MCP server. A separate script, Python or a Lisp installation is unnecessary. Use local Docker or local Linux Podman and an existing, verified image. This mode assumes a trusted single-user machine. If the assistant also controls arbitrary commands, a terminal or the review directory under the same account, independent approval cannot be guaranteed. Use read-only mode or isolate those privileges at the OS level.
+
+The last component of `TAFFISH_MCP_RUNNER` must be `taffish-mcp` or start with `taffish-mcp-`. This name check also applies to a symbolic link. The path must resolve to the server executable itself. A separate copy with identical contents will fail the check.
+
+Set `TAFFISH_MCP_ENGINE` to an absolute path. The filename must be `docker` or, on Linux only, `podman`. Check `taffish_check_execution` for engine readiness even if `execution_enabled` is `true`.
 
 Verify the executable with `test -x "$TAFFISH_MCP_RUNNER"`. Check that the default engine is local. Docker must use a local Unix socket. Leave `DOCKER_HOST`, `DOCKER_CONTEXT`, `CONTAINER_HOST` and `CONTAINER_CONNECTION` unset or empty in the MCP process, even for local overrides.
 

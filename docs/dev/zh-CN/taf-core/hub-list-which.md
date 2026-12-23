@@ -67,6 +67,8 @@ taffish.list/v1
 taffish.which/v1
 ```
 
+`interface` 字段按安装版本报告本地证据，查询无需读取索引或下载资料。先看 `status` 和 `reason`。资料可用时，可核对 `source`、`revision`、`profile`、`sha256`、`provenance_sha256` 和 `review`。即使 CWL 原文相同，来源记录仍可能变化。与当前索引推荐的比较见 [`taf outdated --json`](hub-maintenance.md#单独更新已安装版本的说明)。
+
 ## which 匹配规则
 
 `taf which` 和 `taf uninstall` 都可以按包名、带版本的产物名或不带版本的命令名匹配。

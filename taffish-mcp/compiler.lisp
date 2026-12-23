@@ -177,16 +177,48 @@
             :source-string (taffish.core:taffish-error-source-string condition))
       (list :message (format nil "~A" condition))))
 
+;; Only offer a repair for a recognized native diagnostic. The native message
+;; remains authoritative, including when a future compiler changes its wording.
+(defun %compiler-hint (problem)
+  (let ((message (getf problem :message))
+        (line (getf problem :source-string)))
+    (cond ((%compiler-string-prefix-p "Required positional argument $" message)
+           "Pass sample values in args, one string per position, without a command name. Keep the positional placeholders in the source.")
+          ((equal message "Unclosed arg token.")
+           "Close the substitution with :: on the same line, for example ::$1:: or ::name::.")
+          ((equal message "'[[taf: ...]]' Missing right match ']]'")
+           "Close the call with ]] before any outer pipe or redirect.")
+          ((and (stringp line) (search "</" line)
+                (%compiler-string-prefix-p "There is no content under your SUB-TAG" message))
+           "Remove the closing tag. A TAF block ends at the next block or end of source.")
+          ((or (equal message "Code appears before any SUB-TAG.")
+               (%compiler-string-prefix-p "No emitter matched tag:" message))
+           "Use RUN then <shell> or <taffish> on its own line before the command. See topic=flow, section=Quick start."))))
+
+(defun %compiler-business-error (condition)
+  (let* ((problem (%compiler-condition-plist condition))
+         (hint (%compiler-hint problem)))
+    (if hint
+        (%tool-error
+         (format nil "~A ~A" (%mcp-error-message condition) hint)
+         (list :ok nil
+               :error (append (%mcp-error-object condition "business-error")
+                              (list :hint hint)
+                              (when (getf problem :line) (list :line (getf problem :line)))
+                              (when (getf problem :column) (list :column (getf problem :column))))))
+        (%business-error-result condition))))
+
 (defun %compiler-failure (condition &rest details)
   ;; Preserve the full structured error. Keep the text-only diagnostic short.
   (let* ((problem (%compiler-condition-plist condition))
          (message (getf problem :message))
+         (hint (%compiler-hint problem))
          (limit 320))
     (%tool-success
-     (format nil "TAF compilation failed. No shell generated. ~A~A"
+     (format nil "TAF compilation failed. No shell generated. ~A~A~@[ ~A~]"
              (subseq message 0 (min limit (length message)))
-             (if (> (length message) limit) "..." ""))
-     (list* :ok nil :error problem details))))
+             (if (> (length message) limit) "..." "") hint)
+     (list* :ok nil :error (if hint (list* :hint hint problem) problem) details))))
 
 (defun %line-kind-keyword (kind)
   (cond
@@ -294,6 +326,8 @@
       (error "Select a valid step number and local scope from the source summary."))
     (taf.core:flow-step-help (aref steps (1- id))
                              :scope (if (equal scope "user") :user :system)
+                             :user-home (%home-override args "userHome")
+                             :system-home (%home-override args "systemHome")
                              :entry entry :scenario scenario)))
 
 (defun %taffish-source-summary (source program &optional args)

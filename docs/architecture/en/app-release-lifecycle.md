@@ -37,7 +37,7 @@ An app version can be understood through these states:
 | Source published | GitHub commit, tag, optional Release | Canonical source ref exists and can be indexed. |
 | Image published | GHCR image | OCI image for a containerized app is pushed and should be public. |
 | Indexed | `taffish-index/index/*.json` | Users can discover the version after `taf update`. |
-| Mirrored | Gitee source/index mirror | China-profile users can read the index and clone source through mirrors. |
+| Mirrored | Gitee repository mirrors | The China profile can fetch the Index, App source and Catalog files selected by the Index. |
 | Install verified | `taf install` and `taf which` | The installed version, source and launcher match the intended release. |
 | Run verified | output and exit status | The versioned launcher runs a representative example and produces the expected result. |
 | Maintained | `hubctl` / new release | Future upstream updates, packaging fixes, and doc changes. |
@@ -62,6 +62,7 @@ flowchart TD
     H --> I["install exact version<br/>taf update / taf install / taf which"]
     I --> R["run versioned command<br/>check output and exit status"]
     R --> J["mirror path<br/>Gitee profile validation"]
+    J -->|catalog binding| M["verify installed description<br/>site, commit and digest"]
     K["hubctl maintenance checks"] -->|queue updates enabled| L["maintenance queue<br/>update/updates.md"]
     L --> A
 ```
@@ -365,8 +366,8 @@ The mirror side should sync:
 
 1. `taffish/taffish`.
 2. `taffish/taffish-index`.
-3. The corresponding app repository.
-4. The corresponding release tag.
+3. The App repository and its release tag.
+4. If the Index declares `interface_source`, mirror the pinned commit of `taffish/interface-catalog`. Check that `catalog.json` and the selected release's `interface.zip` are readable at that commit.
 
 China profile changes access paths through config:
 
@@ -389,7 +390,16 @@ taf install my-tool 0.1.0-r1
 taf which --json taf-my-tool-v0.1.0-r1
 ```
 
-Gitee mirror does not change index schema, package identity, or canonical source. It only lets users download index and clone source from mirror URLs.
+The official Gitee index URL also selects the Gitee Catalog site.
+`[[source.rewrite]]` changes only App source URLs. The index schema, package
+identity and canonical GitHub source records stay the same.
+
+**Verify the description separately.** An index update can succeed even when
+the manifest download fails. An App can install without activating a description.
+
+1. Select an exact release with `interface.source = "catalog"` in the Index. If the example above does not qualify, repeat the steps with a qualifying release in another empty test home. Check `taf update` for manifest warnings.
+2. In the output of `taf which APP VERSION-ID --json`, confirm that `interface.status` is `ready` and `interface.source` is `catalog`. Compare `interface.sha256` with the release's `interface.members["interface.cwl"].sha256` in the Index.
+3. Under `install_root`, follow `interfaces/current.json` to the [active generation](../../standards/en/install-metadata-spec.md#optional-interface-data). In its `provenance.json`, confirm that `catalog.site` is `gitee` and `catalog.commit` matches `interface_source.commit` in the Index.
 
 Container images are separate. The China profile does not automatically rewrite GHCR to another registry. Containerized apps still require the runtime machine to pull the declared OCI image.
 
@@ -492,10 +502,11 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 - [ ] Index record includes `source.commit` for the release tag.
 - [ ] `taffish-index` workflow succeeded.
 - [ ] `index/index.json` contains the package/version.
-- [ ] `taffish.github.io` displays the app.
+- [ ] Check the Pages deployment and `/build-receipt.json` and confirm `taffish.github.io` displays the release.
 - [ ] After `taf update`, `taf search <app>` finds the package and `taf info <app> <version-id>` shows the release.
 - [ ] `taf install --dry-run <app> <version-id>` previews the correct target.
 - [ ] `taf install <app> <version-id>` succeeds and `taf which --json <app> <version-id>` shows the expected launcher and source commit.
 - [ ] The versioned command produces the expected output and exit status on a representative input.
 - [ ] Gitee mirror is synchronized.
-- [ ] China profile `taf update` / `taf install` works.
+- [ ] `taf update` and `taf install` work with the China profile.
+- [ ] For a release with a `catalog` binding, verify the Gitee Catalog manifest, ZIP and active description.

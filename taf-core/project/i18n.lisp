@@ -392,6 +392,9 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
          ("error.check-dependency-type"
           "{prefix} [dependencies].{command} must be a string or string array, but got: {value}"
           "{prefix} [dependencies].{command} 必须是字符串或字符串数组，实际收到：{value}")
+         ("error.check-dependency-ambiguous"
+          "{prefix} Multiple entries in [dependencies] match {query}. Keep only the intended match."
+          "{prefix} [dependencies] 中有多项匹配 {query}，请只保留所需的声明。")
          ("error.check-dependency-version"
           "[check] [dependencies].{command} must include exact main dependency version {required}, but got {actual}.
   main: {main}

@@ -91,6 +91,10 @@
    | 缺少 interface 时查封装帮助 | 给 `taffish_summarize_app_usage` 传入 `target`。需要匹配的本地 Index 条目。说明证据缺口，不能编造 ID、摘要或选项。 |
    | 已有确切参数，只想预览封装展开结果 | 调用 `taffish_compile_app_invocation`，传入 `target` 和原始字符串数组 `args`。需要能在本地 Index 解析目标，并有已安装的源码。编译只检查 TAF 绑定，底层工具是否接受这些选项仍未知。 |
 
+   后续查询、翻页和 App 规划都传回 `interfaceSha256`，支持时一并传回同一次本地
+   `taffish_get_app_interface` 查询返回的 `provenanceSha256`。第二项可选摘要固定来源和审核依据。
+   任一摘要变化时重新查询和规划，执行前重新送审。
+
    查询已安装的 interface 无需可写的临时目录。`not-installed` 只针对本次查询的版本和安装范围。
    若返回 `inspection-failed`，请保留单独查到的启动器信息，
    核对安装范围、读取权限及宿主是否允许启动本地检查进程。
@@ -111,7 +115,7 @@
 
    仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
 
-2. **一次性脚本**。通过 `taffish_get_help` 查询 `reference` 目录，再按需查 `language`、`arguments`、`shell`。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
+2. **一次性脚本**。用 `taffish_get_help` 直接查 `language` 的语法、`arguments` 的必填位置参数（如 `::$1::`）或 `flow` 的内联管道。需要章节名时查 `reference`。编译失败先核对相应示例。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
 3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时使用独立的 `execute` 连接，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
 
 ```text
@@ -127,27 +131,41 @@ cat 'demo reads.txt' > summary.txt
 
 ## 缺少 App 描述时
 
-先核对已安装的完整版本（含 `-rN`）和安装范围。若查询返回 `inspection-failed`，请检查访问权限后重试。若已安装的 App 确实缺少描述（`missing`），可在获得授权后按下表更新并修复，两步都要沿用原安装范围。给修复命令加上 `--dry-run` 可预览变更。
+先核对已安装的完整版本 ID（含 `-rN`）和范围。若查询返回 `inspection-failed`，检查访问权限后重试。经授权在原安装范围内刷新索引。安装健康时，预演索引推荐的资料更新。仅在 App 本体也需要修复时预演修复。
 
-| 安装范围 | 更新 | 修复已安装版本 |
-| --- | --- | --- |
-| 用户级 | `taf update` | `taf install APP VERSION --repair` |
-| 系统级 | `taf update --system` | `taf install --system APP VERSION --repair` |
+下表的 `VERSION-ID` 按[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)填写。若已安装的 ID 以小写 `v` 开头，需要再加一个 `v`。例如，选择 `v0.1.0-r1` 时填写 `vv0.1.0-r1`。批准变更前先核对预览中的版本 ID。
 
-`classic` 模式的 `taffish_update_index` 默认只更新索引。如需同步参数库，在对应的 `scope` 下传入 `syncInterfaceCatalog: true`，并单独检查 `interface_catalog.status`。修复和发布仍由 CLI 负责。
+| 安装范围 | 刷新索引 | 预演资料更新 | 预演修复 |
+| --- | --- | --- | --- |
+| 用户级 | `taf update` | `taf upgrade --interfaces APP VERSION-ID` | `taf install APP VERSION-ID --repair --dry-run` |
+| 系统级 | `taf update --system` | `taf upgrade --interfaces APP VERSION-ID --system` | `taf install --system APP VERSION-ID --repair --dry-run` |
+
+确认并获准后，更新资料时加 `--yes`，修复时去掉 `--dry-run`。两种操作都可能按需获取该版本的单件 ZIP。
+
+`classic` 模式的 `taffish_update_index` 默认只更新索引。传入 `syncInterfaceCatalog: true` 可同时缓存 v2 小清单。单独检查 `interface_catalog.status`。单独更新说明、修复和发布仍由 CLI 负责。
 
 ## 只读检查 Flow
 
+用 `taffish_get_help` 查询 `topic=flow`、`section=Quick start` 获取最小示例。
+阅读时先查步骤和局部 `streams`。即使知道最终去向，也要按顺序查看重定向。
+编写时传入有代表性的 `args` 预览 shell，失败后先看原生报错和可选的 `error.hint` 再修正。
+
 可以问“哪一步从管道读数据，哪个文件可能被截断，父流程已经传了哪些参数？”
 先把保存的 `.taf` 路径交给 `taffish_summarize_file`，再带上 `step=1` 查第一个
-内联调用。核对本地版本后，若返回了 `flow.child.help_query`，将其交给
-`taffish_get_app_interface`。按顺序检查重定向。在 `a | b < file` 中，`b` 的标准输入
+内联调用。先核对本地版本。若在 `classic` 下指定了 `userHome` 或 `systemHome`，
+请在使用同一目录的服务上把 `flow.child.help_query` 交给 `taffish_get_app_interface`。
+查声明的槽时，原样提交 `helpQuery`，保留 `trail` 用于下一层槽查询。
+按顺序检查重定向。在 `a | b < file` 中，`b` 的标准输入
 来自文件。看到管道符不能证明数据实际传过。另查已声明的
 `slot`。父级预览无法证明子参数能否覆盖或转交。详见[子步骤返回字段](../../../standards/zh-CN/mcp-interface-spec.md#查看-flow-子步骤)。
 
 ## 仅在需要时启用本地执行
 
 执行器已内置于 `taffish-mcp`。`TAFFISH_MCP_RUNNER` 必须指向启动 MCP 服务的同一个可执行文件，使用绝对路径。无需额外脚本、Python 或 Lisp 环境。需准备本机 Docker 或 Linux Podman 和已核对的本地镜像。仅适用于可信的本机单用户环境。若 AI 同时拥有同一账户下的任意命令、终端或状态目录写入权限，就无法保证审批独立，请保持只读或用系统权限隔离。
+
+`TAFFISH_MCP_RUNNER` 路径末尾的文件名必须是 `taffish-mcp` 或以 `taffish-mcp-` 开头。填写符号链接时也要检查链接名。路径必须指向服务程序本身，内容相同的另一份副本也无法通过检查。
+
+`TAFFISH_MCP_ENGINE` 应填写绝对路径，文件名须为 `docker`。Linux 上也可以是 `podman`。即使 `execution_enabled` 为 `true`，仍须通过 `taffish_check_execution` 确认引擎是否就绪。
 
 确认程序可执行（用 `test -x "$TAFFISH_MCP_RUNNER"` 检查）。确认默认引擎连接的是本机，Docker 须使用本地 Unix 套接字。MCP 进程环境中的 `DOCKER_HOST`、`DOCKER_CONTEXT`、`CONTAINER_HOST` 和 `CONTAINER_CONNECTION` 必须未设置或为空，即使它们指向本机。
 

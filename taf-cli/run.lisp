@@ -57,12 +57,12 @@ Project commands:
   publish     Publish to GitHub or resume an interrupted publish
 
 Hub commands:
-  update      Refresh index and interface catalog without upgrading apps
+  update      Refresh index and manifest without upgrading apps
   search      Search apps in the local index
   info        Show indexed app/version information
   install     Install from the index or a local project
   outdated    Check installed apps for updates using the local index
-  upgrade     Upgrade installed apps using the local index
+  upgrade     Upgrade installed apps or update their interface descriptions
   prune       Remove old versions that are safe to prune
   uninstall   Uninstall installed apps
   list        List installed or indexed apps
@@ -632,14 +632,14 @@ Note:
   taf update [-h | --help]
   taf update [-u | --user | -s | --system] [--url <INDEX-URL>] [-y | --yes]
 
-Refresh the local TAFFISH index and its optional interface catalog.
+Refresh the local TAFFISH index and its optional interface manifest.
 
 Details:
   - downloads a static TAFFISH index JSON file
   - writes index/current.json for the selected scope
   - writes a timestamped copy under index/snapshots/
-  - verifies and caches the advertised catalog without updating installed apps
-  - stays offline for local indexes and keeps the old catalog on failure
+  - verifies the small v2 manifest without downloading archives or changing apps
+  - local indexes stay offline. A manifest failure leaves installed copies intact
   - reads TAFFISH_INDEX_URL when --url is not given
   - defaults to the official TAFFISH index
 
@@ -829,38 +829,18 @@ Options:
 ;;;; run: hub: info
 ;;;; ------------------------------------------------------------
 
-(defun %taf-hub-version-id-string-p (value)
-  (when (and (stringp value)
-             (> (length value) 0))
-    (let* ((string (if (and (> (length value) 1)
-                            (char= (char value 0) #\v))
-                       (subseq value 1)
-                       value))
-           (split (search "-r" string :from-end t :test #'char=)))
-      (and split
-           (> split 0)
-           (not (search "-v" string :test #'char=))
-           (some #'digit-char-p (subseq string 0 split))
-           (< (+ split 2) (length string))
-           (every #'digit-char-p (subseq string (+ split 2)))))))
-
 (defun %taf-hub-targets-from-positionals (positionals label help-string)
   (let ((items (nreverse positionals)))
     (cond
       ((null items)
        (%taf-cli-error-with-help "target-missing" help-string
                                  :command label))
-      ((and (= (length items) 2)
-            (%taf-hub-version-id-string-p (second items)))
-       (list (list :query (first items)
-                   :version-id (second items))))
-      ((some #'%taf-hub-version-id-string-p items)
+      ;; The first word is always a target (even a package named stable-r1).
+      ;; Subsequent standalone IDs must not be mistaken for batch targets.
+      ((and (cddr items) (some #'taf.core::%hub-positional-version-id-p (rest items)))
        (%taf-cli-error-with-help "standalone-version-batch" help-string
                                  :command label))
-      (t
-       (mapcar (lambda (item)
-                 (list :query item :version-id nil))
-               items)))))
+      (t (taf.core::%hub-normalize-targets items label t)))))
 
 (defun %taf-hub-targets-from-optional-positionals (positionals label help-string)
   (if positionals
@@ -884,7 +864,7 @@ Options:
   taf info [-u | --user | -s | --system] [-j | --json]
            <APP-NAME|TAF-COMMAND>...
   taf info [-u | --user | -s | --system] [-j | --json]
-           <APP-NAME|TAF-COMMAND> <VERSION-ID>
+           <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
 
 Show TAFFISH app information from the local index.
 
@@ -895,7 +875,9 @@ Details:
   - accepts command names, for example taf-my-tool
   - accepts exact versioned command names, for example taf-my-tool-v0.1.0-r1
   - accepts multiple app/command targets in one command
-  - defaults to the package latest version when VERSION-ID is omitted
+  - uses the command default or package latest when no version is given
+  - matches an upstream VERSION literally and selects its highest indexed
+    release by number, including prereleases. Use VERSION-ID to pin a release
   - accepts VERSION-ID with or without leading v, for example 0.1.0-r1
   - for batch exact versions, prefer exact versioned command names
   - --json prints one object for one target and an array for multiple targets
@@ -975,6 +957,7 @@ Options:
                 (cdr targets))
            (taf.core:hub-info-many :scope scope
                                    :targets targets
+                                   :positionals-p t
                                    :json-p json-p)
            (taf.core:hub-info :scope scope
                               :query query
@@ -993,7 +976,7 @@ Options:
   "Usage:
   taf install [-h | --help]
   taf install [OPTIONS] <APP-NAME|TAF-COMMAND>...
-  taf install [OPTIONS] <APP-NAME|TAF-COMMAND> <VERSION-ID>
+  taf install [OPTIONS] <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
   taf install [OPTIONS] --from <PROJECT-DIR>
   taf install [OPTIONS] --all
   taf install [OPTIONS] --all-installed --repair
@@ -1011,7 +994,12 @@ Details:
   - accepts package names, for example my-tool
   - accepts command names, for example taf-my-tool
   - accepts exact versioned command names, for example taf-my-tool-v0.1.0-r1
-  - defaults to the package latest version when VERSION-ID is omitted
+  - uses the command default or package latest when no version is given
+  - matches an upstream VERSION literally and selects its highest indexed
+    release by number, including prereleases. Use VERSION-ID to pin a release
+  - --repair requires a full VERSION-ID when specifying a version
+  - checks all direct targets before writing. A later build or download
+    failure can leave previously installed items in place
   - installs dependencies declared by the selected version record first
   - installs the exact command, for example taf-my-tool-v0.1.0-r1
   - refreshes the unversioned command alias, for example taf-my-tool,
@@ -1022,7 +1010,8 @@ Details:
   - --all is dry-run by default; pass --yes to install
   - --all targets index latest; it does not automatically downgrade local apps
   - --prune-old requires a valid installed index latest and matching origins
-  - new installs prefer bundled interface.cwl, then the local catalog
+  - the Index selects a bundled file, a single catalog ZIP or no description
+  - actual installs and repairs can fetch the selected ZIP on a cache miss
   - use --repair to fill missing interfaces without rebuilding healthy apps
   - --repair rebuilds only existing, verifiable indexed installations;
     it keeps backups, does not install missing apps/dependencies, and rejects
@@ -1264,6 +1253,7 @@ Examples:
            (taf.core:hub-install-many :scope scope
                                       :repair-p repair-p
                                       :targets targets
+                                      :positionals-p t
                                       :dry-run-p dry-run-p
                                       :force-p force-p
                                       :prompt-p prompt-p)
@@ -1544,23 +1534,34 @@ Examples:
               [-a | --all] [-k | --kind <tool|flow|all>] [-f | --force]
               [--prompt] [--prune-old] [-j | --json]
               [APP-NAME|TAF-COMMAND...]
+  taf upgrade --interfaces [--user | --system] [--dry-run | --yes] [--json]
+              {APP VERSION-ID | VERSIONED-COMMAND | --all-installed}
 
-Install newer indexed versions for locally installed TAFFISH apps.
+Upgrade installed apps or update only their interface descriptions.
 
 Details:
-  - with no target, checks all locally installed apps
+  - software upgrades check all locally installed apps when no target is given
   - dry-run is the default; pass --yes to apply the plan
   - default text shows changes/blockers; otherwise prints no changes
   - --json keeps current/skipped items for automation
   - local/private --from installs are skipped
   - --prune-old removes older local versions after successful upgrades
   - index latest is the target; newer local/private versions are not downgraded
+  - --interfaces uses the local index recommendation for each exact installed
+    version. Use a package or command with its full VERSION-ID, one versioned
+    command, or --all-installed to include historical versions in this scope
+  - interface previews are offline. Only --yes may fetch and activate a
+    description. App files, launchers and dependencies stay unchanged
+  - --interfaces excludes --all, --kind, --tools, --flows, --force,
+    --prompt and --prune-old. An incomplete update exits with status 1
 
 Options:
   -u, --user                Upgrade user home [default]
   -s, --system              Upgrade system home
   -n, --dry-run             Print upgrade plan without changing files [default]
   -y, --yes                 Apply the upgrade plan
+      --interfaces          Update interface descriptions only
+      --all-installed       Select all installed versions with --interfaces
   -f, --force               Replace existing install paths if needed
   -a, --all                 Explicitly upgrade all installed apps [default]
   -k, --kind <KIND>         Filter by tool, flow, or all [all]
@@ -1574,10 +1575,34 @@ Options:
 Examples:
   taf upgrade
   taf upgrade --yes
-  taf upgrade taf-fastqc --yes --prune-old")
+  taf upgrade taf-fastqc --yes --prune-old
+  taf upgrade --interfaces agat 1.7.0-r1
+  taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+  taf upgrade --interfaces --all-installed --system --json")
+
+(defun %taf-upgrade-interface-targets (positionals all-installed-p)
+  ;; Never infer the latest version, or widen an omitted target to all apps.
+  ;; The Core checks the exact installed identity, including the literal ID.
+  (let* ((items (nreverse positionals)) (query (first items)) (id (second items))
+         (split (and query (search "-v" query)))
+         (artifact-p (and split (plusp split)
+                          (taf.core::%version-id-info (subseq query (+ split 2))))))
+    (cond
+      ((and all-installed-p (null items)) nil)
+      ((and (not all-installed-p) (not (cddr items))
+            (taf.core::%hub-non-empty-string-p query)
+            ;; A package name can look like another App's pinned command.
+            ;; Still reject two apparent artifacts; an ID can use its v tag.
+            (cond ((not id) artifact-p)
+                  (artifact-p (taf.core::%hub-positional-version-id-p id))
+                  (t (taf.core::%version-id-info id))))
+       (list (list :query query :version-id id)))
+      (t (%taf-cli-error "upgrade-interface-target")))))
 
 (defun %parse-taf-upgrade-args (raw-args)
   (let ((scope :user)
+        (interfaces-p nil)
+        (all-installed-p nil)
         (dry-run-p nil)
         (yes-p nil)
         (force-p nil)
@@ -1606,6 +1631,20 @@ Examples:
                   (when (and dry-run-p yes-p)
                     (%taf-cli-error "conflict" :command "upgrade"
                                     :left "--dry-run" :right "--yes"))
+                  (when (and all-installed-p (not interfaces-p))
+                    (%taf-cli-error "upgrade-installed-requires-interfaces"))
+                  (when interfaces-p
+                    (let ((option (find-if (lambda (arg)
+                                             (member arg '("-a" "--all" "-f" "--force" "-k" "--kind"
+                                                           "--tools" "--flows" "--prompt" "--prune-old")
+                                                     :test #'string-equal))
+                                           raw-args)))
+                      (when option
+                        (%taf-cli-error "conflict" :command "upgrade" :left "--interfaces" :right option)))
+                    (return-from parse
+                      (values :interfaces scope nil (not yes-p) yes-p nil nil nil json-p
+                              (%taf-upgrade-interface-targets positionals all-installed-p)
+                              all-installed-p)))
                   (when (and all-seen-p positionals)
                     (%taf-cli-error-with-help
                      "all-explicit-targets"
@@ -1624,6 +1663,12 @@ Examples:
                            positionals
                            "upgrade"
                            (%get-taf-upgrade-help-string))))
+                 ((string= (car args) "--interfaces")
+                  (setf interfaces-p t)
+                  (parse (cdr args)))
+                 ((string= (car args) "--all-installed")
+                  (setf all-installed-p t)
+                  (parse (cdr args)))
                  ((and (null (cdr args))
                        (member (car args) '("-h" "--help") :test #'string-equal)
                        (null positionals))
@@ -1684,11 +1729,14 @@ Examples:
 
 (defun run-taf-upgrade (raw-args)
   (multiple-value-bind
-        (mode scope kind dry-run-p yes-p force-p prompt-p prune-old-p json-p targets)
+        (mode scope kind dry-run-p yes-p force-p prompt-p prune-old-p json-p targets all-installed-p)
       (%parse-taf-upgrade-args raw-args)
     (case mode
       (:help
        (format t "~A~%" (%get-taf-upgrade-help-string)))
+      (:interfaces
+       (taf.core:hub-upgrade-interfaces :scope scope :targets targets :all-installed-p all-installed-p
+                                       :dry-run-p dry-run-p :yes-p yes-p :json-p json-p :verbose t))
       (:upgrade
        (taf.core:hub-upgrade :scope scope
                              :kind kind
@@ -1880,6 +1928,8 @@ Details:
     version, or removes it when no version remains
   - keeps shared container images and SIF files
   - when VERSION-ID is omitted, exactly one installed version must match
+  - an upstream version alone cannot select a release for removal
+  - checks all targets before removal, even with --force
   - for batch exact versions, prefer exact versioned command names
 
 Options:
@@ -1963,6 +2013,7 @@ Options:
                 (cdr targets))
            (taf.core:hub-uninstall-many :scope scope
                                         :targets targets
+                                        :positionals-p t
                                         :dry-run-p dry-run-p
                                         :force-p force-p)
            (taf.core:hub-uninstall :scope scope
@@ -2074,6 +2125,7 @@ Options:
                 (cdr targets))
            (taf.core:hub-which-many :scope scope
                                     :targets targets
+                                    :positionals-p t
                                     :json-p json-p)
            (taf.core:hub-which :scope scope
                                :query query

@@ -39,6 +39,7 @@
    :hub-install-all
    :hub-outdated
    :hub-upgrade
+   :hub-upgrade-interfaces
    :hub-prune
    :hub-uninstall
    :hub-uninstall-many

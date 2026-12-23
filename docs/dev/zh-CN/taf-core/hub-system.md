@@ -12,14 +12,16 @@ Hub 客户端读取已发布的 Index 和可选参数库，管理本地 App 安�
 | 文件 | 作用 |
 | --- | --- |
 | `i18n.lisp` | 注册 Hub/package 人类消息，并把稳定 plan/status value 映射为本地化表现。 |
-| `update.lisp` | 更新本地 Index，可选择同步参数库。 |
-| `catalog-common.lisp`、`catalog-manifest.lisp`、`catalog-fetch.lisp` | 提供有大小限制的读写与锁，检查清单和分片元数据，获取压缩包。 |
-| `catalog-verify.lisp`、`catalog-cache.lisp` | 核验版本、源码锚点、审核记录及压缩包内容，再切换[当前参数库](hub-index-query.md#interface-参数库)。 |
+| `update.lisp` | 保存本地索引与来源，可选择同步[参数库清单](hub-index-query.md#interface-参数库)。 |
+| `catalog-common.lisp`、`catalog-manifest.lisp`、`catalog-fetch.lisp` | 限制读写大小，核验声明，获取清单或逐版 ZIP。 |
+| `catalog-cache.lisp`、`catalog-object.lisp` | 复核索引授权，按摘要缓存清单与单件 ZIP。 |
+| `catalog-verify.lisp`、`catalog-history.lisp` | 核验 ZIP、发行身份、CWL 和审核记录，防止同一修订的内容变更。 |
 | `info.lisp` | 加载 index，解析 package、command、artifact、version。 |
 | `search.lisp` | 搜索 index。 |
 | `install.lisp` | 安装 hub package。 |
-| `install-interface.lisp` | 新装后或修复时选择并核验随包文件或本地库资料。 |
-| `install-interface-store.lisp` | 成对读取和发布当前安装版本的参数原文及来源记录。 |
+| `install-interface.lisp` | 准备并核验指定版本选中的随包文件或单件 ZIP。 |
+| `install-interface-store.lisp` | 按代读取和发布安装资料，保留来源记录及相应审核原件。 |
+| `interface-status.lisp`、`interface-upgrade.lisp` | 比较已启用资料与索引推荐，预演或执行[资料更新](hub-maintenance.md#单独更新已安装版本的说明)。 |
 | `installed-view.lisp` | 在选定范围内解析安装版本或已核实的别名，核对安装记录、启动器、快照和生效的参数描述。 |
 | `flow-help.lisp` | 按源码步骤或声明的槽位，使用本地 `help-v1` 描述查询一个子 App。 |
 | `invocation.lisp` | 为 MCP 隔离计划编译本地文件、项目或冻结的 App 源码。见[接口说明](../api/taf-core-api.md#interface-api)。 |
@@ -47,8 +49,10 @@ index 是 hub 系统最关键的外部契约之一。它连接 GitHub/Gitee 发�
 
 - 未指定版本时，包名使用 `packages[name].latest`。命令名优先使用 `commands[command].version`，
   缺失或为 `null` 时回到包的默认版本。产物名锁定精确版本。
-- `latest: null` 表示该包没有默认版本。请显式指定版本或使用精确产物名。批量安装、
-  outdated 和 upgrade 依照包的默认版本，不从索引中挑选最大版本来补缺。
+- 指定上游版本时，`taf info APP VERSION` 和普通的 `taf install APP VERSION`
+  在原文匹配的全部记录中选择整数包装号最高者，包括预发布。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
+- `latest: null` 表示该包没有默认版本。请显式指定版本或使用精确产物名。选择软件版本时，
+  `taf install --all`、`taf outdated` 和 `taf upgrade` 依照包的默认版本，不从索引中挑选最大版本来补缺。
 - 精确目标已安装时，版本状态为 current，单独的验证证据决定警告或阻断写入；
   否则保留较新的本地版本，批量维护不自动降级。
 - `taf-core/version.lisp` 提供内部统一比较器，供 Hub 排序、别名、维护和 publish
@@ -67,8 +71,8 @@ local-project 的包组也跳过，不改为保留本地最大版本。只删除
 无效或未知时，整个包受自动清理保护。先在相同作用域运行 `taf doctor hub APP --verbose`，
 备份本地修改并确认来源后，再审阅精确版本的 `install --repair --dry-run` 计划。
 repair 是显式 opt-in，不由 doctor 触发。`--all --repair` 仅选择已安装 index.latest；
-`--all-installed --repair` 选择本地全部已安装版本（含历史版本）。两者都跳过 verified，
-不新装版本或依赖、不升级；任一 blocked 目标阻断整批写入。
+`--all-installed --repair` 选择本地全部已安装版本（含历史版本）。两者都保留已验证的构建，仍可更新资料。
+不新装版本或依赖，不升级软件。任一 blocked 目标阻断整批写入。
 详见[修复策略](hub-maintenance.md#显式修复)。
 
 `--prune-old` 仅对本次批量选择范围内成功安装或确认目标有效的包应用相同清理规则；

@@ -898,6 +898,33 @@
     (check-equal (getf (second targets) :query) "taf-install-b-v0.2.0-r1")
     (check-equal (getf (second targets) :version-id) nil)))
 
+(deftest test-taf-cli-upstream-and-exact-version-words ()
+  ;; Leave all spelling intact until Core can check the Index. Complete IDs
+  ;; must still reach the single-target handler even on a missing release.
+  (dolist (value '("18" "v1.50B" "1.2-rc1"))
+    (let ((args (list "app" value)))
+      (check-equal args (mapcar (lambda (target) (getf target :query))
+                                (nth-value 7 (taf.cli::%parse-taf-install-args args))))
+      (check-equal args (mapcar (lambda (target) (getf target :query))
+                                (nth-value 5 (taf.cli::%parse-taf-info-args args))))))
+  (dolist (value '("1-r2" "1-r2-r1" "vv18-r1" "stable-r1" "1-v2-r1"))
+    (let ((args (list "app" value)))
+      (check-equal value (nth-value 3 (taf.cli::%parse-taf-install-args args)))
+      (check-equal value (nth-value 3 (taf.cli::%parse-taf-uninstall-args args)))
+      (check-equal value (nth-value 3 (taf.cli::%parse-taf-which-args args)))
+      (check-equal value (nth-value 3 (taf.cli::%parse-taf-info-args args))))))
+
+(deftest test-taf-cli-complete-ids-and-versioned-commands ()
+  (check-equal "stable-r1" (nth-value 2 (taf.cli::%parse-taf-install-args '("stable-r1"))))
+  (check-equal "1-v2-r1" (nth-value 3 (taf.cli::%parse-taf-install-args
+                                        '("app" "1-v2-r1" "--repair"))))
+  (let ((commands '("taf-demo-v1-v2-r1" "taf-other-vstable-r1")))
+    (check-equal commands
+                 (mapcar (lambda (target) (getf target :query))
+                         (nth-value 6 (taf.cli::%parse-taf-uninstall-args commands)))))
+  (check-error (simple-error)
+    (taf.cli::%parse-taf-uninstall-args '("demo" "stable-r1" "other" "--force"))))
+
 (deftest test-taf-cli-parse-taf-install-args-from-project ()
   (multiple-value-bind
         (mode scope query version-id dry-run-p force-p prompt-p targets from-dir)
@@ -1055,6 +1082,64 @@
     (check-equal json-p t)
     (check-equal (length targets) 1)
     (check-equal (getf (first targets) :query) "taf-flow-v1.0.0-r1")))
+
+(deftest test-taf-cli-upgrade-interfaces-exact-selection ()
+  (dolist (language '("en" "zh"))
+    (taffish.i18n:with-language (language)
+      (let ((help (taf.cli::%get-taf-upgrade-help-string)))
+        (check-true (search "--interfaces agat 1.7.0-r1" help))
+        (check-true (search "--interfaces --all-installed" help)))))
+  (flet ((parse (args) (multiple-value-list (taf.cli::%parse-taf-upgrade-args args))))
+    (check-equal '(:interfaces :user nil t nil nil nil nil nil
+                   ((:query "agat" :version-id "1.7.0-r1")) nil)
+                 (parse '("--interfaces" "agat" "1.7.0-r1")))
+    (check-equal '((:query "taf-demo" :version-id "vv1.0+src-rc1-r10"))
+                 (tenth (parse '("taf-demo" "--interfaces" "vv1.0+src-rc1-r10" "-n"))))
+    (check-equal '((:query "taf-kit-v1-r1" :version-id "3-r1"))
+                 (tenth (parse '("--interfaces" "taf-kit-v1-r1" "3-r1"))))
+    (check-equal '(:interfaces :system nil nil t nil nil nil t
+                   ((:query "taf-agat-v1.7.0-r1" :version-id nil)) nil)
+                 (parse '("-s" "--interfaces" "taf-agat-v1.7.0-r1" "-j" "-y")))
+    (check-equal '(:interfaces :user nil t nil nil nil nil t nil t)
+                 (parse '("--all-installed" "--interfaces" "--json")))))
+
+(deftest test-taf-cli-upgrade-interfaces-rejects-implicit-and-mixed-targets ()
+  (dolist (args '(("--interfaces") ("--all-installed") ("--all-installed" "--yes")
+                  ("--interfaces" "agat") ("--interfaces" "agat" "1.7.0")
+                  ("--interfaces" "agat" "1-r0") ("--interfaces" "agat" "1-r1" "another")
+                  ("--interfaces" "taf-agat-v1-r1" "taf-demo-v2-r1")
+                  ("--interfaces" "--all-installed" "agat" "1-r1")
+                  ("--interfaces" "--all-installed" "--dry-run" "--yes")
+                  ("--interfaces" "--all-installed" "-s" "-u")))
+    (check-error (simple-error) (taf.cli::%parse-taf-upgrade-args args)))
+  (dolist (flags '(("--all") ("-a") ("--force") ("-f") ("--prune-old") ("--prompt")
+                   ("--tools") ("--flows") ("--kind" "all") ("-k" "tool")))
+    (let ((args '("--interfaces" "agat" "1-r1")))
+      (check-error (simple-error) (taf.cli::%parse-taf-upgrade-args (append flags args)))
+      (check-error (simple-error) (taf.cli::%parse-taf-upgrade-args (append args flags))))))
+
+(deftest test-taf-cli-upgrade-interfaces-propagates-exit-once ()
+  (let ((original (symbol-function 'taf.core:hub-upgrade-interfaces))
+        (quit (symbol-function 'han.host:quit))
+        (tag (gensym "EXIT"))
+        (*standard-output* (make-string-output-stream))
+        (*error-output* (make-string-output-stream)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'han.host:quit) (lambda (code) (throw tag code))
+                 (symbol-function 'taf.core:hub-upgrade-interfaces)
+                 (lambda (&key targets scope all-installed-p dry-run-p yes-p json-p verbose)
+                   (check-equal :system scope)
+                   (check-equal nil targets)
+                   (check-true (and all-installed-p yes-p json-p verbose (not dry-run-p)))
+                   (write-line "{\"exit_code\":1}")
+                   (list :exit-code 1)))
+           (check-equal 1 (catch tag (taf.cli::%main '("upgrade" "--interfaces" "--all-installed"
+                                                      "--system" "--yes" "--json"))))
+           (check-equal (format nil "{\"exit_code\":1}~%") (get-output-stream-string *standard-output*))
+           (check-equal "" (get-output-stream-string *error-output*)))
+      (setf (symbol-function 'taf.core:hub-upgrade-interfaces) original
+            (symbol-function 'han.host:quit) quit))))
 
 (deftest test-taf-cli-prune-help-string-basic ()
   (let ((help-string (taf.cli::%get-taf-prune-help-string)))

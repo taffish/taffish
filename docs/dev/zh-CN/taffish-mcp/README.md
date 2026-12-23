@@ -67,10 +67,12 @@ protocol-only stdout 的已知例外。全局信号处理器和 SIGTERM 行为�
    用定位结果的 `version_id` 或参数描述中的 `app.version` 核对原始版本 ID。
 2. 从 `entries` 选择 `entry`。用 `scenario` 查看示例、条件和预期结果，用
    `parameter` 查看单个参数的完整说明。`query` 可筛选入口或所选入口的参数。
-3. 保存 `appRef` 供规划使用。同一查询翻页时传回 `interfaceSha256`，将 `nextOffset`
-   作为 `offset`。`help-v1` 还须在同一会话中将 `nextCursor` 作为 `cursor` 传回，可同时
-   回传配对的 `queryId`。改变选择时移除 `queryId`、`cursor` 和 `offset`。摘要变化时
-   重新开始查询。每页行数上限 `limit` 默认 10，范围 1–30。
+3. 保存 `appRef` 供规划使用。后续查询和 App 规划都传回 `interfaceSha256`，支持时
+   一并传回同一次本地查询返回的 `provenanceSha256`。即使正文未变，第二项可选摘要
+   也能固定来源和审核依据。任一摘要变化时重新查询，已有计划须重新生成，执行前重新送审。
+4. 同一查询翻页时，保持服务进程和选择条件不变。将 `nextOffset` 作为 `offset`、
+   `nextCursor` 作为 `cursor` 传回，可同时回传配对的 `queryId`。改变选择时移除
+   `queryId`、`cursor` 和 `offset`。每页行数上限 `limit` 默认 10，范围 1–30。
 
 定位返回 `business-error` 时，请阅读错误消息。参数描述查询失败时，请核对
 [`status` 和 `reason`](../../../standards/zh-CN/mcp-interface-spec.md#已安装的-interface-和调用计划)。
@@ -97,11 +99,12 @@ protocol-only stdout 的已知例外。全局信号处理器和 SIGTERM 行为�
 | `readonly` | 无。 |
 | `execute` | `TAFFISH_MCP_RUNNER` 以绝对路径指向本程序时，可查计划摘要、送审、启动已批计划和查询回执。管理工具仍禁用。 |
 
-`taffish_update_index` 在调用方显式传入 `syncInterfaceCatalog: true` 时同步获准
-采用的参数库。此操作不改已安装的 App。需要修复时另行授权并使用 CLI。
+`taffish_update_index` 在调用方显式传入 `syncInterfaceCatalog: true` 时也缓存 v2 小清单。此操作不改已安装的 App。
+授权执行安装时可按需获取所选 ZIP。单独更新说明（`taf upgrade --interfaces`）和修复均由 CLI 另行授权处理。
 
 `taffish_plan_invocation` 生成预览。`kind: "app"` 使用 `appRef`、`scope`、
-`interfaceSha256`、`entry`、`scenario` 和带类型的 `values`。选择 `file` 或
+`interfaceSha256`、`entry`、`scenario` 和带类型的 `values`。支持时一并传入
+同一次查询返回的 `provenanceSha256`。选择 `file` 或
 `project` 时分别使用 `path` 或 `startDir`，声明输入文件、预期输出文件和 stdin
 来源。运行本地代码还需要单独启用 `TAFFISH_MCP_ALLOW_CODE=1`。申请执行前核对
 准确目标、输入、输出和限制。

@@ -1,5 +1,31 @@
 (in-package :taffish.mcp)
 
+(han.test:deftest test-mcp-runner-same-text-changed-provenance ()
+  ;; Only a synthetic frozen request. No approval, adapter, or execution.
+  (let* ((root (han.host:make-private-directory (han.host:temporary-directory)))
+         (bytes (%run-bytes "same local description"))
+         (sha (han.digest:sha256-octets bytes))
+         (info (%json-object (cons "interface_sha256" sha) (cons "interface_bytes" (length bytes))
+                             (cons "source" "bundled"))))
+    (unwind-protect
+         (progn
+           (taf.core::%hub-interface-write root :user bytes info)
+           (let* ((digest (nth-value 4 (taf.core::%hub-interface-read root :with-provenance-digest t)))
+                  (plan (%json-object (cons "kind" "app") (cons "install_root" (han.path:->namestring root))
+                                      (cons "interface_sha256" sha) (cons "provenance_sha256" digest)))
+                  (snapshot (%json-object (cons "plan" plan)))
+                  (key (%run-digest snapshot))
+                  (until (+ 60 (%run-now)))
+                  (receipt (%json-object (cons "planDigest" key) (cons "expires" until))))
+             (%run-save root "request.json"
+                        (%json-object (cons "snapshot" snapshot) (cons "digest" key) (cons "expires" until)))
+             (han.test:check-true (%run-frozen root receipt))
+             (setf (gethash "source" info) "catalog")
+             (taf.core::%hub-interface-write root :user bytes info)
+             (han.test:check-true (equalp bytes (taf.core::%hub-interface-read root)))
+             (han.test:check-error (error) (%run-frozen root receipt))))
+      (han.host:delete-directory-tree-checked root))))
+
 (han.test:deftest test-mcp-runner-resource-policy ()
   (let ((defaults (%run-limits (%json-object) nil)))
     (han.test:check-equal

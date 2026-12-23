@@ -25,12 +25,12 @@
   publish     发布到 GitHub，或继续中断的发布
 
 Hub 命令：
-  update      刷新本地索引及可选参数库，不升级应用
+  update      刷新本地索引及可选参数清单，不升级应用
   search      搜索本地索引中的应用
   info        查看索引中的应用和版本信息
   install     从索引或本地项目安装应用
   outdated    根据本地索引检查应用更新
-  upgrade     根据本地索引升级已安装应用
+  upgrade     升级已安装应用或单独更新参数描述
   prune       清理可安全删除的旧版本
   uninstall   卸载已安装应用
   list        列出已安装或索引中的应用
@@ -232,14 +232,14 @@ Hub 命令：
   taf update [-h | --help]
   taf update [-u | --user | -s | --system] [--url <INDEX-URL>] [-y | --yes]
 
-刷新本地 TAFFISH 索引及其可选参数库。
+刷新本地 TAFFISH 索引及其可选参数清单。
 
 细节：
   - 下载静态 TAFFISH index JSON 文件
   - 为选定 scope 写入 index/current.json
   - 在 index/snapshots/ 下保存带时间戳的副本
-  - 校验并缓存索引指定的参数库，不更新已安装的应用
-  - 本地索引仅使用离线资料，参数库同步失败时保留旧库
+  - 核对 v2 小清单，不下载单件，不改已安装的应用
+  - 本地索引只用离线资料，清单同步失败不影响已安装的说明
   - 未给出 --url 时读取 TAFFISH_INDEX_URL
   - 默认使用官方 taffish index
 
@@ -276,7 +276,7 @@ Hub 命令：
   taf info [-u | --user | -s | --system] [-j | --json]
            <APP-NAME|TAF-COMMAND>...
   taf info [-u | --user | -s | --system] [-j | --json]
-           <APP-NAME|TAF-COMMAND> <VERSION-ID>
+           <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
 
 显示本地 index 中的 TAFFISH app 信息。
 
@@ -287,7 +287,9 @@ Hub 命令：
   - 接受命令名，例如 taf-my-tool
   - 接受精确版本命令名，例如 taf-my-tool-v0.1.0-r1
   - 一次可接受多个 app/command 目标
-  - 省略 VERSION-ID 时默认使用 package 最新版本
+  - 省略版本时使用命令默认版本或 package 的 latest
+  - 上游 VERSION 按原文匹配，选取索引中 release 数值最大的包装，包括预发布版
+  - 如需固定包装，请指定完整的 VERSION-ID
   - VERSION-ID 可带或不带前导 v，例如 0.1.0-r1
   - 批量指定精确版本时，优先使用精确版本命令名
   - --json 对单个目标输出 object，对多个目标输出 array
@@ -302,7 +304,7 @@ Hub 命令：
          "用法：
   taf install [-h | --help]
   taf install [OPTIONS] <APP-NAME|TAF-COMMAND>...
-  taf install [OPTIONS] <APP-NAME|TAF-COMMAND> <VERSION-ID>
+  taf install [OPTIONS] <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
   taf install [OPTIONS] --from <PROJECT-DIR>
   taf install [OPTIONS] --all
   taf install [OPTIONS] --all-installed --repair
@@ -320,7 +322,10 @@ Hub 命令：
   - 接受 package 名，例如 my-tool
   - 接受命令名，例如 taf-my-tool
   - 接受精确版本命令名，例如 taf-my-tool-v0.1.0-r1
-  - 省略 VERSION-ID 时默认使用 package 最新版本
+  - 省略版本时使用命令默认版本或 package 的 latest
+  - 上游 VERSION 按原文匹配，选取索引中 release 数值最大的包装，包括预发布版
+  - 如需固定包装或按版本执行 --repair，请指定完整的 VERSION-ID
+  - 写入前检查全部直接目标。后续构建或下载失败时，已完成的安装会保留
   - 首先安装选定版本记录声明的依赖
   - 安装精确命令，例如 taf-my-tool-v0.1.0-r1
   - 将无版本命令别名（例如 taf-my-tool）刷新到本地已安装的最新版本
@@ -330,7 +335,8 @@ Hub 命令：
   - --all 默认为 dry-run；使用 --yes 才执行安装
   - 在线目标使用 index.latest；批量操作不会自动降级较新的本地版本
   - --prune-old 仅在同源 index.latest 已安装且验证有效时清理旧版本
-  - 新安装优先采用随包 interface.cwl，缺失时查询本地参数库
+  - 索引按版本指定随包资料、库单件或暂无说明
+  - 安装和修复实际执行时可按需获取未缓存的单件 ZIP
   - 已安装版本用 --repair 补齐参数资料，健康的应用无需重建
   - --repair 只从可验证的索引来源重建已有安装，并保留备份；
     不安装缺失的应用/依赖，不与 --force、--from、--prune-old 同用
@@ -405,23 +411,32 @@ Hub 命令：
               [-a | --all] [-k | --kind <tool|flow|all>] [-f | --force]
               [--prompt] [--prune-old] [-j | --json]
               [APP-NAME|TAF-COMMAND...]
+  taf upgrade --interfaces [--user | --system] [--dry-run | --yes] [--json]
+              {APP VERSION-ID | VERSIONED-COMMAND | --all-installed}
 
-为本地已安装的 TAFFISH app 安装较新的 index 版本。
+升级已安装应用或单独更新参数描述。
 
 细节：
-  - 不给出目标时检查所有本地已安装 app
+  - 升级软件时，不给出目标即检查所有本地已安装应用
   - 默认为 dry-run；使用 --yes 才执行计划
   - 默认文本显示变化和维护阻塞原因；无需变更时输出 no changes
   - --json 为自动化保留 current/skipped 项
   - 跳过本地/私有 --from 安装
   - 在线目标使用 index.latest；不会自动降级较新的本地版本
   - --prune-old 在升级成功且目标验证有效后清理同源旧版本
+  - --interfaces 只采用本地索引为已装版本推荐的参数描述。请指定包名或命令名
+    加完整 VERSION-ID，或一个带版本的命令名。--all-installed 包含本范围的历史版本
+  - 预演仅使用本地资料。加 --yes 才会按需下载并启用描述，保留应用、启动器和依赖
+  - --interfaces 不能与 --all、--kind、--tools、--flows、--force、--prompt
+    或 --prune-old 同用。未完成的更新返回退出码 1
 
 选项：
   -u, --user                升级用户 home [默认]
   -s, --system              升级系统 home
   -n, --dry-run             输出升级计划，不修改文件 [默认]
   -y, --yes                 执行升级计划
+      --interfaces          仅更新参数描述
+      --all-installed       配合 --interfaces 选择全部已装版本
   -f, --force               必要时替换已有安装路径
   -a, --all                 明确升级所有已安装 app [默认]
   -k, --kind <KIND>         按 tool、flow 或 all 过滤 [all]
@@ -435,7 +450,10 @@ Hub 命令：
 示例：
   taf upgrade
   taf upgrade --yes
-  taf upgrade taf-fastqc --yes --prune-old")
+  taf upgrade taf-fastqc --yes --prune-old
+  taf upgrade --interfaces agat 1.7.0-r1
+  taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+  taf upgrade --interfaces --all-installed --system --json")
    (cons "prune"
          "用法：
   taf prune [-h | --help]
@@ -492,6 +510,7 @@ Hub 命令：
   - 将无版本命令别名刷新到剩余的本地最新版本；无版本剩余时删除别名
   - 保留共享容器镜像和 SIF 文件
   - 省略 VERSION-ID 时必须恰好匹配一个已安装版本
+  - 不按上游版本自动选择卸载对象，使用 --force 也会在删除前检查全部目标
   - 批量指定精确版本时，优先使用精确版本命令名
 
 选项：
@@ -812,6 +831,12 @@ Hub 命令：
        ("taf.cli.error.install-installed-conflict"
         "[install] --all-installed cannot be combined with --all or explicit targets."
         "[install] --all-installed 不能与 --all 或显式目标并用。")
+       ("taf.cli.error.upgrade-installed-requires-interfaces"
+        "[upgrade] --all-installed requires --interfaces."
+        "[upgrade] --all-installed 必须配合 --interfaces 使用。")
+       ("taf.cli.error.upgrade-interface-target"
+        "[upgrade] --interfaces requires exactly one selection. Use APP VERSION-ID, a versioned command, or --all-installed."
+        "[upgrade] --interfaces 只能选择一个目标。请指定 APP VERSION-ID、一个带版本的命令名，或 --all-installed。")
        ("taf.cli.error.install-from-once"
         "[install] --from can only be given once."
         "[install] --from 只能指定一次。")

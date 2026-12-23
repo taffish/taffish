@@ -297,13 +297,21 @@ run_taf_hub_conformance() {
     run_case "taf-hub/interface-catalog-$catalog_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/interface-catalog.py" "$catalog_case"
   done
-  for interface_case in bundled catalog repair batch guards scope rebuild git-origin damaged lost-pointer worktree special-files linked-bin; do
+  for interface_case in bundled catalog repair batch guards invalid-entries revisions migration scope rebuild git-origin damaged lost-pointer worktree special-files linked-bin; do
     run_case "taf-hub/install-interface-$interface_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/install-interface.py" "$interface_case"
+  done
+  for upgrade_case in selection partial conflicts unavailable scope queries; do
+    run_case "taf-hub/upgrade-interfaces-$upgrade_case" \
+      python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/upgrade-interfaces.py" "$upgrade_case"
   done
   for boundary_case in origins roots sizes upgrade-paths selected-roots; do
     run_case "taf-hub/catalog-boundary-$boundary_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/catalog-boundary.py" "$boundary_case"
+  done
+  for installed_case in installed-origins installed-roots installed-race; do
+    run_case "taf-hub/catalog-$installed_case" \
+      python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/catalog-boundary.py" "$installed_case"
   done
   for size in 300 1000; do
     run_case "taf-hub/performance-$size" \
@@ -313,7 +321,9 @@ run_taf_hub_conformance() {
     run_case "taf-hub/diagnostics-$diagnostic_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/diagnostics.py" "$diagnostic_case"
   done
-  for version_case in mixed prefixed authoritative protections failure-scope mcp kind-tools kind-flows; do
+  for version_case in mixed prefixed authoritative protections failure-scope mcp kind-tools kind-flows \
+      selector selector-literals install-preflight uninstall-preflight dependency-preflight case-fold \
+      dependency-identity command-ownership package-identity; do
     run_case "taf-hub/version-order-$version_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/version-order.py" "$version_case"
   done

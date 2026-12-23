@@ -108,36 +108,17 @@ logs/
 ```
 
 时间戳使用 UTC，去掉 `:` 和 `-`。同一秒内的多个快照在 `.json` 前加 `.1` 等数字后缀区分。
-写入方在切换当前索引或参数库时使用 `<home>/index/.update.lock`。
-
-CLI 同步参数库时，`<home>/index/catalog-source.json` 以 `taffish.catalog-source/v1` 记录 Index 原文字节的 SHA-256 和来源类别，不保存凭据或下载地址。已有参数库缺少这份记录或记录与索引不符时，请在同一作用域重新执行 `taf update`，再补齐资料。
+写入方在 `<home>/index/.update.lock` 下切换索引和来源。`<home>/index/catalog-source.json` 使用 `taffish.catalog-source/v2`，绑定 Index 原文 SHA-256、安装范围、站点与来源类别。只有显式本地镜像记录索引绝对路径，不保存网络凭据或签名跳转链接。
 
 ## 可选的 interface 参数库缓存
 
-`taf update` 按需在选定的 user 或 system home 中创建缓存。
-
 ```text
-<home>/interface-catalog/
-  current.json
-  history-anchor.json
-  snapshots/<snapshot-id>/
-    snapshot.json
-    app-source-anchors.json
-    history.json
-    receipt.json
-  objects/<archive-sha256>.zip
-  staging/
+<home>/interface-catalog/manifests/<manifest-sha256>.json
+<home>/interface-catalog/objects/<archive-sha256>.zip
+<home>/interface-history/<identity-and-revision-key>.json
 ```
 
-`current.json` 记录本地快照标识和收据摘要。收据记录来源、固定提交的清单、各项摘要、覆盖数量和校验规则版本。
-ZIP 中保存 `catalog.json`、CWL 原文和审核记录。多份快照可以共用同一 ZIP。临时下载文件和分片只在暂存区使用。
-
-每份收据绑定 `history.json`，其中按来源类别保存已见清单及描述的累计摘要。更新器在切换 `current.json` 前把指针副本写入 `history-anchor.json`。install 和 repair 只读取 `current.json`。
-
-若当前指针缺失或其 JSON 文件被截断，请保留缓存及恢复锚。在原作用域使用警告中列出的来源类别及固定清单重新运行 `taf update`，通过复核后恢复。这也适用于首次激活中断后的重试。若原来源已推进到新清单，请先从该 home 已知健康的备份恢复 `current.json` 及其指向的文件，再针对当前索引运行 `taf update`。对于尚未建立恢复锚就丢失当前指针的开发版缓存，现存目录不能证明哪个快照曾成功激活，须从已知健康的备份恢复才能保留这段历史。更新器不会按日期挑选孤立目录。
-
-参数库通过校验后才切换指针。因此，索引更新成功时，仍有可能沿用上一份参数库。
-系统级元数据和 ZIP 由管理员写入，普通用户可读。离线输入目录另见[索引规范](hub-index-spec.md)。
+命令行更新只额外获取 `catalog.json`。每个按需获取的 ZIP 最多 8 MiB，依次只含 `interface.cwl`、`review.json`，各最多 32 MiB。使用前逐件核对。清单字节不符时用同名 `.rejected` 标记阻止绕过，重新取得正确清单后恢复。历史记录与下载缓存分开保存。同一来源类别、发行身份和正式修订不可换件。GitHub 和 Gitee 共享官方历史，本地来源单列。旧整库仅保留历史证据。系统范围由管理员写，用户可读。详见[索引规范](hub-index-spec.md)。
 
 ## app 安装布局
 
@@ -155,11 +136,12 @@ install.json
 interfaces/current.json
 interfaces/generations/<id>/interface.cwl
 interfaces/generations/<id>/provenance.json
+interfaces/generations/<id>/review.json  # 仅 v2 库来源
 ```
 
 `source/` 保存 clone 或 copy 的 taf-app 源码。`install.json` 保存安装元数据，见 [TAFFISH 安装元数据规范](install-metadata-spec.md)。
 
-可选的 `interfaces/` 属于当前安装版本。指针选中同一代的原文和来源记录。移除共享库不影响已采用的副本，补资料不修改源码树或构建快照。
+可选的 `interfaces/` 属于当前安装版本。指针选中同一代的原文、来源记录及适用的审核原文。移除共享库不影响已采用的副本，补资料不修改源码树或构建快照。
 
 ## command bin
 

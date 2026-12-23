@@ -315,12 +315,17 @@ class Fixture:
         self.repair_failure(name, reason=reason)
         self.unchanged(before)
 
-    def verified(self, name=ALPHA, identity=LATEST):
+    def verified(self, name=ALPHA, identity=LATEST, *, interface_issue=None):
         artifact = f"taf-{name}-v{identity}"
-        result = self.cli("doctor", "hub", artifact, "--json")
+        result = self.cli("doctor", "hub", artifact, "--json", code=1 if interface_issue else 0)
         data = json.loads(result.stdout)
+        if interface_issue:
+            finding, = (d for d in data["diagnostics"] if d["id"] == "hub_interface")
+            assert finding["status"] == "error", finding
         installs = [d["inspection"] for d in data["diagnostics"] if d["id"] == "hub_installation"]
         assert len(installs) == 1 and installs[0]["state"] == "verified", data
+        if interface_issue:
+            assert installs[0]["interface"]["reason"] == interface_issue, installs
         metadata = self.metadata(name, identity)
         commit = self.record(name, identity)["source"]["commit"]
         assert metadata["source_commit"] == metadata["source_commit_actual"] == commit, metadata
@@ -793,6 +798,9 @@ def all_selection():
     empty.unchanged(empty_before)
     empty.plan("--yes", dry=False, expected={}, absent=1)
     empty.unchanged(empty_before)
+    empty.index["packages"][ALPHA]["latest"] = None
+    empty.save()
+    empty.plan(expected={}, absent=0)  # No recommendation means no target to count as absent.
     f = seeded("all-selection", versions=(OLD, LATEST))
     f.add(BETA, versions=(OLD, LATEST))
     f.install(BETA, OLD)
@@ -822,6 +830,16 @@ def all_selection():
     assert not (f.home / "apps/repair-absent").exists()
     assert not (f.home / "apps/repair-dependency").exists()
     assert set(p.name for p in (f.home / "apps").iterdir() if p.is_dir() and not p.name.startswith(".")) == {ALPHA, BETA}
+
+    # Include an installed historical version and an absent package without recommendations.
+    for name in (BETA, "repair-absent"):
+        f.index["packages"][name]["latest"] = None
+    f.save()
+    before = f.state()
+    healthy = {ALPHA: (LATEST, "skip", "already-verified")}
+    f.plan(expected=healthy, absent=1)  # Only the dependency has an uninstalled recommendation.
+    f.plan("--yes", dry=False, expected=healthy, absent=1)
+    f.unchanged(before)
 
 
 def schema_property_names(node):
