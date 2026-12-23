@@ -19,7 +19,7 @@ def request(key, method, **params):
     return {"jsonrpc": "2.0", "id": key, "method": method, "params": params}
 
 
-def exchange(root, messages, mode="classic", runner=False):
+def exchange(root, messages, mode="classic", runner=False, *, bin_dir=None):
     env = dict(os.environ, TAFFISH_USER_HOME=str(root / "user"),
                TAFFISH_SYSTEM_HOME=str(root / "system"), TAFFISH_CONFIG="")
     for key in list(env):
@@ -29,6 +29,8 @@ def exchange(root, messages, mode="classic", runner=False):
         env["TAFFISH_MCP_MODE"] = mode
     if runner:
         env["TAFFISH_MCP_RUNNER"] = str(MCP)
+    if bin_dir is not None:
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", os.defpath)
     env.pop("TAFFISH_SOURCE_DIR", None)
     wire = "".join((m if isinstance(m, str) else json.dumps(m)) + "\n" for m in messages)
     result = subprocess.run([MCP], input=wire, cwd=root, env=env, text=True, encoding="utf-8",
@@ -216,11 +218,17 @@ def examples(root):
              for i, source in enumerate(scripts)]
     calls.append(request(4, "tools/call", _meta=META, name="taffish_compile_source",
                          arguments={"source": scripts[1], "args": ["--name", "Ada"]}))
-    compiled = exchange(root, calls, "readonly")
+    # The container example needs a discoverable Docker CLI, but compilation must not run it.
+    with tempfile.TemporaryDirectory(dir=root) as directory:
+        docker = Path(directory) / "docker"
+        docker.write_text('#!/bin/sh\n: > "$0.called"\nexit 97\n', encoding="ascii")
+        docker.chmod(0o700)
+        compiled = exchange(root, calls, "readonly", bin_dir=docker.parent)
+        assert not docker.with_suffix(".called").exists(), "compilation invoked Docker"
     for i, fragment in enumerate(["echo hello", 'echo "hello World"', "example-command",
                                   "taf-example-v1.0.0-r1 --compile", 'echo "hello Ada"']):
         data = compiled[i]["result"]["structuredContent"]
-        assert data["ok"] and fragment in data["shell"]
+        assert data["ok"] and fragment in data["shell"], (i, fragment, data)
 
 
 def project_build(root):
