@@ -94,9 +94,9 @@
 (deftest test-taffish-cli-version-string-basic ()
   (check-equal (stringp taffish.cli:*taffish-version*) t)
   (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "taffish") t)
-  (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "0.13.1") t)
+  (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "0.13.2") t)
   (check-equal taffish.cli:*taffish-version*
-               "taffish     0.13.1"))
+               "taffish     0.13.2"))
 
 (deftest test-taffish-cli-help-string-basic ()
   (let ((help-string (taffish.cli::%get-taffish-help-string)))
@@ -218,6 +218,9 @@
     (check-equal (> (%alist-ref :cpus context) 0) t)))
 
 (deftest test-taffish-cli-make-core-context-file ()
+  (let ((file (make-pathname :directory '(:absolute "资料 [1]") :name "main" :type "taf")))
+    (check-equal "/资料 [1]" (taffish.cli::%get-loaddir file))
+    (check-equal "/资料 [1]" (taf.core::%load-directory-namestring file)))
   (let ((path nil))
     (unwind-protect
          (progn
@@ -230,9 +233,8 @@
              (check-equal (%alist-ref :cmd context) "taffish")
              (check-equal (%alist-ref :argv context) '("--x" "1"))
              (check-equal (stringp (%alist-ref :loaddir context)) t)
-             (check-equal (%taffish-cli-string-contains-p (namestring path)
-                                              (%alist-ref :loaddir context))
-                          t)))
+             (check-true (%taffish-cli-string-contains-p (han.host:native-namestring path)
+                                                         (%alist-ref :loaddir context)))))
       (%delete-file-if-exists path))))
 
 ;;;; ------------------------------------------------------------
@@ -375,6 +377,17 @@
            (container (cdr (assoc :container context :test #'eql))))
       (check-equal (cdr (assoc :force-backend container :test #'eql))
                    :podman))))
+
+(deftest test-taffish-cli-make-core-context-inherited-flow-backend ()
+  (%with-taffish-cli-env ("TAFFISH_INTERNAL_FLOW_BACKEND" "apptainer")
+    (%with-taffish-cli-env ("TAFFISH_CONTAINER_BACKEND" "invalid")
+      (let ((context (taffish.cli::%make-core-context "taffish" '(:file . "main.taf") nil)))
+        (check-equal (%alist-ref :force-backend (%alist-ref :container context)) :apptainer)
+        (check-equal (%alist-ref :flow-backend context) :apptainer)))
+    (%with-taffish-cli-env ("TAFFISH_CONTAINER_BACKEND" "docker")
+      (let ((context (taffish.cli::%make-core-context "taffish" '(:stdin) nil)))
+        (check-equal (%alist-ref :force-backend (%alist-ref :container context)) :docker)
+        (check-equal (%alist-ref :flow-backend context) nil)))))
 
 (deftest test-taffish-cli-make-core-context-container-env-run-args ()
   (%with-taffish-cli-env ("TAFFISH_DOCKER_RUN_ARGS" "--gpus all")

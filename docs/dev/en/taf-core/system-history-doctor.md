@@ -172,12 +172,14 @@ not repeated for every app. `--verbose` and `--json` retain every inspection and
 its full evidence; rendering a summary does not remove items from the result.
 
 Use the reported scope and paths to decide recovery. Back up local edits and
-preview `taf install APP VERSION-ID --repair --user --dry-run` (or `--system`), then review
+preview `taf install APP SELECTOR --repair --user --dry-run` (or `--system`), then review
 the safety classification. Specify the exact version for an older installation.
 Doctor never invokes repair or writes missing manifests. Repair rejects private
 sources, custom launchers and unknown schemas; permissions and compatibility
 still require owner review. See [explicit repair](hub-maintenance.md#explicit-repair)
 for all-target selection, no-write preflight and transaction limits.
+
+Check `version_id` before reusing a [selector](../../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 
 Specialized checks reject `--init` and `--shell`, never probe backends, and never
 execute apps, access the network, alter files, or repair permissions. They add
@@ -259,7 +261,7 @@ Unreadable or unsafe paths produce an incomplete-inspection notice; enumerated
 counts are not a claim of complete verification. `--verbose` and JSON retain
 full evidence. A missing legacy build manifest means unverified, not damaged.
 
-For verified software, `taf doctor hub` checks the installed description separately. In `--json` output, look for a diagnostic with `id` set to `hub_interface`. Its `status` is `error` for an invalid copy or `unknown` if the check could not finish. Missing optional data alone is harmless. Preserve the local files and inspect [`taf which APP VERSION-ID --json`](hub-list-which.md#hubwhich) before deciding how to proceed.
+For verified software, `taf doctor hub` checks the installed description separately. In `--json` output, look for a diagnostic with `id` set to `hub_interface`. Its `status` is `error` for an invalid copy or `unknown` if the check could not finish. Missing optional data alone is harmless. Preserve the local files and inspect [`taf which APP SELECTOR --json`](hub-list-which.md#hubwhich) before deciding how to proceed.
 
 To include historical versions in a repair preview, use
 `taf install --all-installed --repair --user` (or `--system`). Add `--yes` only

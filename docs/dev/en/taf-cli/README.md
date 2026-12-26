@@ -17,6 +17,9 @@ Help is part of the public CLI surface. `taf --help` should stay concise,
 while `taf help <command>` and `taf <command> --help` should route users to the
 same command-specific help text.
 
+For installed Apps, see [Wrapper Calls](../../../standards/en/argument-passing.md#wrapper-calls)
+to identify the program, place `--` and preview arguments with `--compile`.
+
 The top-level page groups project, Hub, and system commands, followed by
 getting-started examples, language selection, and website/Hub/support links.
 Descriptions distinguish refreshing the index from upgrading apps and mark
@@ -100,7 +103,9 @@ Only ordinary indexed installation and information queries accept this shorthand
 | `taf upgrade --interfaces` | Preview updates to installed descriptions only. Select one exact release or `--all-installed`. |
 | `taf prune` | Dry-run cleanup plan; requires `--yes` to remove older local app versions. |
 
-Use `taf which APP VERSION-ID --json` for the active description and `taf outdated --json` for the comparison with the local Index. [Description updates](../taf-core/hub-maintenance.md#updating-only-installed-descriptions) accept one package or command plus a full ID, one versioned artifact, or all installed versions in the selected scope.
+Use `taf which APP SELECTOR --json` for the active description and `taf outdated --json` for the comparison with the local Index. [Description updates](../taf-core/hub-maintenance.md#updating-only-installed-descriptions) accept one package or command plus its full selector, one versioned artifact, or all installed versions in the selected scope.
+
+Check `version_id` before reusing a [selector](../../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 
 The first two commands assume that `agat 1.7.0-r1` is installed in user scope and the local Index recommends a description for it. If the preview reports `would-update`, use the second command to apply the update by artifact name. If it reports `current`, skip that step. The last command previews all installed versions in the same scope.
 

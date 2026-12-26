@@ -96,12 +96,9 @@
     (unwind-protect
          (progn
            (han.json:write-json-file temp object :indent 2)
-           (handler-case
-               (rename-file temp path)
-             (file-error ()
-               (when (han.path:file-exists-p path)
-                 (delete-file path))
-               (rename-file temp path))))
+           ;; A concurrent preview must see either the old or the new journal.
+           (han.host:atomic-replace-file (han.host:native-namestring temp)
+                                         (han.host:native-namestring path)))
       (%publish-delete-file-safely temp)))
   path)
 
@@ -329,8 +326,11 @@
 (defun %publish-noninteractive-auth-hint ()
   (%project-message "publish.auth-hint"))
 
-(defun %publish-repository-missing-hint (repository-url)
-  (%project-message "publish.repository-missing-hint" :url repository-url))
+(defun %publish-repository-missing-hint (context)
+  (%project-message (if (getf context :journal)
+                        "publish.repository-missing-resume"
+                        "publish.repository-missing-hint")
+                    :url (getf context :repository-url)))
 
 (defun %publish-run-program
     (program args &key (noninteractive nil) (prompt nil) (interactive-output nil))
@@ -1025,7 +1025,7 @@
   (when (and remote-missing-p (not create-repo-p))
     (%project-print-field
      "publish" "warning"
-     (%publish-repository-missing-hint (getf project :repository-url))))
+     (%publish-repository-missing-hint context)))
   (%project-print-field "publish" "outcome"
                         (%publish-human-status outcome))
   (format t "  ~A:~%" (%project-message "publish.field.phases"))
@@ -1042,7 +1042,9 @@
      (%project-message
       (cond
         ((and remote-missing-p (not create-repo-p))
-         "publish.action.manual-or-create")
+         (if (getf context :journal)
+             "publish.action.restore-access"
+             "publish.action.manual-or-create"))
         (create-repo-p
          (if lock-repo-p
              "publish.action.create-lock"
@@ -1246,9 +1248,9 @@
         :policy-required-p nil
         :policy-inspection nil
         :journal nil
-        :journal-validated-p nil
+        :journal-writable-p nil
         :journal-channel-confirmed-p nil
-        :journal-file nil
+        :journal-file (%publish-journal-file (getf project :repository-url) tag)
         :journal-error nil
         :journal-last-stage nil
         :created-at nil
@@ -1318,14 +1320,9 @@
 
 (defun %publish-write-journal (context status)
   (when (and (not (getf context :dry-run))
-             (getf context :journal-validated-p))
-    (let ((file (or (getf context :journal-file)
-                    (%publish-journal-file
-                     (getf context :repository-url)
-                     (getf context :tag)))))
-      (setf (getf context :journal-file) file)
-      (%publish-write-json-atomically
-       file (%publish-journal-object context status)))))
+             (getf context :journal-writable-p))
+    (%publish-write-json-atomically
+     (getf context :journal-file) (%publish-journal-object context status))))
 
 (defun %publish-journal-string-equal (journal key expected)
   (let ((actual (%publish-journal-value journal key :missing)))
@@ -1338,10 +1335,7 @@
        (equal actual expected)))))
 
 (defun %publish-load-journal (context)
-  (let ((file (%publish-journal-file
-               (getf context :repository-url)
-               (getf context :tag))))
-    (setf (getf context :journal-file) file)
+  (let ((file (getf context :journal-file)))
     (multiple-value-bind (journal read-error)
         (%publish-read-journal file)
       (when read-error
@@ -1414,7 +1408,6 @@
                             :test #'string=)
               (setf (getf context :journal-resume-p) t
                     (getf context :resume-evidence-p) t)))))
-      (setf (getf context :journal-validated-p) t)
       journal)))
 
 (defun %publish-record-phase
@@ -2280,8 +2273,7 @@
                (%project-message "publish.phase.repository-manual"))
               (%publish-fail
                :failed :repository-ready "~A"
-               (%publish-repository-missing-hint
-                (getf context :repository-url)))))
+               (%publish-repository-missing-hint context))))
          ((getf context :dry-run)
           (setf (getf context :policy-required-p)
                 (getf context :lock-repo-p))
@@ -2334,6 +2326,10 @@
                 (and (eq (getf repository :state) :missing)
                      (getf context :create-repo-p)))
       (%publish-ensure-repository-phase context repository))
+    ;; Preflight failures belong in history only. Preserve any earlier journal
+    ;; and persist this intent before build or Git can change the project.
+    (setf (getf context :journal-writable-p) t)
+    (%publish-write-journal context :ready)
     (when (getf context :build-p)
       (%publish-ensure-build-phase context))
     (%publish-ensure-phase context :commit-ready :inspect-commit :create-commit)
@@ -2391,7 +2387,7 @@
            :phases (%publish-phase-history-fields
                     (nreverse (copy-list (getf context :phases))))))))
 
-(defun %publish-execute (context)
+(defun %publish-attempt (context)
   (handler-case
       (let ((outcome (%publish-run-state-machine context)))
         (%publish-record-history context outcome)
@@ -2410,6 +2406,24 @@
       (%publish-write-journal context :failed)
       (%publish-record-history context :failed condition)
       (error condition))))
+
+(defun %publish-execute (context)
+  ;; Lock a stable sibling, not the journal that each checkpoint replaces.
+  ;; The lock covers the first read, preflight, and any failure checkpoint.
+  (if (getf context :dry-run)
+      (%publish-attempt context)
+      (let ((lock (concatenate 'string
+                               (han.host:native-namestring (getf context :journal-file))
+                               ".lock")))
+        (handler-case
+            (han.host:call-with-exclusive-file-lock
+             lock (lambda () (%publish-attempt context)) :timeout 0)
+          (han.host:file-lock-timeout (condition)
+            (unless (equal lock (han.host:file-lock-error-path condition))
+              (error condition))
+            (%publish-fail-message :conflict :project-validated "in-progress"
+                                   :repository (getf context :repository-url)
+                                   :tag (getf context :tag)))))))
 
 (defun project-publish (&key (start-dir (han.os:current-directory))
                              (dry-run t)

@@ -8,6 +8,9 @@ form according to the next consumer: shell source, a list of arguments, or a
 human-readable display. This is not a new quoting mode or an automatic safety
 guarantee.
 
+Using an installed App? See [Wrapper Calls](#wrapper-calls) for terminal,
+Flow and MCP examples.
+
 ## Required Positional Arguments
 
 For a required input and output, reference `::$1::` and `::$2::` directly.
@@ -219,6 +222,59 @@ generates `printf '<%s>\n' 'sample A.fa'`. Running that shell prints
 `<sample A.fa>`; it does not print `DEFAULT`. Merely passing `"sample A.fa"`
 without literal inner quotes loses that boundary during the space join.
 When the first argument starts with `-`, the block body remains in use.
+
+## Wrapper Calls
+
+Check the installed launcher with `taf which` or `taffish_locate_app`, then
+read its help. Here `taf-suite` points to the example `taf-suite-v1.0-r1`.
+Its `<taf-app:container:…>` body is `suite ::*ARGV*::`. Other Apps can use
+different programs and forwarding rules.
+
+| Intent | Terminal command | What happens here |
+| --- | --- | --- |
+| Check the package | `taf-suite --version` | The launcher prints package information. |
+| Check the upstream program | `taf-suite -- --version` | The leading option selects the default body, running `suite --version` in a container. |
+| Run a subcommand | `taf-suite suite report` or `taf-suite -- suite report` | Both run `suite report`. |
+| Run a separate program | `taf-suite solo` | Runs `solo` directly. Likewise, `taf-suite report` and `taf-suite -- report` both try to run a program called `report`. |
+
+**Move the same call.** Only direct execution consumes the launcher's leading
+`--`. Keep any `--` belonging to the program, as in `suite report -- x`.
+
+| Where | Call for the same installation |
+| --- | --- |
+| Shell preview | `taf-suite --compile suite report` |
+| Inline in a `<taffish>` block | `[[taf: taf-suite-v1.0-r1 suite report ]]` |
+| MCP preview with `taffish_compile_app_invocation` | `target` is `taf-suite-v1.0-r1`, `args` is `["suite","report"]`. |
+
+Inline calls insert `--compile`. Copying the launcher separator into either
+preview or the inline call would generate `suite -- suite report` here.
+
+**Keep a literal title.** Assume this single command accepts `--title` and
+joins its arguments as shell text. The goal is one value, `A (B)`.
+
+| Input | Example |
+| --- | --- |
+| `taffish_plan_invocation` values, if the interface declares this field and encoding | `{"title":"A (B)"}` |
+| `taffish_compile_app_invocation` raw `args` | `["suite","report","--title","'A (B)'"]` |
+| POSIX shell preview | `taf-suite --compile suite report --title "'A (B)'"` |
+
+The planner encodes the original value as declared. For a hand-written call,
+the calling shell removes the outer double quotes. The single quotes reach
+the wrapper and protect the title in the generated shell. Without them,
+parentheses can cause a syntax error and a path with spaces can silently
+split. Check the count, order and exact values at the receiver. Avoid extra
+quotes for plain argv or supplied token blocks. Recheck apostrophes, other
+templates and additional expansion layers separately.
+
+**Trace a failure.** `--compile` and the MCP preview only generate shell.
+They cannot verify upstream options or confirm a successful run. A semicolon
+in `Rscript -e` can send the expression into a heredoc.
+Outer `sh -n` can pass while the inner Bash fails. Inspect the body including
+host expansion and check the actual Bash input with `bash -n`. Prefer a
+reviewed script file for complex expressions. Run the target on its own,
+save `taf_status=$?` immediately, then read the log. If the shell exits
+on errors, capture the failure in an `if` branch. A successful `tail` can
+mask failure. Check which outputs this run actually created.
 
 ## Quick start
 

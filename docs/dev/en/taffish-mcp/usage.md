@@ -13,7 +13,7 @@ For a standalone copy, use your client's Skill import process with the [complete
 
 **Check local evidence.** With permission, the assistant can query an existing MCP connection or the [local CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations). With shell access it can also use [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) to start `taffish-mcp` over stdio without registration. The script takes no arguments and passes messages through unchanged.
 
-**Check each connection.** The Skill launcher inherits `TAFFISH_MCP_MODE` from its environment. A separately registered service may use a different mode. The 0.13.1 default, `classic`, allows management changes and disables execution. An assistant can use that connection for queries alone. It needs permission before making changes and must never switch modes or approve a plan on your behalf.
+**Check each connection.** The Skill launcher inherits `TAFFISH_MCP_MODE` from its environment. A separately registered service may use a different mode. The default, `classic`, allows management changes and disables execution. An assistant can use that connection for queries alone. It needs permission before making changes and must never switch modes or approve a plan on your behalf.
 
 [Check the server](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection) with `taffish_get_version` and `tools/list`. Reuse the client’s results for the current connection. Check again after reconnecting or rolling back. If you require a **read-only connection**, confirm `mode=readonly`, `execution_enabled=false` and a matching tool list. Older servers such as 0.12.0 may omit the mode and still expose management tools. If you cannot confirm the requested mode, stop using that connection.
 
@@ -97,7 +97,13 @@ Use [short pages](../../../standards/en/mcp-interface-spec.md#search-the-local-i
    | Find options, defaults and constraints | Call `taffish_get_app_interface` with `target`. Confirm `scope` and the full version including `-rN`. Keep `target` on follow-ups. Select the returned `entry` ID, then a `scenario` key or `parameter` ID. |
    | Check a combination | Use `taffish_plan_invocation` with `kind=app`, `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by input ID. Preserve JSON types, including `0` and `false`. Omit unspecified inputs. |
    | Read wrapper help when the interface is missing | Try `taffish_summarize_app_usage` with `target`. It needs a matching local Index entry. Report any gaps. Never invent an ID, digest or flag. |
-   | Preview the wrapper for exact arguments | Pass `target` and the original string array as `args` to `taffish_compile_app_invocation`. This needs a local Index entry and installed source. Compilation checks TAF binding. Whether the underlying tool accepts those options remains unknown. |
+   | Preview the wrapper for exact arguments | Pass `target` and the [strings left after launcher processing](../../../standards/en/argument-passing.md#wrapper-calls) as `args` to `taffish_compile_app_invocation`. This needs a local Index entry and installed source. Compilation checks TAF binding. Whether the underlying tool accepts those options remains unknown. |
+
+   When a `File` input reports `invalid`, supply an object such as
+   `{"class":"File","path":"example.nwk"}` with your own path. For a `Directory`
+   use `{"class":"Directory","path":"example-dir"}`. Check the named field and
+   rule again. A ready binding can still have `status=preview_only`. Read
+   `restriction` and `executionEligible` before considering an execution request.
 
    For follow-up queries, pagination and App plans, pass `interfaceSha256` and,
    when supported, `provenanceSha256` from the same local `taffish_get_app_interface`
@@ -145,14 +151,14 @@ File and project `args` take an array of strings. Set `stdin` to a file in `inpu
 
 Confirm the full installed version ID (including `-rN`) and scope. For `inspection-failed`, check access and retry. With permission, refresh the Index in the original scope. For a healthy installation, preview the recommended description update. Preview a repair only if the App itself needs it.
 
-In the commands below, replace `VERSION-ID` with the [version selector](../../../standards/en/hub-index-spec.md#version-id). If compact App info matches the installed `version_id`, reuse its `selector`. For example, use `vv0.1.0-r1` for `v0.1.0-r1` and `v-2.4-r12` for `-2.4-r12`. Verify the ID in the preview before approving any change.
+In the commands below, replace `SELECTOR` with the [version selector](../../../standards/en/hub-index-spec.md#version-id). If compact App info matches the installed `version_id`, reuse its `selector`. For example, use `vv0.1.0-r1` for `v0.1.0-r1` and `v-2.4-r12` for `-2.4-r12`. For description updates you can also replace `APP SELECTOR` with the exact launcher (e.g. `taf-demo-vv0.1.0-r1`). Check the preview’s `version_id` before approving any change.
 
 | Installation | Refresh the Index | Preview a description update | Preview a repair |
 | --- | --- | --- | --- |
-| User | `taf update` | `taf upgrade --interfaces APP VERSION-ID` | `taf install APP VERSION-ID --repair --dry-run` |
-| System | `taf update --system` | `taf upgrade --interfaces APP VERSION-ID --system` | `taf install --system APP VERSION-ID --repair --dry-run` |
+| User | `taf update` | `taf upgrade --interfaces APP SELECTOR --dry-run --json` | `taf install APP SELECTOR --repair --dry-run` |
+| System | `taf update --system` | `taf upgrade --interfaces APP SELECTOR --system --dry-run --json` | `taf install --system APP SELECTOR --repair --dry-run` |
 
-After approval, add `--yes` to the description update or remove `--dry-run` from the repair. Either operation may fetch one ZIP for that release.
+After approval, replace `--dry-run` with `--yes` for the description update or remove `--dry-run` from the repair. Either operation may fetch one ZIP for that release.
 
 In `classic` mode, `taffish_update_index` refreshes only the Index by default. Set `syncInterfaceCatalog: true` to cache the v2 manifest too. Inspect `interface_catalog.status` separately. Description updates, repair and publication stay in the CLI.
 

@@ -30,7 +30,7 @@ TAFFISH works at the level of a single command. Here, `0.12.1` identifies the Fa
 
 1. **Define a tool or flow.** An app author describes the command, its arguments and any container image in a `.taf` file. The `taffish` compiler translates it into POSIX shell. The app's `taffish.toml` records its version, package revision and dependencies. A flow can call several versioned apps from the same script.
 2. **Find and install a release.** Browse the Hub or search its index with `taf`. The `taf install` command installs the selected app's source and shell wrapper. The versioned command selects that exact release. The shorter alias, such as `taf-fastqc`, selects the newest version installed in the same scope. [View FastQC 0.12.1-r1 in the Hub](https://taffish.github.io/?pkg=fastqc&ver=0.12.1-r1)
-3. **Run it from your shell.** For a containerized app, the wrapper invokes Docker, Podman or Apptainer. The backend fetches the image on first use if it is missing and reuses its cache on subsequent runs. The same command works inside a larger script or workflow.
+3. **Run it from your shell.** Containerized apps use Docker, Podman or Apptainer. The backend can fetch a missing image and reuse it on later runs. Before combining commands, check [argument quoting](docs/standards/en/argument-passing.md#wrapper-calls) and [how a Flow selects its backend](docs/standards/en/runtime-container-spec.md#backend-selection).
 
 **Working with an AI assistant?** With the [Reproducible Bioinformatics Skill](skills/reproducible-bioinformatics/SKILL.md), an assistant can use your notes or the public Hub without a local TAFFISH installation or MCP registration. Ask “Which FastQC version and package revision does this command specify? What else would we need to reproduce the report?” To [preview a Flow with MCP or the CLI](docs/dev/en/taffish-mcp/usage.md#inspect-a-flow-without-running-it), try “Turn this command into a TAF draft. Check it with an input path containing spaces. Show me the source without running it.”
 
@@ -38,7 +38,7 @@ Use `taffish-mcp` to check installed App parameters, inspect TAF scripts and Flo
 
 ## Quick Install
 
-TAFFISH 0.13.1 includes `taf`, `taffish` and `taffish-mcp` with Han Lisp 0.5.1 built in. You can install and check the commands without a separate Lisp installation, compiler or container backend. [Release notes](docs/releases/v0.13.1.md)
+TAFFISH 0.13.2 includes `taf`, `taffish` and `taffish-mcp` with Han Lisp 0.5.1 built in. You can install and check the commands without a separate Lisp installation, compiler or container backend. [Release notes](docs/releases/v0.13.2.md)
 
 | <a name="supported-platforms"></a><a name="system-requirements"></a>Platform | Additional requirements | Build implementation |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Use this mirror in China. New configurations use the China index by default. Upg
 
 ### Verify Installation
 
-Open a new terminal or follow the installer's instructions to set `PATH` in the current shell. The command below should report `0.13.1`. If the command is missing or the version differs, [check command paths and the installation receipt](install/README.md#check-command-paths-and-the-installation-receipt).
+Open a new terminal or follow the installer's instructions to set `PATH` in the current shell. The command below should report `0.13.2`. If the command is missing or the version differs, [check command paths and the installation receipt](install/README.md#check-command-paths-and-the-installation-receipt).
 
 ```sh
 taf --version
@@ -139,7 +139,7 @@ Use the [full version selector](docs/standards/en/hub-index-spec.md#version-id) 
 
 ## Guides
 
-Check the version covered by the [Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md) and other external tutorials. For 0.13.1, follow this repository’s [installation guide](install/README.md) and [Skill and MCP guide](docs/dev/en/taffish-mcp/usage.md).
+Check the version covered by the [Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md) and other external tutorials. For 0.13.2, follow this repository’s [installation guide](install/README.md) and [Skill and MCP guide](docs/dev/en/taffish-mcp/usage.md).
 
 | I want to… | Start here |
 | --- | --- |

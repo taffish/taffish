@@ -14,8 +14,7 @@ Build is the step that turns a project directory into installable artifacts. It 
 
 Flow synchronization uses the same source-only inline boundaries as `taf check`
 and the compiler. Quoted closing markers and parameter defaults cannot create
-extra dependencies. Version normalization and `[dependencies]` rewriting retain
-their existing rules; see [Project Check](project-check.md).
+extra dependencies. See [Project Check](project-check.md) for version normalization.
 
 ## Artifact Naming
 
@@ -108,9 +107,15 @@ waits for the history lock. [History specification](../../../standards/en/histor
 
 ## Flow Dependency Synchronization
 
-For flow projects, `%build-sync-flow-dependencies` scans `[[taf: ...]]` references in the main TAF and rewrites the `[dependencies]` section of `taffish.toml`.
+For a Flow, `%build-sync-flow-dependencies` compares the command and version pairs
+from `[[taf: ...]]` references in the main TAF with `[dependencies]` in `taffish.toml`.
+If they match, the file stays untouched, including comments. A change regenerates
+that section and may remove stale entries and comments in it. The build writes
+UTF-8 to a temporary file in the same directory, preserves permission bits and
+atomically replaces the manifest.
 
-This keeps the actual composition dependencies of a flow consistent with project metadata.
+Before rebuilding with an older Linux/LispWorks version, back up manifests with
+non-ASCII text. If an earlier rewrite truncated a file, restore a known good copy.
 
 ## Container Image Build
 

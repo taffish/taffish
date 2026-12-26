@@ -9,7 +9,7 @@
 ;;;; ------------------------------------------------------------
 
 (defparameter *taffish-version*
-  "taffish     0.13.1")
+  "taffish     0.13.2")
 
 (defun run-taffish-version ()
   (format t "~A~%" *taffish-version*))

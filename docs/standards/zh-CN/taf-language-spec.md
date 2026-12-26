@@ -162,7 +162,7 @@ lexer 对参数 token 的处理规则：
 | `*USER*` | `taf-context-user` 或绑定系统。 |
 | `*HOMEDIR*` | `taf-context-homedir` 或绑定系统。 |
 | `*WORKDIR*` | `taf-context-workdir` 或绑定系统。 |
-| `*LOADDIR*` | `taf-context-loaddir`。 |
+| `*LOADDIR*` | `taf-context-loaddir`。读取 TAF 文件时为该文件所在目录的原生路径。在 shell 文本中请按需加引号。 |
 | `*ARGV*` | 将 `taf-context-argv` 用空格连接，不逐参数进行 shell 编码。 |
 | `*CMD*` | `taf-context-cmd`。 |
 | `*CPUS*` | `taf-context-cpus`。 |

@@ -109,4 +109,5 @@
 
 (defun %standalone-main (&optional (raw-argv (han.host:argv)))
   "Executable entry point. After runtime I/O setup, stderr belongs to this process."
-  (%run-command-line raw-argv t))
+  (let ((*taf-run-output* :inherit))
+    (%run-command-line raw-argv t)))

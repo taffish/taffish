@@ -266,7 +266,7 @@
                  (%tool-schema
                   :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version))
-                                    (cons "args" (%schema-string-array "Raw argv excluding command and --compile. Keep boundaries."))
+                                    (cons "args" (%schema-string-array "Raw argv after launcher processing. Omit the launcher and its -- or --compile. Keep the actual program, subcommand, tool -- and any literal quotes needed by the next shell."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("target")))
           (%tool "taffish_list_apps"

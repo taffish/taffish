@@ -9,7 +9,7 @@
 ;;;; ------------------------------------------------------------
 
 (defparameter *taf-version*
-  "taf         0.13.1")
+  "taf         0.13.2")
 
 (defun run-taf-version ()
   (format t "~A~%" *taf-version*))
@@ -380,6 +380,8 @@ Details:
   - forwards ARGS to the .taf program
   - TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker is used when
     --backend is not given
+  - --backend also applies to generic tags in nested inline Flow steps.
+    Tags listing only specific backends keep their declared order.
   - TAFFISH_DOCKER_RUN_ARGS, TAFFISH_PODMAN_RUN_ARGS, and
     TAFFISH_APPTAINER_RUN_ARGS append local backend-specific runtime args
 
@@ -394,6 +396,9 @@ Note:
 
 (defun %standard-input-terminal-p ()
   (han.host:standard-input-terminal-p))
+
+(defvar *taf-run-output* t
+  "Use Lisp streams unless the standalone command owns the standard descriptors.")
 
 (defun %taf-run-input ()
   (if (%standard-input-terminal-p)
@@ -433,7 +438,8 @@ Note:
               (result (taf.core:project-run
                        :args args
                        :container-backend backend
-                       :input (%taf-run-input)))
+                       :input (%taf-run-input)
+                       :output *taf-run-output* :error-output *taf-run-output*))
               (exit-code (getf result :exit-code)))
          (%record-taf-history-event
           :event "run"
@@ -1557,7 +1563,7 @@ Examples:
               [--prompt] [--prune-old] [-j | --json]
               [APP-NAME|TAF-COMMAND...]
   taf upgrade --interfaces [--user | --system] [--dry-run | --yes] [--json]
-              {APP VERSION-ID | VERSIONED-COMMAND | --all-installed}
+              {APP SELECTOR | VERSIONED-COMMAND | --all-installed}
 
 Upgrade installed apps or update only their interface descriptions.
 
@@ -1570,8 +1576,13 @@ Details:
   - --prune-old removes older local versions after successful upgrades
   - index latest is the target; newer local/private versions are not downgraded
   - --interfaces uses the local index recommendation for each exact installed
-    version. Use a package or command with its full VERSION-ID, one versioned
-    command, or --all-installed to include historical versions in this scope
+    version. Use the versioned command alone or give the package or command
+    name followed by its selector with -rN. --all-installed includes older
+    versions in this scope
+  - record version_id unchanged. To select that release, copy selector from
+    taf info VERSIONED-COMMAND --compact --json. For v1.2.3-r1 use vv1.2.3-r1
+  - keep the original scope (--user or --system) on each command.
+    Check version_id with --dry-run --json before applying
   - interface previews are offline. Only --yes may fetch and activate a
     description. App files, launchers and dependencies stay unchanged
   - --interfaces excludes --all, --kind, --tools, --flows, --force,
@@ -1600,6 +1611,8 @@ Examples:
   taf upgrade taf-fastqc --yes --prune-old
   taf upgrade --interfaces agat 1.7.0-r1
   taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+  taf upgrade --interfaces demo vv1.2.3-r1 --dry-run --json
+  taf upgrade --interfaces taf-demo-vv1.2.3-r1 --system --dry-run --json
   taf upgrade --interfaces --all-installed --system --json")
 
 (defun %taf-upgrade-interface-targets (positionals all-installed-p)
@@ -2072,6 +2085,9 @@ Details:
   - when VERSION-ID is omitted, exactly one installed version must match
   - for batch exact versions, prefer exact versioned command names
   - --json prints one object for one target and an array for multiple targets
+  - check the launcher's --help for the program and subcommand
+  - for a preview put --compile first, as in taf-my-tool --compile ...
+    A leading -- selects execution, even before --compile.
 
 Options:
   -u, --user                Search user home [default]

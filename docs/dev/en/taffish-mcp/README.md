@@ -192,7 +192,9 @@ For compile tools that expose `containerBackend`, the effective backend priority
 2. `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker` from the MCP server environment.
 3. automatic backend selection.
 
-This only changes generated shell for generic `<container:...>` tags. Compile tools never execute this shell or start containers.
+The setting applies to the current compilation for any tag listing `container`,
+including `<docker/container:...>`. Concrete-only tags keep their declared order.
+Compile tools do not execute the shell or start containers. See [backend selection](../../../standards/en/runtime-container-spec.md#backend-selection).
 
 MCP compile tools also inherit local runtime arg variables from the MCP server
 process:

@@ -31,7 +31,7 @@
             (cons "entry" (%schema-string "App entry ID from entries[].id."))
             (cons "scenario" (%schema-string "App use from scenarios[].key."))
             (cons "values" (%json-object (cons "type" "object")
-                                        (cons "description" "App only. Map parameters[].id to typed JSON values. Preserve numbers and booleans including 0 and false. Omit unspecified inputs. No CLI flags.")))
+                                        (cons "description" "App only. Map parameters[].id to typed JSON values. Preserve 0, false, \"\" and null. Omit unspecified inputs. For File use {\"class\":\"File\",\"path\":\"example.nwk\"}, for Directory {\"class\":\"Directory\",\"path\":\"example-dir\"}. Map real paths. No resourceHint. No CLI flags.")))
             (cons "context"
                   (%json-object
                    (cons "type" "object")
@@ -78,12 +78,28 @@
                       (error "App-only field: ~A. For files and projects use args as an array of strings." k))
                      (t (error "Unexpected field or value: ~A" k))))) args))
 
-(defun %action-result (data)
+(defun %app-plan-text (data)
+  ;; Keep the full JSON for text clients. Put the decision before long argv
+  ;; and binding details without affecting canonical JSON or stored plans.
+  (let* ((keys (han.json:json-keys data))
+         (priority '("status" "executionEligible" "executed" "diagnostics" "restriction" "notice"))
+         (first (loop for key in priority when (member key keys :test #'equal) collect key)))
+    (han.host:with-character-output-to-string (out)
+      (write-char #\{ out)
+      (loop for key in (append first (remove-if (lambda (k) (member k first :test #'equal)) keys))
+            for comma = nil then t
+            do (when comma (write-char #\, out))
+               (han.json:write-json key out :indent nil)
+               (write-char #\: out)
+               (han.json:write-json (gethash key data) out :indent nil))
+      (write-char #\} out))))
+
+(defun %action-result (data &key app-plan)
   (let* ((status (gethash "executionStatus" data))
          (failed (or (member status '("failed" "denied" "unknown" "timeout" "output_limit"
                                        "expired" "cancelled") :test #'equal)
                      (equal (gethash "artifactStatus" data) "missing"))))
-    (%tool-result (%compact-json data) data :is-error failed)))
+    (%tool-result (if app-plan (%app-plan-text data) (%compact-json data)) data :is-error failed)))
 
 (defun %call-check-execution (args)
   ;; Inspect only trusted settings of this connection. Do not try another
@@ -335,7 +351,8 @@
            (handler-case (%store-plan args plan summary)
              (error (c) (setf (gethash "restriction" summary) (princ-to-string c))))
            (setf (gethash "restriction" summary) "Execution disabled. No files created."))
-       summary))))
+       summary))
+   :app-plan (equal (gethash "kind" args) "app")))
 
 (defun %check-run-key (key)
   (unless (%valid-plan-key-p key) (error "Use the exact key issued with the plan."))

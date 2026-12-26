@@ -50,6 +50,13 @@ name from its arguments; the child is invoked with `--compile` as its first
 option. These child-compilation commands belong to the generated shell's
 prelude. Compiling TAF or building its wrapper does not execute that prelude.
 
+In 0.13.2, `taf run -b NAME` or `taf run --backend NAME` passes the
+[backend request](runtime-container-spec.md#backend-selection) to each
+automatic inline compilation through a command-local environment setting.
+Child arguments, the environment visible to ordinary shell code and
+handwritten calls stay unchanged. `taf run -- --backend X` passes
+`--backend X` to the App as arguments.
+
 ## Container Runtime Contract
 
 The container emitter is one of the most complex generated-shell areas. It coordinates:
@@ -61,7 +68,11 @@ The container emitter is one of the most complex generated-shell areas. It coord
 5. heredoc or single-command execution.
 6. backend differences.
 
-When changing container output, consider Docker, Podman, and Apptainer together.
+The 0.13.2 emitter quotes automatic home and working directory mounts and
+the container working directory as literal shell arguments. This does not
+change the substitution rules above. Regenerate previously exported shell
+scripts to pick up these changes and the
+[image pull behavior](runtime-container-spec.md#image-pulls).
 
 ## Debuggability
 

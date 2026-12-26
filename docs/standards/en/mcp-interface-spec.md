@@ -1,6 +1,6 @@
 # TAFFISH MCP Interface Specification
 
-This page defines the `taffish-mcp` stdio contract for clients integrating with TAFFISH 0.13.1.
+This page defines the `taffish-mcp` stdio contract for clients using this source tree.
 
 ## Scope
 
@@ -245,6 +245,11 @@ In any mode, call `taffish_check_execution` without arguments. `disabled` means 
 3. `taffish_plan_invocation` with `kind: "app"` uses the returned `appRef`,
    `scope`, `interfaceSha256`, `entry`, scenario key as `scenario`, and a
    `values` object keyed by declared input IDs. Omit unspecified inputs.
+   For a `File` or `Directory`, supply a resource object such as
+   `{"class":"File","path":"example.nwk"}` or `{"class":"Directory","path":"example-dir"}`.
+   A bare string is invalid for these types. A class alone still needs a path mapping.
+   Replace example paths with actual inputs. Never send a help example's `resourceHint`
+   as a mapped resource. A path declared as `string` stays a string.
    The planner checks supported help-v1 bindings and both
    native and scenario conditions. It MUST NOT execute description code,
    infer flags from prose, or silently supply examples. A missing key and
@@ -273,6 +278,10 @@ In any mode, call `taffish_check_execution` without arguments. `disabled` means 
    For App plans, check the outer `status` and `executionEligible`. If `binding` is present,
    inspect `binding.diagnostics` and `binding.assessment.effects`. When binding is blocked,
    inspect `diagnostics` and any `assessment.effects` directly on the result.
+   Read the specific `field`, `message` and applicable `rule` before the generic
+   `not_ready`. Item indices start at zero. Check `restriction` on a bound preview.
+   The App plan's JSON text presents the outer decision first. Parse the full object
+   by key, without relying on key order or treating a short excerpt as complete.
    Missing information does not rule out side effects.
    Possible statuses include `descriptor_error`, `invalid`, `needs_input`,
    `needs_resource`, `unsupported` and `unknown`. A valid
@@ -285,12 +294,19 @@ Read `structuredContent` when available. `isError=false` can accompany
 For an explicit wrapper preview, `taffish_compile_app_invocation` takes
 `target` and raw `args` and needs a resolvable local Index entry and installed
 source. Use the same `scope` and exact installed version as for the usage summary.
+Pass the strings left after launcher processing. Omit the launcher and its
+consumed `--` or `--compile`. Keep the program, subcommand, any tool-level
+`--` and literal characters needed by the generated shell. See
+[Wrapper Calls](argument-passing.md#wrapper-calls) for a comparison with typed `values`.
 Success establishes that TAFFISH bound and compiled the declared main file.
 It leaves underlying option validity unknown, preserves any planning failure
 and confers no approval or evidence of execution. When the wrapper compiler
 returns a result, `compiled` reports compilation, `executed` is false and
 `app_option_validity` is `unknown`. Read `shell` on success or `error` on failure.
-An earlier lookup failure can return a tool error without these fields.
+On compilation success or failure, `structuredContent.args` is an array.
+In 0.13.2, omitting `args` or sending `[]` returns `[]` (previously `false`). Check the
+array length. `[""]` contains one argument. An earlier lookup failure can
+return a tool error without these fields.
 
 ## Reading App and project summaries
 
@@ -455,7 +471,12 @@ For tools that accept `containerBackend`, the effective forced backend priority 
 2. `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker` from the MCP server environment.
 3. no forced backend.
 
-The forced backend only applies to generic `<container:...>` tags in generated shell. Explicit `<docker:...>`, `<podman:...>`, and `<apptainer:...>` tags remain explicit.
+The forced backend applies to the current compilation wherever the tag lists
+`container`, including `<docker/container:...>`. If it is unavailable, compilation
+fails. Concrete-only tags such as `<docker/podman:...>` retain their declared
+order. Compiling a preview does not run the shell or set a backend for a
+future child compilation. See [backend selection](runtime-container-spec.md#backend-selection)
+for `taf run --backend` and automatic inline Flow steps.
 
 ## Smoke And Trust Metadata
 

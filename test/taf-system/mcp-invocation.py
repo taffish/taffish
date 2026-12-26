@@ -1,13 +1,17 @@
-"""Exercise MCP file and Flow previews in temporary workspaces, without a runner."""
+"""Exercise MCP App, file and Flow previews in temporary workspaces, without a runner."""
 
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
+sys.dont_write_bytecode = True
+interface = importlib.import_module("mcp-interface")
 MCP = Path(os.environ["TAFFISH_MCP_BIN"]).absolute()
 SOURCE = """ARGS
 <(--/-n)name>
@@ -46,6 +50,63 @@ def exchange(workspace, *calls, mode=None):
 def accepted(row):
     assert row["isError"] is False, row
     return row["structuredContent"]
+
+
+def app_plan(row, status, field=None):
+    data = accepted(row)
+    text = row["content"][0]["text"]
+    body = json.loads(text)
+    head = text[:512]
+    assert json.dumps(body, sort_keys=True) == json.dumps(data, sort_keys=True), head
+    assert list(body)[:2] == ["status", "executionEligible"], head
+    assert data["status"] == status and data["executionEligible"] is False, data
+    assert data["executed"] is False and "planId" not in data and "requestKey" not in data
+    # The first actionable reason must fit in a short preview, without clipping the JSON.
+    if field:
+        first = data["diagnostics"][0]
+        assert data["argv"] == [] and first["field"] == field and first["code"] == status, first
+        assert f'"field":"{field}"' in head, head
+        reason = first["message"]
+    else:
+        assert data["binding"]["status"] == "ready" and '"restriction":' in head, head
+        reason = data["restriction"]
+    assert reason and json.dumps(reason, ensure_ascii=False) in head, head
+    return data
+
+
+def check_app_plans():
+    catalog = interface.fixture.catalog
+    doc = json.loads(catalog.CWL.read_bytes())
+    doc["taffish:coverage"]["basis"] = "A synthetic counter with optional read-only inputs."
+    resources = {"source": "File", "folder": "Directory"}
+    for i, (field, kind) in enumerate(resources.items(), 3):
+        note = (f"Purpose: Count items.\nValue: One {kind}.\nIf omitted: Leave unset.\n"
+                f"Conditions: Read only.\nExample: {field}")
+        doc["inputs"].append(dict(id=field, type=kind + "?", label=kind, doc=note,
+                                  inputBinding=dict(prefix="--" + field, position=i)))
+        doc["taffish:form"]["scenarios"][0]["inputs"].append({"input": field})
+    f = interface.fixture.Installation("mcp-types", bundled=catalog.encode(doc))
+    f.install(interface.APP, interface.VERSION)
+    view, = interface.query(f, {"entry": "main", "scenario": "count"})
+    page = accepted(view)
+    args = {key: page[key] for key in ("appRef", "scope", "interfaceSha256", "entry")}
+    args.update(kind="app", scenario=page["scenario"]["key"])
+    bare = {field: "private-input/" + field for field in resources}
+    unmapped = {field: {"class": kind} for field, kind in resources.items()}
+    mapped = {field: dict(value, path=field) for field, value in unmapped.items()}
+    requests = [dict(args, values=values) for values in (bare, unmapped, mapped)]
+    bad, missing, good = interface.tool_calls(f, PLAN, *requests)
+    invalid = app_plan(bad, "invalid", "source")
+    assert "private-input" not in json.dumps(bad)
+    notes = {d["field"]: d["message"] for d in invalid["diagnostics"] if d["code"] == "invalid"}
+    for field, kind in resources.items():
+        message = notes[field]
+        assert "string" in message.lower(), message
+        example, _ = json.JSONDecoder().raw_decode(message, message.index("{"))
+        assert example["class"] == kind and isinstance(example["path"], str) and example["path"], message
+    app_plan(missing, "needs_resource", "source")
+    ready = app_plan(good, "preview_only")
+    assert ready["argv"] == [page["appRef"], "--count", "1", "--source", "source", "--folder", "folder"]
 
 
 def preview(row, kind, args):
@@ -236,3 +297,4 @@ def exercise(root):
 
 with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as temporary:
     exercise(Path(temporary).resolve())
+check_app_plans()

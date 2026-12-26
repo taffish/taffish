@@ -226,7 +226,7 @@ App 变更仍需维护者审查并另行发布。
 3. 使用 `taf publish --release --yes` 推送提交和标签，并创建 GitHub Release。
 4. 等待 app 仓库的 `build-image.yml` 完成，并确认 GHCR package 是 public。
 5. 手动触发或等待 `taffish-index` 的 `build-index.yml` 执行常规更新。按完整版本核对收录结果和 `[smoke]` 检查记录。
-6. 运行 `taf update` 和 `taf install <app> <version-id>` 并核对来源提交。再用带版本的命令运行最小示例，检查输出和退出状态。
+6. 运行 `taf update` 和 `taf install <app> <selector>` 并核对来源提交。再用带版本的命令运行最小示例，检查输出和退出状态。复用 `taf info` 精简 JSON 中的[选择串](../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 7. 同步 Gitee 镜像，另用测试 home 和 China profile 验证同一版本的安装。再按[镜像验证步骤](app-release-lifecycle.md#阶段十gitee-和中国镜像验证)核对一个使用参数库的版本。
 
 完整的 App 发布状态、人工检查点和失败恢复步骤见 [App 发布生命周期](app-release-lifecycle.md)。

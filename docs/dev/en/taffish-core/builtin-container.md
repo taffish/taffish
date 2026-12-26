@@ -86,7 +86,10 @@ Actual selection also considers:
 2. `:force-backend`
 3. Backend kinds requested in the tag
 
-If `:force-backend` is set and the tag allows `:container`, the forced backend is preferred. Otherwise selection follows availability and order.
+If `:force-backend` is set, a tag containing `:container` (even `<docker/container:...>`)
+requires that backend. Compilation fails if it is unavailable. Otherwise choose
+the first available candidate in order, expanding `container` in place.
+For automatic pull diagnostics and failure handling see [Image pulls](../../../standards/en/runtime-container-spec.md#image-pulls).
 
 ## Docker And Podman
 

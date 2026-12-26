@@ -50,7 +50,7 @@ For a saved draft use `taffish_summarize_file` with `path`. For pasted code use 
 
 ## Wrapper arguments and mounts
 
-Read the actual TAF at each hop. Preserve the user's exact launcher and filenames. For an authorized preview on a verified standard launcher put `--compile` **first**. Examples below illustrate a simple space only.
+Read the actual TAF at each hop. Preserve the user's exact launcher and filenames. For an authorized preview on a verified standard launcher put `--compile` **first**. Remove only the [separator consumed by the launcher](apps.md#move-a-wrapper-call).
 
 For unquoted `emit ::*ARGV*::`, the calling shell strips syntax quotes. TAFFISH joins the words with spaces as shell text for another parse.
 
@@ -59,9 +59,21 @@ For unquoted `emit ::*ARGV*::`, the calling shell strips syntax quotes. TAFFISH 
 | `taf-a --compile -i 'red fox'` | `emit -i red fox` | `["-i","red","fox"]` |
 | `taf-a --compile -i "'red fox'"` | `emit -i 'red fox'` | `["-i","red fox"]` |
 
+For the single-command `suite report` example, preserve one literal title through a second shell parse. Assume the interface declares a `title` string and its encoding. Other inputs omitted.
+
+| Where | Title example |
+| --- | --- |
+| `taffish_plan_invocation` typed `values` | `{"title":"A (B)"}` |
+| `taffish_compile_app_invocation` raw `args` | `["suite","report","--title","'A (B)'"]` |
+| POSIX shell preview | `taf-suite --compile suite report --title "'A (B)'"` |
+| Inline under `<taffish>` | `[[taf: taf-suite-v1.0-r1 suite report --title "'A (B)'" ]]` |
+
+The outer double quotes disappear. The single quotes reach the wrapper and protect the title in the generated command. Compare the program, argument count, adjacent options and exact values. Recheck apostrophes or extra layers separately. Plain argv needs no extra shell quoting.
+
 - For `<taf-app:…>`, inspect the first argument after trimming spaces and tabs. If nonempty and not starting with `-`, the entire joined command replaces the body.
 - With supplied tokens in unquoted `::(@:)step::`, each gets shell encoding. Keep `@step: 'red fox'`. Extra inner quotes become filename characters. Scalar `::input::` inserts raw text. Inspect its surrounding quotes.
-- Trace variables, substitutions, pipes, redirects, heredocs and stdin through each shell. Verify the generated command and argument boundaries. Never generalize this example to arbitrary text.
+- Trace variables, substitutions, pipes, redirects and stdin through each shell. A semicolon in `Rscript -e` can trigger a heredoc. An unquoted delimiter allows outer expansion even inside quotes in the body. Outer `sh -n` can pass while inner Bash fails. Check the actual inner text separately with `bash -n`. Prefer a reviewed script file to complex inline code.
+- After an authorized run, capture the target's own status before reading logs. A final `tail` can mask an earlier failure. Check for newly produced output in a fresh destination. An existing file alone proves nothing about this attempt.
 
 Ordinary CLI containers normally map home and the launch directory at the same paths. Check the actual backend, workdir and binds. A symlink to an external file or a `--key=/path` option adds no mount. Check the resolved target and the output parent's mapping and writability. An outer `>` writes stdout on the host. Isolated MCP runs use their own approved mappings. Never broaden access or move data without permission.
 

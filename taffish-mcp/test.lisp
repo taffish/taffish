@@ -313,7 +313,7 @@ Initial MCP project test release.
        (han.path:delete-directory-tree ,root :if-does-not-exist :ignore))))
 
 (han.test:deftest test-taffish-mcp-version-string-basic ()
-  (han.test:check-true (search "taffish-mcp 0.13.1" *taffish-mcp-version*)))
+  (han.test:check-true (search "taffish-mcp 0.13.2" *taffish-mcp-version*)))
 
 (han.test:deftest test-taffish-mcp-initialize-response ()
   (let* ((raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}")
@@ -398,7 +398,7 @@ Initial MCP project test release.
          (structured (%mcp-test-structured result)))
     (han.test:check-equal nil (han.json:get-json result "isError"))
     (han.test:check-true
-     (search "taffish-mcp 0.13.1"
+     (search "taffish-mcp 0.13.2"
              (han.json:get-json structured "taffish_mcp")))
     (han.test:check-true
      (> (length (han.json:get-json structured "features")) 0))
@@ -645,6 +645,9 @@ Initial MCP project test release.
         (han.test:check-true (search (first example) (han.json:get-json data "shell")))))))
 
 (han.test:deftest test-taffish-mcp-source-and-file-inline-boundaries ()
+  (let ((file (make-pathname :directory '(:absolute "资料 [1]") :name "main" :type "taf")))
+    (han.test:check-equal "/资料 [1]" (%compiler-load-dir file))
+    (han.test:check-equal (%compiler-work-dir) (%compiler-load-dir nil)))
   (let* ((root (%mcp-test-temp-root))
          (file (han.path:join-path root "main.taf"))
          (source (format nil "<taffish>~%[[taf: taf-child ::(@:)step:: ]]~%"))
@@ -1399,22 +1402,22 @@ Initial MCP project test release.
 
 (han.test:deftest test-taffish-mcp-compile-app-invocation-reports-invalid ()
   (with-mcp-installed-app (root user-home system-home)
-    (let* ((result (call-tool
-                    "taffish_compile_app_invocation"
-                    (%json-object
-                     (cons "target" "taf-mcp-demo-v0.1.0-r1")
-                     (cons "args" (han.json:json-array))
-                     (cons "userHome" (han.path:->namestring user-home))
-                     (cons "systemHome" (han.path:->namestring system-home)))))
-           (structured (%mcp-test-structured result)))
-      (han.test:check-equal nil (han.json:get-json result "isError"))
-      (han.test:check-equal nil (han.json:get-json structured "ok"))
-      (han.test:check-equal nil (han.json:get-json structured "compiled" :missing))
-      (han.test:check-true (search "failed" (%mcp-test-reply-text result)))
-      (han.test:check-true (search "input" (%mcp-test-reply-text result)))
-      (han.test:check-true
-       (han.json:json-object-p
-        (han.json:get-json structured "error"))))))
+    (let ((request (%json-object
+                    (cons "target" "taf-mcp-demo-v0.1.0-r1")
+                    (cons "userHome" (han.path:->namestring user-home))
+                    (cons "systemHome" (han.path:->namestring system-home)))))
+      (dolist (args '(nil #() #("")))
+        (when args (han.json:set-json request "args" args))
+        (let* ((result (call-tool "taffish_compile_app_invocation" request))
+               (structured (%mcp-test-structured result)))
+          (han.test:check-equal nil (han.json:get-json result "isError"))
+          (han.test:check-equal nil (han.json:get-json structured "ok" :missing))
+          (han.test:check-equal nil (han.json:get-json structured "compiled" :missing))
+          (han.test:check-equal (%compact-json (or args #()))
+                                (%compact-json (han.json:get-json structured "args")))
+          (han.test:check-true (search "failed" (%mcp-test-reply-text result)))
+          (han.test:check-true (search "input" (%mcp-test-reply-text result)))
+          (han.test:check-true (han.json:json-object-p (han.json:get-json structured "error"))))))))
 
 (han.test:deftest test-taffish-mcp-inspect-project ()
   (with-mcp-project (root project-dir nested-dir)

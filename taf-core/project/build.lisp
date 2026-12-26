@@ -18,10 +18,11 @@
     (%project-format-character-string "~A-v~A-r~A" command-name version release)))
 
 (defun %write-string-to-file/supersede (filespec string)
-  (with-open-file (out filespec :direction :output
-                                :if-exists :supersede
-                                :if-does-not-exist :create)
-    (format out "~A" string)))
+  ;; Only used for fresh run scripts and staged wrappers.
+  (han.host:with-open-utf8-file (out filespec :direction :output
+                                             :if-exists :supersede
+                                             :if-does-not-exist :create)
+    (write-string string out)))
 
 (defun %copy-file/supersede (source target)
   (ensure-directories-exist target)
@@ -593,11 +594,37 @@ exit \"$taf_exit\"
 (defun %build-lines-string (lines)
   (%project-format-character-string "~{~A~%~}" lines))
 
-(defun %build-rewrite-dependencies-section (toml-path dependencies)
-  (let* ((current (han.os:load-string toml-path))
-         (lines (%build-remove-toml-section
-                 (han.os:load-lines toml-path)
-                 "dependencies")))
+(defun %build-write-dependencies (path original text)
+  ;; Stage beside the resolved file so a symlink to the manifest survives.
+  ;; Replacing one of several hard links would silently fork the project.
+  (let* ((stage (make-pathname :defaults path :name (format nil ".taf-~A" (%build-unique-token))
+                               :type "tmp"))
+         (created nil))
+    (unless (and (eq :regular (getf original :type))
+                 (= 1 (getf original :nlink))
+                 (eql 0 (nth-value 2
+                          (han.os:run-program
+                           (list "/bin/sh" "-c" "test -w \"$1\"" "taf-build"
+                                 (han.host:native-namestring path))
+                           :output nil :error-output nil :ignore-error-status t))))
+      (%project-error "build-dependency-file" :path path))
+    (unwind-protect
+         (progn
+           (han.host:with-open-utf8-file (out stage :direction :output :if-exists :error)
+             (setf created t)
+             (han.host:set-file-permissions stage (getf original :mode))
+             (%build-transaction-checkpoint :writing-dependencies)
+             (write-string text out))
+           (%build-transaction-checkpoint :dependencies-staged)
+           (unless (equal original (han.host:file-info path))
+             (%project-error "build-dependency-changed" :path path))
+           (han.host:atomic-replace-file (han.host:native-namestring stage)
+                                         (han.host:native-namestring path))
+           (setf created nil))
+      (when created (ignore-errors (delete-file stage))))))
+
+(defun %build-rewrite-dependencies-section (toml-path original dependencies)
+  (let ((lines (%build-remove-toml-section (han.os:load-lines toml-path) "dependencies")))
     (when dependencies
       (when (and lines
                  (not (%blank-string-p (car (last lines)))))
@@ -605,13 +632,12 @@ exit \"$taf_exit\"
       (setf lines
             (append lines
                     (%build-dependencies-section-lines dependencies))))
-    (let ((updated (%build-lines-string lines)))
-      (unless (string= current updated)
-        (%write-string-to-file/supersede toml-path updated)))))
+    (%build-write-dependencies toml-path original (%build-lines-string lines))))
 
 (defun %build-sync-flow-dependencies (project)
   (when (eql (getf project :kind) :flow)
-    (let* ((toml-path (getf project :toml-file))
+    (let* ((toml-path (truename (getf project :toml-file)))
+           (original (han.host:file-info toml-path))
            (queries (%flow-dependency-queries project :error-prefix "[build]"))
            (existing (%dependency-alist-from-toml-file
                       toml-path
@@ -620,7 +646,11 @@ exit \"$taf_exit\"
                           queries
                           existing
                           :error-prefix "[build]")))
-      (%build-rewrite-dependencies-section toml-path dependencies)
+      ;; Compare declared pairs, not regenerated text. Preserve user comments,
+      ;; ordering and line endings on builds that need no dependency changes.
+      (when (set-exclusive-or existing (%dependency-alist-from-plists dependencies)
+                              :test #'equal)
+        (%build-rewrite-dependencies-section toml-path original dependencies))
       dependencies)))
 
 (defun %build-command-wrapper (project &key user-home system-home (verbose t))

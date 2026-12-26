@@ -162,6 +162,32 @@ def command_text():
     example = compile_source(source, ["printf", "'<%s>\\n'", "'sample A.fa'"])
     assert invoke(["sh"], input=example).stdout == b"<sample A.fa>\n"
 
+    # Record the selected program as well as its argv through a real launcher.
+    for name in ("suite", "report"):
+        write(BIN / name, '#!/bin/sh\nexec arg-dump "${0##*/}" "$@"\n', executable=True)
+    taf = ENV["TAF_BIN"]
+    invoke([taf, "new", "suite", "--tool"])
+    project = ROOT / "suite"
+    write(project / "src/main.taf", "<taf-app:shell>\nsuite ::*ARGV*::\n")
+    invoke([taf, "build"], cwd=project)
+    ENV["PATH"] = str(project / "target") + os.pathsep + ENV["PATH"]
+    wrapper = "taf-suite-v0.1.0-r1"
+    assert wrapper.encode() in invoke([wrapper, "--version"]).stdout
+    check_args(f"{wrapper} -- --version".encode(), ["suite", "--version"])
+
+    command = """suite report --title "'A (B)'" -- x"""
+    expected = ["suite", "report", "--title", "A (B)", "--", "x"]
+    for prefix in ("", "-- "):
+        check_args(f"{wrapper} {prefix}report".encode(), ["report"])
+        check_args(f"{wrapper} {prefix}{command}".encode(), expected)
+
+    # Only direct execution consumes a leading --. Copying it after --compile
+    # or into an inline call selects the default body and passes that -- along.
+    for args, received in [(command, expected), ("-- " + command, ["suite", "--", *expected])]:
+        preview = invoke(["sh", "-c", f"{wrapper} --compile {args}"]).stdout
+        check_args(preview, received)
+        check_args(compile_source(f"<taffish>\n[[taf: {wrapper} {args} ]]\n"), received)
+
 
 def adapter(name, source):
     path = write(ROOT / (name + ".taf"), source)
@@ -511,6 +537,24 @@ echo ::(--/-i)input='[[taf: taf-default-fake]]'::
     invoke([taf, "build"], cwd=parent)
     toml = (parent / "taffish.toml").read_text()
     assert "taf-fake" not in toml and "taf-default-fake" not in toml, toml
+
+    # A relocated wrapper reads the snapshot, while project commands read src.
+    write(parent / "src/main.taf", '<shell>\ncat "::*LOADDIR*::/marker"\n')
+    write(parent / "src/marker", "snapshot")
+    invoke([taf, "build"], cwd=parent)
+    moved = parent.rename(ROOT / "sample [1] 空").resolve()
+    write(moved / "src/marker", "live")
+    wrapper = moved / "target" / wrapper.name
+    for cmd, cwd, expected in (
+        ([TAFFISH, "main.taf"], moved / "src", b"live"),
+        ([TAFFISH, moved / "src/main.taf"], ROOT, b"live"),
+        ([taf, "compile"], moved, b"live"),
+        ([wrapper, "--compile"], ROOT, b"snapshot"),
+    ):
+        shell = invoke(cmd, cwd=cwd, input=b"").stdout
+        assert invoke(["sh"], input=shell).stdout == expected, (cmd, shell)
+    assert invoke([taf, "run"], cwd=moved).stdout == b"live"
+    assert invoke([wrapper], input=b"").stdout == b"snapshot"
 
 
 CASES = {

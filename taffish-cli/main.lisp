@@ -18,7 +18,7 @@
   (if (and load-path (or (stringp load-path)
                          (pathnamep load-path)))
       (%strip-trailing-slash
-       (han.path:->namestring
+       (han.host:native-namestring
         (han.path:absolute-pathname
          (han.path:parent-directory-pathname load-path))))
       (error "LOAD-FILE expect PATH or STRING, but got: [~S] ~S"
@@ -35,9 +35,6 @@
 (defun %first-line (lines)
   (and (listp lines)
        (car lines)))
-
-(defun %existing-regular-file-p (path)
-  (not (null (ignore-errors (han.path:file-exists-p path)))))
 
 (defun %try-get-cpus-by-command (command)
   (multiple-value-bind (out err exit-code)
@@ -117,22 +114,30 @@
 
 (defun %make-core-context (cmd input-source argv)
   (let* ((user (han.os:current-user))
+         ;; Standard Flow launchers compile a file, never the caller's stdin.
+         (flow-backend (and (eq :file (car input-source))
+                            (%normalize-container-backend
+                             (han.host:getenv "TAFFISH_INTERNAL_FLOW_BACKEND"))))
          (home (or (let ((name (han.os:home-directory)))
                      (and name (han.host:native-namestring (pathname name))))
                    (han.host:getenv "HOME")
                    (%fallback-homedir user))))
-    (list (cons :user    user)
-          (cons :homedir (and home (%strip-trailing-slash home)))
-          (cons :workdir (%strip-trailing-slash (han.os:current-directory)))
-          (cons :loaddir (case (car input-source)
-                           (:file  (%get-loaddir (cdr input-source)))
-                           (:stdin nil)))
-          (cons :argv argv)
-          (cons :cmd  cmd)
-          (cons :cpus (%get-cpus))
-          (cons :container
-                (%make-container-config
-                 (han.host:getenv "TAFFISH_CONTAINER_BACKEND"))))))
+    (list* (cons :user    user)
+           (cons :homedir (and home (%strip-trailing-slash home)))
+           (cons :workdir (%strip-trailing-slash
+                           (han.host:native-namestring
+                            (han.host:working-directory-pathname))))
+           (cons :loaddir (case (car input-source)
+                            (:file  (%get-loaddir (cdr input-source)))
+                            (:stdin nil)))
+           (cons :argv argv)
+           (cons :cmd  cmd)
+           (cons :cpus (%get-cpus))
+           (cons :container
+                 (%make-container-config
+                  (or flow-backend (han.host:getenv "TAFFISH_CONTAINER_BACKEND"))))
+           (when flow-backend
+             (list (cons :flow-backend flow-backend))))))
 
 ;; -> (values <input-source: (:stdin)/(:file . <file>)>
 ;;            <core-args>
@@ -140,7 +145,8 @@
 (defun %parse-raw-args (raw-argv)
   (if raw-argv
       (let ((cmd (car raw-argv))
-            (first (car (cdr raw-argv))))
+            (first (car (cdr raw-argv)))
+            (file nil))
         (cond
           ;; taffish
           ((null first)
@@ -163,8 +169,8 @@
                  (core-args (cddr raw-argv)))
              (values input-source core-args
                      (%make-core-context cmd input-source core-args))))
-          ((%existing-regular-file-p first)
-           (let* ((load-path (han.path:->namestring (han.path:file-exists-p first)))
+          ((setf file (ignore-errors (taf.core::%probe-taf-source-file first)))
+           (let* ((load-path (han.path:->namestring file))
                   (input-source (cons :file load-path))
                   (core-args (cddr raw-argv)))
              (values input-source core-args

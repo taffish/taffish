@@ -72,7 +72,7 @@ History events may contain:
 | `command` | string | Command or artifact name. |
 | `args` | array | Argument list. |
 | `cwd` | string | Current working directory. |
-| `backend` | string/null | Runtime backend. |
+| `backend` | string/null | For `taf run`, the explicitly requested backend. May be absent when the environment selects it. No per-step backend choices are recorded. |
 | `exit_code` | number/null | Exit code. |
 | `taf_version` | string/null | TAFFISH version information. |
 

@@ -85,9 +85,11 @@ outdated 仍是只读诊断计划。旧的 unverified 安装可与新安装版�
 用 `taf doctor index --user` 检查本地索引，用
 `taf doctor hub APP --user --verbose` 检查安装文件；系统安装使用 `--system`。
 报告包含目标、作用域、稳定问题代码、路径、影响和处理建议。先备份有意修改，
-再用精确版本的 `install APP VERSION-ID --repair --dry-run` 审阅重建计划。
+再用精确版本的 `taf install APP SELECTOR --repair --dry-run` 审阅重建计划。
 权限或未知格式问题仍需先核对
 所有权/兼容性，不能一律 chmod 或重装。私有安装应对照原本地来源排查，不能用公共索引覆盖。
+
+复用 `taf info` 精简 JSON 中的[选择串](../../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 
 验证不执行已安装 wrapper、不获取镜像，也不生成历史 manifest。
 摘要一致只证明本地一致性，不证明官方身份、上游安全或运行时可用性。
@@ -160,7 +162,7 @@ entries，方便自动化检查完整决策集合。
 
 ## 单独更新已安装版本的说明
 
-`taf outdated --json` 的 `items` 列出软件，`interfaces` 逐个安装版本比较资料。查看 `active`、`recommended`、`cached` 和 `requires_fetch`。即使软件已是最新版，也可能有新说明。用 `taf which APP VERSION-ID --json` 查看本地凭据，用 `taf info APP VERSION-ID --json` 查看 Index 记录。
+`taf outdated --json` 的 `items` 列出软件，`interfaces` 逐个安装版本比较资料。查看 `active`、`recommended`、`cached` 和 `requires_fetch`。即使软件已是最新版，也可能有新说明。用 `taf which APP SELECTOR --json` 查看本地凭据，用 `taf info APP SELECTOR --json` 查看 Index 记录。
 
 预演 `taf install --all` 和软件升级时，`items[].interface` 描述目标发行版。选用 Catalog 时，`needs_fetch_p` 表示是否还需获取 ZIP。`interfaces` 中已知的来源或清单拒绝会显示 `invalid`、具体原因和 `requires_fetch=false`。本地启用的资料另行列出。
 

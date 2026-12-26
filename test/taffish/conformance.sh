@@ -525,6 +525,12 @@ run_taffish_conformance() {
   run_case "taffish/container-env-run-args-compile" _taffish_case_container_env_run_args_compile
   run_case "taffish/container-structured-generic-backend-selection" _taffish_case_structured_generic_backend_selection
   run_case "taffish/container-invalid-structured-args-error" _taffish_case_invalid_structured_container_args_error
+  for backend in docker podman apptainer; do
+    for scenario in streams pull-failure paths; do
+      run_case "taffish/container-runtime-$backend-$scenario" \
+        python3 "$TAFFISH_TEST_REPO_ROOT/test/taffish/container-runtime.py" "$backend" "$scenario"
+    done
+  done
   run_case "taffish/syntax-errors" _taffish_case_syntax_errors
   run_case "taffish/concurrent-compile-isolated" \
     _taffish_case_concurrent_compile_isolated

@@ -379,9 +379,12 @@ declare `taf-demo-v1 = "2-r1"`, both commands report the ambiguity and leave
 
 When building a Flow command, `taf build` synchronizes `[[taf:...]]` references
 with `[dependencies]` in the project's `taffish.toml` before checking the build
-cache. This can rewrite the section, removing stale entries and comments even
-when the wrapper is up to date. If `taf check` reports an undeclared dependency,
-review the references, build the command and check again.
+cache. In 0.13.2, matching command/version pairs leave the file untouched.
+If the pairs change, the build regenerates the section, which can remove
+stale entries and comments within it. It writes a UTF-8 file beside the
+original, preserves permission bits and replaces the original atomically.
+If `taf check` reports an undeclared dependency, review the references,
+build the command and check again.
 
 ## Build Artifacts
 

@@ -13,7 +13,7 @@
 
 **核对本机记录。** 经授权，助手可以通过已有的 MCP 连接或[本机 CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations) 查询。获准使用 Shell 时，也可以通过 [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) 启动 `taffish-mcp`，经 stdio 通信，无需注册。脚本不接收命令行参数，原样转发消息。
 
-**逐条核对连接。** Skill 启动脚本从自身环境读取 `TAFFISH_MCP_MODE`。客户端另行注册的服务可能使用其他模式。0.13.1 默认使用 `classic`，允许管理写入，关闭执行功能。助手可以在这条连接上只做查询。修改前须获得授权，不得擅自切换模式或代用户批准计划。
+**逐条核对连接。** Skill 启动脚本从自身环境读取 `TAFFISH_MCP_MODE`。客户端另行注册的服务可能使用其他模式。默认使用 `classic`，允许管理写入，关闭执行功能。助手可以在这条连接上只做查询。修改前须获得授权，不得擅自切换模式或代用户批准计划。
 
 通过 `taffish_get_version` 和 `tools/list` [核对服务](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection)。可复用客户端在当前连接上取得的结果，重连或回退版本后需重新核对。如果要求**连接本身为只读模式**，需确认 `mode=readonly`、`execution_enabled=false`，且工具列表与该模式相符。0.12.0 等旧服务可能不报告模式，仍列出管理工具。无法确认所需模式时，请停用该连接。
 
@@ -97,7 +97,12 @@
    | 查询选项、默认值和限制 | 调用 `taffish_get_app_interface`，传入 `target`，核对 `scope` 和含 `-rN` 的完整版本。后续查询保留 `target`，从返回值中选 `entry` ID，再选 `scenario` 键或 `parameter` ID。 |
    | 检查参数组合 | 调用 `taffish_plan_invocation`，传入 `kind=app`、`appRef`、`scope`、`interfaceSha256`、`entry`、`scenario` 和以输入 ID 为键的 `values`。保留 `0`、`false` 等值的 JSON 类型，省略用户未提供的参数。 |
    | 缺少 interface 时查封装帮助 | 给 `taffish_summarize_app_usage` 传入 `target`。需要匹配的本地 Index 条目。说明证据缺口，不能编造 ID、摘要或选项。 |
-   | 已有确切参数，只想预览封装展开结果 | 调用 `taffish_compile_app_invocation`，传入 `target` 和原始字符串数组 `args`。需要能在本地 Index 解析目标，并有已安装的源码。编译只检查 TAF 绑定，底层工具是否接受这些选项仍未知。 |
+   | 已有确切参数，只想预览封装展开结果 | 调用 `taffish_compile_app_invocation`，传入 `target`，将[启动器处理后剩下的字符串](../../../standards/zh-CN/argument-passing.md#包装器调用)作为数组 `args`。需要能在本地 Index 解析目标，并有已安装的源码。编译只检查 TAF 绑定，底层工具是否接受这些选项仍未知。 |
+
+   `File` 输入报 `invalid` 时，传入 `{"class":"File","path":"example.nwk"}` 这样的对象。
+   `Directory` 使用 `{"class":"Directory","path":"example-dir"}`。换成实际路径后重新核对
+   报错字段和适用规则。绑定就绪时仍可能是 `status=preview_only`，先看 `restriction`
+   和 `executionEligible`，再判断能否申请执行。
 
    后续查询、翻页和 App 规划都传回 `interfaceSha256`，支持时一并传回同一次本地
    `taffish_get_app_interface` 查询返回的 `provenanceSha256`。第二项可选摘要固定来源和审核依据。
@@ -141,14 +146,14 @@ cat 'demo reads.txt' > summary.txt
 
 先核对已安装的完整版本 ID（含 `-rN`）和范围。若查询返回 `inspection-failed`，检查访问权限后重试。经授权在原安装范围内刷新索引。安装健康时，预演索引推荐的资料更新。仅在 App 本体也需要修复时预演修复。
 
-下表的 `VERSION-ID` 按[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)填写。若 App 精简信息中的 `version_id` 与已安装版本一致，可直接使用其 `selector`。例如，选择 `v0.1.0-r1` 时填写 `vv0.1.0-r1`，选择 `-2.4-r12` 时填写 `v-2.4-r12`。批准变更前先核对预览中的版本 ID。
+下表的 `SELECTOR` 按[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)填写。若 App 精简信息中的 `version_id` 与已安装版本一致，可直接使用其 `selector`。例如，选择 `v0.1.0-r1` 时填写 `vv0.1.0-r1`，选择 `-2.4-r12` 时填写 `v-2.4-r12`。更新描述时也可将 `APP SELECTOR` 换成精确的启动器名（如 `taf-demo-vv0.1.0-r1`）。批准变更前先核对预览中的 `version_id`。
 
 | 安装范围 | 刷新索引 | 预演资料更新 | 预演修复 |
 | --- | --- | --- | --- |
-| 用户级 | `taf update` | `taf upgrade --interfaces APP VERSION-ID` | `taf install APP VERSION-ID --repair --dry-run` |
-| 系统级 | `taf update --system` | `taf upgrade --interfaces APP VERSION-ID --system` | `taf install --system APP VERSION-ID --repair --dry-run` |
+| 用户级 | `taf update` | `taf upgrade --interfaces APP SELECTOR --dry-run --json` | `taf install APP SELECTOR --repair --dry-run` |
+| 系统级 | `taf update --system` | `taf upgrade --interfaces APP SELECTOR --system --dry-run --json` | `taf install --system APP SELECTOR --repair --dry-run` |
 
-确认并获准后，更新资料时加 `--yes`，修复时去掉 `--dry-run`。两种操作都可能按需获取该版本的单件 ZIP。
+确认并获准后，更新资料时将 `--dry-run` 换成 `--yes`，修复时去掉 `--dry-run`。两种操作都可能按需获取该版本的单件 ZIP。
 
 `classic` 模式的 `taffish_update_index` 默认只更新索引。传入 `syncInterfaceCatalog: true` 可同时缓存 v2 小清单。单独检查 `interface_catalog.status`。单独更新说明、修复和发布仍由 CLI 负责。
 

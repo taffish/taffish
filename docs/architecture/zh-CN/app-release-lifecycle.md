@@ -244,12 +244,15 @@ taf publish --release --yes
 发布过程是有序的 inspect/ensure 状态机：
 
 1. 核对项目身份、就绪的 interface、许可证和请求发布的 Release 说明，预检查 Git 会收录的项目身份文件与描述文件。
-2. 查询远端仓库和已有发布身份，按需在本地构建 wrapper。
+2. 预检远端仓库。通过后先保存发布意图，再按需在本地构建 wrapper。
 3. 复用匹配的本地提交，或暂存源码并创建提交。从该提交读取 `taffish.toml` 和 `docs/interface.cwl`，复核两者身份及描述的就绪状态。
 4. 按请求设置仓库与保护策略，推送已验证的提交，核对本地与远端标签，按所选渠道创建可选的 GitHub Release。
-5. 在本地发布日志记录进度，便于重试时按实际状态继续。
 
-任一阶段中断后，恢复网络并重新运行完全相同的命令。TAFFISH 会重新检查 Git/GitHub，
+从 0.13.2 起，首次仓库预检失败不会新建事务。请先核实访问权限。
+若确认仓库不存在且此前没有事务记录，可补上 `--create-repo` 重新预演。
+
+续跑[已有事务](../../dev/zh-CN/taf-core/project-publish.md#publish-journal)时，即使记录来自旧版，
+也须沿用原选项。TAFFISH 会重新检查 Git/GitHub，
 只继续缺失阶段。已经匹配的完整发布会成为成功 no-op；commit、tag、repository policy
 或 Release 身份冲突时会停止，不 force、不覆盖。
 
@@ -387,7 +390,7 @@ taf which --json taf-my-tool-v0.1.0-r1
 **单独验证参数描述。** 索引更新成功时，参数库清单仍可能下载失败。App 安装成功也不能证明描述已启用。
 
 1. 选择索引中 `interface.source = "catalog"` 的完整版本。若上例不符合条件，在另一个空白测试 home 中换用符合条件的版本重复上述步骤。检查 `taf update` 是否报告清单错误。
-2. 在 `taf which APP VERSION-ID --json` 输出中确认 `interface.status` 为 `ready`、`interface.source` 为 `catalog`。将 `interface.sha256` 与索引中该版本的 `interface.members["interface.cwl"].sha256` 比对。
+2. 在 `taf which APP SELECTOR --json` 输出中确认 `interface.status` 为 `ready`、`interface.source` 为 `catalog`。将 `interface.sha256` 与索引中该版本的 `interface.members["interface.cwl"].sha256` 比对。复用 `taf info` 精简 JSON 中的[选择串](../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 3. 在 `install_root` 下按 `interfaces/current.json` 找到[当前启用的一代](../../standards/zh-CN/install-metadata-spec.md#可选参数资料)。核对其 `provenance.json` 中的 `catalog.site` 为 `gitee`，`catalog.commit` 与索引的 `interface_source.commit` 相同。
 
 容器镜像是另一条链路。中国 mirror profile 不会自动把 GHCR 改写成其他 registry。需要中国用户运行容器化 app 时，仍应确认运行机器能拉取对应 OCI image。
@@ -487,9 +490,9 @@ hubctl check --no-write
 - [ ] `taffish-index` workflow 成功。
 - [ ] `index/index.json` 中存在该 package/version。
 - [ ] 核对 Pages 部署和 `/build-receipt.json`，确认 `taffish.github.io` 已展示该版本。
-- [ ] `taf update` 后，`taf search <app>` 能找到包，`taf info <app> <version-id>` 能查到本次发布版本。
-- [ ] `taf install --dry-run <app> <version-id>` 预览的目标正确。
-- [ ] `taf install <app> <version-id>` 成功，`taf which --json <app> <version-id>` 显示预期的启动器和来源提交。
+- [ ] `taf update` 后，`taf search <app>` 能找到包，`taf info <app> <selector>` 能查到本次发布版本。
+- [ ] `taf install --dry-run <app> <selector>` 预览的目标正确。
+- [ ] `taf install <app> <selector>` 成功，`taf which --json <app> <selector>` 显示预期的启动器和来源提交。
 - [ ] 用带版本的命令运行代表性输入，输出和退出状态符合预期。
 - [ ] Gitee mirror 同步完成。
 - [ ] China profile 下 `taf update` 和 `taf install` 可用。

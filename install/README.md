@@ -56,7 +56,7 @@ Copy all parts for one release into an empty directory with the parts manifest, 
 
 ```sh
 export LC_ALL=C
-archive=taffish-0.13.1-darwin-arm64.tar.xz
+archive=taffish-0.13.2-darwin-arm64.tar.xz
 shasum -a 256 -c "$archive.parts" &&
 cat "$archive".part-?? > "$archive" &&
 sh install-taffish.sh --local --verify gpg
@@ -104,10 +104,10 @@ against the package's `target/SHA256SUMS` before installation. `--verify gpg`
 requires both manifests to have a valid signature from the pinned release key.
 `--checksum-*` and `--signature-*` override the inner program verification
 materials. For the outer manifest, its signature and the public key, see
-`target/packages-0.13.1/` in the 0.13.1 release checkout. Maintainers can follow the
+`target/packages-0.13.2/` in the 0.13.2 release checkout. Maintainers can follow the
 [source build guide](../docs/dev/en/build-from-source.md).
 
-The 0.13.1 platform archives have the following layout. Each contains the runtime notice for its own platform.
+The 0.13.2 platform archives have the following layout. Each contains the runtime notice for its own platform.
 
 ```text
 target/
@@ -221,7 +221,7 @@ for online Index updates and on-demand Catalog downloads. In default `auto` mode
 `gpgv` are optional and enable signed-manifest verification. Both are required
 for strict `--verify gpg`.
 
-The 0.13.1 build includes Han Lisp 0.5.1 in all three commands. The Apple Silicon build uses
+The 0.13.2 build includes Han Lisp 0.5.1 in all three commands. The Apple Silicon build uses
 SBCL 2.4.9 with core compression disabled and links only to macOS system libraries;
 it does not require Homebrew or `zstd`. The Linux build
 uses LispWorks. Neither platform requires users to install a Lisp implementation.
@@ -343,7 +343,7 @@ Clients choose which locations to scan. A system installation leaves personal di
 
 **After installation.** If your AI client is already open and scans that location, refresh its Skill list or restart the client. Check which path it loads, especially if both names or both scopes appear. The link count alone cannot confirm discovery, loading or a successful MCP query.
 
-The installer leaves native MCP settings unchanged. After upgrading, reconnect each server and call `taffish_get_version` with `includeIdentity=true`. For a system installation, also set `scope=system`. Compare `identity.disk_sha256` with `identity.receipt_mcp_sha256`. The separate `receipt_sha256` hashes the receipt file. The [two-connection setup](../docs/dev/en/taffish-mcp/usage.md#prepare-and-run-in-one-conversation) is optional. Check `taffish_check_execution` before planning a run. A missing runner or image does not require reinstalling TAFFISH. With shell permission, the Skill can start `taffish-mcp` as the calling user, even on a system installation. It inherits `TAFFISH_MCP_MODE` from the launch environment. The 0.13.1 default, `classic`, permits management writes and disables execution. Check [the actual server mode](../docs/dev/en/taffish-mcp/usage.md) separately for the Skill and any registered client. Get permission before making changes.
+The installer leaves native MCP settings unchanged. After upgrading, reconnect each server and call `taffish_get_version` with `includeIdentity=true`. For a system installation, also set `scope=system`. Compare `identity.disk_sha256` with `identity.receipt_mcp_sha256`. The separate `receipt_sha256` hashes the receipt file. The [two-connection setup](../docs/dev/en/taffish-mcp/usage.md#prepare-and-run-in-one-conversation) is optional. Check `taffish_check_execution` before planning a run. A missing runner or image does not require reinstalling TAFFISH. With shell permission, the Skill can start `taffish-mcp` as the calling user, even on a system installation. It inherits `TAFFISH_MCP_MODE` from the launch environment. The 0.13.2 default, `classic`, permits management writes and disables execution. Check [the actual server mode](../docs/dev/en/taffish-mcp/usage.md) separately for the Skill and any registered client. Get permission before making changes.
 
 | Option | Effect on this installation |
 | --- | --- |
@@ -389,16 +389,16 @@ China/Gitee install:
 (f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh && sh "$f" --user)
 ```
 
-To pin both the installer and the package, use the script from the same release tag as the package. These examples work once the selected provider has the `v0.13.1` tag and its platform packages.
+To pin both the installer and the package, use the script from the same release tag as the package. These examples work once the selected provider has the `v0.13.2` tag and its platform packages.
 
 ```sh
-(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/v0.13.1/install/install-taffish.sh && sh "$f" --version 0.13.1 --user)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/v0.13.2/install/install-taffish.sh && sh "$f" --version 0.13.2 --user)
 ```
 
 The corresponding pinned Gitee command uses the same tag.
 
 ```sh
-(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/v0.13.1/install/install-taffish.gitee.sh && sh "$f" --version 0.13.1 --user)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/v0.13.2/install/install-taffish.gitee.sh && sh "$f" --version 0.13.2 --user)
 ```
 
 For an offline 0.11.0 install, use the original source tarball and installer from the same tag. On macOS, if Gitee requests a login for the large individual 0.11.0 binaries, use its tag archive. [0.11.0 offline instructions](https://github.com/taffish/taffish/blob/v0.11.0/README.md#local-or-offline-install)
@@ -600,7 +600,7 @@ Confirm the receipt's `scope` (`user` or `system`) before comparing the three fi
 
 After editing the installer, follow the **Check installer scripts** step in the [CI workflow](../.github/workflows/ci.yml). Run `install/generate-installers.sh --check`, then `sh -n` and `shellcheck -s sh` on the generator, template and both generated installers. Run `bash -n` on both generated installers as well.
 
-With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux, read the [runtime terms](#runtime-licenses) first. Run the script only if you agree and are authorized to accept them. For 0.13.1 it tests the default acceptance method in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
+With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux, read the [runtime terms](#runtime-licenses) first. Run the script only if you agree and are authorized to accept them. For 0.13.2 it tests the default acceptance method in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
 
 ```sh
 scratch=$(mktemp -d) &&
@@ -660,21 +660,33 @@ Before release, also run the full delivered-binary suite without a filter.
 
 ## Upgrade and removal
 
-**Upgrading from 0.13.0 to 0.13.1.** Use the [0.13.1 installer](#install-from-raw-installer) so the bundled Skill can update with the commands. It preserves existing settings by default and sets up [PATH](#path) as needed for standard personal installs. Add `--no-modify-path` if you manage your own shell startup files.
+**Upgrading from 0.13.1 to 0.13.2.** On Linux, back up Flow manifests
+containing non-ASCII text before using the older `taf build`. If it already
+truncated a `taffish.toml`, restore a known good copy.
+
+Upgrade all three core commands together.
+Standard App launchers compile at invocation time. Check that `TAFFISH`, if set,
+or `taffish` on `PATH` selects the new compiler. You can keep those launchers.
+Regenerate previously exported shell scripts from their TAF sources to pick up
+the [image pull changes](../docs/standards/en/runtime-container-spec.md#image-pulls).
+Review [Flow backend selection](../docs/standards/en/runtime-container-spec.md#backend-selection)
+if you pass `-b` or `--backend` to `taf run`.
+
+**Upgrading from 0.13.0 to 0.13.1.** If you specifically need 0.13.1, [pin the installer and package](#install-from-raw-installer) to that version so the bundled Skill updates with the commands. It preserves existing settings by default and sets up [PATH](#path) as needed for standard personal installs. Add `--no-modify-path` if you manage your own shell startup files.
 
 **Pause history writes before upgrading or rolling back.** Stop all processes and background jobs that write to the same history file, even across different TAFFISH homes.
 
 - `taf history --path` shows the default file, `logs/history.jsonl` under the user TAFFISH home. Check each app wrapper’s environment separately. If `TAF_HISTORY_FILE` is nonempty, the wrapper writes to that path while `taf history` continues to use the default file.
 - For each file, check the full path and the adjacent lock file formed by appending `.lock` (for example, `history.jsonl.lock`). Han Lisp 0.5.0 fixes how SBCL handles literal filenames when appending and locking. If any directory or filename contains brackets or backslashes, look for extra copies with escaped names. Keep and back up both copies and confirm which paths to use before restarting writers. Do not delete locks or merge directories to clear a timeout. [History files](../docs/standards/en/history-spec.md#file-location) · [Migration notes](../vendor/han/docs/upgrade-0.5.md)
 
-**Check personal app launchers when upgrading from 0.12.0.** If `bin` under the user TAFFISH home is a symlink to a directory outside that home, migrate the launchers before managing apps with 0.13.1. Create a dedicated directory inside the same home, outside managed data directories. Use the existing `install.json` records to identify this installation’s versioned and alias launchers. Copy only those regular files, preserving executable permissions. Repoint the link and check both a versioned command and its alias through it. Keep the original files until verification is complete. [Launcher paths and existing receipts](../docs/standards/en/install-metadata-spec.md#command-alias-refresh)
+**Check personal app launchers when upgrading from 0.12.0.** If `bin` under the user TAFFISH home is a symlink to a directory outside that home, migrate the launchers before managing apps with 0.13.2. Create a dedicated directory inside the same home, outside managed data directories. Use the existing `install.json` records to identify this installation’s versioned and alias launchers. Copy only those regular files, preserving executable permissions. Repoint the link and check both a versioned command and its alias through it. Keep the original files until verification is complete. [Launcher paths and existing receipts](../docs/standards/en/install-metadata-spec.md#command-alias-refresh)
 
 **Upgrade the core commands.** Run the new installer with the original scope and paths. Add `--dry-run` first to check the plan, then omit it to install. For an offline upgrade, use `--local` with the matching platform package. If the installer refuses to replace a command, [check the paths and receipt](#check-command-paths-and-the-installation-receipt).
 
 When upgrading the macOS 0.11.0 SBCL build, keep Homebrew's `zstd` in place
 until the installer has identified the old commands and completed the upgrade.
 Check that `taf --version`, `taffish --version`, and `taffish-mcp --version`
-all report `0.13.1`.
+all report the version you installed.
 
 **Update the [bundled Skill](#agent-skill)** with the same installer. Repeat your preferred `--skill-links` mode on each upgrade. To keep a previous `--no-skill` choice, omit all Skill options. Neither `taf update` nor `taf upgrade` updates the Skill.
 

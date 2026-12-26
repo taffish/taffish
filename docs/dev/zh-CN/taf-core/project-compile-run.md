@@ -38,7 +38,9 @@
 2. `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。
 3. 不强制 backend，`<container:...>` 走正常后端选择。
 
-强制 backend 只影响通用 `<container:...>` tag。显式 `<docker:...>`、`<podman:...>` 和 `<apptainer:...>` tag 仍保持显式含义。
+根据[后端选择规则](../../../standards/zh-CN/runtime-container-spec.md#后端选择)，
+强制后端对候选含 `container` 的标签生效，包括 `<docker/container:...>`。
+只列具体后端的标签如 `<docker/podman:...>` 仍按声明顺序选择。
 
 project compile/run 还会转发本机 backend runtime args：
 
@@ -48,6 +50,10 @@ project compile/run 还会转发本机 backend runtime args：
 
 这些参数会在生成 shell 中追加到 `.taf` tag run-args 之后。它们用于本机策略，
 例如 GPU flag 或站点特定 runtime 选项，而不是 app 层面的科学语义。
+
+从 0.13.2 起，`*WORKDIR*` 和 `*LOADDIR*` 都保留原生路径写法。TAFFISH 会给自动挂载路径和容器工作目录
+加引号。两个变量在手写 shell 中仍按文本展开，未加引号的 `sample[1]`
+可能匹配同级的 `sample1`。如果要引用 shell 当前所在目录，可用 `"$PWD"`。
 
 ## compile 选项
 
@@ -63,11 +69,17 @@ project compile/run 还会转发本机 backend runtime args：
 
 `project-run` 在运行时：
 
-1. 调用 `project-compile`。
+1. 与 `project-compile` 共用项目编译步骤。
 2. 创建临时目录。
-3. 写入 `run.sh`。
+3. 以 UTF-8 编码写入 `run.sh`。
 4. 将 `run.sh` 的路径传给 `/bin/sh` 执行。
 5. 清理临时目录。
+
+在 0.13.2 中，只有 `project-run` 会把显式指定的 `:container-backend`
+（`taf run -b NAME` 或 `--backend NAME`）沿 Flow 自动编译的内联调用逐层
+传递。即使中间步骤选择了其他后端，下一层收到的仍是原始请求。未指定时，
+每次编译仍读取当时的环境。单独调用 `project-compile`、`taf compile` 或使用
+MCP 预览均不会预先固定后续子编译的后端。
 
 返回：
 
@@ -84,6 +96,13 @@ project compile/run 还会转发本机 backend runtime args：
 | `:input` | 传给运行程序的 stdin。 |
 | `:output` | stdout 去向，默认 `t`。 |
 | `:error-output` | stderr 去向，默认 `t`。 |
+
+独立命令 `taf run` 将 stdout、stderr 和非终端 stdin 直接交给子进程，保留原始字节。
+终端 stdin 仍返回 EOF。调用方已关闭的标准流由子进程单独接到 `/dev/null`。
+关闭输入后读取到 EOF，关闭输出后相应内容会被丢弃。
+使用 macOS CCL 1.14 开发构建时，请在启动前将不需要的流重定向到 `/dev/null`。
+关闭 stdin 可能导致该运行时在进入 TAFFISH 前就无法加载 Lisp 镜像。
+Lisp 调用方可继续重定向流或用 `:string` 捕获文本。
 
 ## 修改指南
 

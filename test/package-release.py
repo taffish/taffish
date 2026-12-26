@@ -14,7 +14,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.13.1"
+VERSION = re.search(r'^\s*:version "([^"]+)"', (ROOT / "taffish.asd").read_text(), re.M).group(1)
 PROGRAMS = ("taf", "taffish", "taffish-mcp")
 PLATFORMS = (("darwin-arm64", "xz"), ("linux-amd64", "gz"))
 MANIFEST = "SHA256SUMS"

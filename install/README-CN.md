@@ -54,7 +54,7 @@ Mac 能联网时，建议按[终端安装步骤](#安装入口)操作。如果�
 
 ```sh
 export LC_ALL=C
-archive=taffish-0.13.1-darwin-arm64.tar.xz
+archive=taffish-0.13.2-darwin-arm64.tar.xz
 shasum -a 256 -c "$archive.parts" &&
 cat "$archive".part-?? > "$archive" &&
 sh install-taffish.sh --local --verify gpg
@@ -95,10 +95,10 @@ sh install-taffish.sh --local --archive /path/to/my-package --verify gpg
 解包前用 `ARCHIVE-SHA256SUMS` 核对整包，安装前用包内 `target/SHA256SUMS` 逐个核对
 三个程序。`--verify gpg` 要求两份清单都通过固定发布公钥的签名验证。
 `--checksum-*`、`--signature-*` 用于覆盖包内程序的校验材料。包外清单、签名和公钥见
-0.13.1 发布副本中的 `target/packages-0.13.1/`。维护者制作安装包的步骤见
+0.13.2 发布副本中的 `target/packages-0.13.2/`。维护者制作安装包的步骤见
 [源码构建指南](../docs/dev/zh-CN/build-from-source.md)。
 
-0.13.1 平台包的目录如下。每个包只含对应平台的运行时许可文件。
+0.13.2 平台包的目录如下。每个包只含对应平台的运行时许可文件。
 
 ```text
 target/
@@ -199,7 +199,7 @@ TAFFISH_LANGUAGE=en taf -h   # 仅本次使用英文，不修改配置
 Catalog 资料需要 `curl`。默认 `auto` 模式下，`gpg` 和 `gpgv` 是
 可选签名增强；严格 `--verify gpg` 模式要求两者都存在。
 
-0.13.1 构建的三个命令均内置 Han Lisp 0.5.1。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
+0.13.2 构建的三个命令均内置 Han Lisp 0.5.1。Apple Silicon 版本用关闭 core 压缩支持的 SBCL 2.4.9 构建，
 只链接 macOS 系统库，无需 Homebrew 或 `zstd`。Linux 版本用 LispWorks 构建。两个平台的用户均无需另外安装 Lisp 实现。
 
 ### Linux 运行条件
@@ -303,7 +303,7 @@ taf config path --user
 
 **安装后检查。** 如果 AI 客户端已经打开且会扫描该位置，请刷新 Skill 列表或重启客户端。核对实际加载的路径，尤其是同时看到新旧名称或个人与系统入口时。仅凭链接数无法确认客户端已发现或加载 Skill，也无法确认 MCP 查询成功。
 
-安装器保留客户端原有的 MCP 配置。升级后请逐条重连，调用 `taffish_get_version` 并指定 `includeIdentity=true`。系统安装还要传 `scope=system`。对照 `identity.disk_sha256` 与 `identity.receipt_mcp_sha256`。另一个字段 `receipt_sha256` 对应收据文件本身。可按需[配对管理和运行连接](../docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。运行前先用 `taffish_check_execution` 检查条件。仅缺少执行器配置或本地镜像时无需重新安装 TAFFISH。获准使用 Shell 时，Skill 可用调用者身份启动 `taffish-mcp`，系统安装也一样。服务沿用启动环境的 `TAFFISH_MCP_MODE`，0.13.1 默认为 `classic`，允许管理写入，关闭执行功能。请分别核对 Skill 和已注册客户端连接的[实际服务模式](../docs/dev/zh-CN/taffish-mcp/usage.md)。修改前仍需获得授权。
+安装器保留客户端原有的 MCP 配置。升级后请逐条重连，调用 `taffish_get_version` 并指定 `includeIdentity=true`。系统安装还要传 `scope=system`。对照 `identity.disk_sha256` 与 `identity.receipt_mcp_sha256`。另一个字段 `receipt_sha256` 对应收据文件本身。可按需[配对管理和运行连接](../docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。运行前先用 `taffish_check_execution` 检查条件。仅缺少执行器配置或本地镜像时无需重新安装 TAFFISH。获准使用 Shell 时，Skill 可用调用者身份启动 `taffish-mcp`，系统安装也一样。服务沿用启动环境的 `TAFFISH_MCP_MODE`，0.13.2 默认为 `classic`，允许管理写入，关闭执行功能。请分别核对 Skill 和已注册客户端连接的[实际服务模式](../docs/dev/zh-CN/taffish-mcp/usage.md)。修改前仍需获得授权。
 
 | 选项 | 本次安装的行为 |
 | --- | --- |
@@ -349,16 +349,16 @@ Gitee 个人安装
 (f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh && sh "$f" --user)
 ```
 
-固定版本时，请使用与平台包同一标签的安装脚本。以下示例要求所选下载源已提供 `v0.13.1` 标签和对应平台包。
+固定版本时，请使用与平台包同一标签的安装脚本。以下示例要求所选下载源已提供 `v0.13.2` 标签和对应平台包。
 
 ```sh
-(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/v0.13.1/install/install-taffish.sh && sh "$f" --version 0.13.1 --user)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/v0.13.2/install/install-taffish.sh && sh "$f" --version 0.13.2 --user)
 ```
 
 Gitee 对应的命令使用相同的版本标签。
 
 ```sh
-(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/v0.13.1/install/install-taffish.gitee.sh && sh "$f" --version 0.13.1 --user)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/v0.13.2/install/install-taffish.gitee.sh && sh "$f" --version 0.13.2 --user)
 ```
 
 离线安装 0.11.0 时使用同一标签的原版脚本和源码归档。在 macOS 上，如果 Gitee 要求登录才能下载旧版的单个大文件，可以改用 Gitee 的标签归档。[0.11.0 离线安装说明](https://github.com/taffish/taffish/blob/v0.11.0/README-CN.md#本地或离线安装)
@@ -546,7 +546,7 @@ fi
 
 修改安装器后，按 [CI 工作流](../.github/workflows/ci.yml)中的 **Check installer scripts** 步骤检查。运行 `install/generate-installers.sh --check`，再对生成器、模板和两份生成的安装脚本分别运行 `sh -n` 和 `shellcheck -s sh`。对两份生成的安装脚本还要运行 `bash -n`。
 
-仓库中备有签名平台包时，请以**普通账户**运行下列命令。[准备脚本](../test/ci-release-payloads.sh)会核验整包与 macOS 分片，再在临时目录里检查自定义前缀和个人安装的默认 Skill 链接。root 以个人范围安装时会跳过 Skill。Linux 上请先阅读[运行时条款](#运行时许可)，仅在同意且有权接受时运行。验收 0.13.1 时，脚本用自定义前缀测试默认接受方式，再用 Gitee 安装器加 `--accept-runtime-license` 测试个人安装。
+仓库中备有签名平台包时，请以**普通账户**运行下列命令。[准备脚本](../test/ci-release-payloads.sh)会核验整包与 macOS 分片，再在临时目录里检查自定义前缀和个人安装的默认 Skill 链接。root 以个人范围安装时会跳过 Skill。Linux 上请先阅读[运行时条款](#运行时许可)，仅在同意且有权接受时运行。验收 0.13.2 时，脚本用自定义前缀测试默认接受方式，再用 Gitee 安装器加 `--accept-runtime-license` 测试个人安装。
 
 ```sh
 scratch=$(mktemp -d) &&
@@ -598,19 +598,28 @@ installer 子集需要在 macOS 和 Linux 两个 release 平台运行；发布�
 
 ## 升级和移除
 
-**从 0.13.0 升级到 0.13.1。** 请使用 [0.13.1 安装器](#安装入口)，以便同步更新随包 Skill。默认保留已有配置，标准个人安装会按需补齐 [PATH](#path)。若自行管理启动文件，请加 `--no-modify-path`。
+**从 0.13.1 升级到 0.13.2。** 在 Linux 上用旧版 `taf build` 前，请备份含非 ASCII 文本的
+Flow 配置。若 `taffish.toml` 已被旧版截断，请从可靠副本恢复。
+
+请同时升级三个核心命令。标准 App 启动器在每次调用时编译，
+无需重建。若设置了 `TAFFISH`，确认它指向新版编译器，否则检查 `PATH` 中的 `taffish`。
+要让以前导出的 shell 脚本采用[新的镜像拉取行为](../docs/standards/zh-CN/runtime-container-spec.md#镜像拉取)，
+请从 TAF 源文件重新生成脚本。若使用 `taf run -b` 或 `--backend`，请核对
+[Flow 后端选择规则](../docs/standards/zh-CN/runtime-container-spec.md#后端选择)。
+
+**从 0.13.0 升级到 0.13.1。** 如需指定 0.13.1，请[将安装器和平台包固定到该版本](#安装入口)，以便同步更新随包 Skill。默认保留已有配置，标准个人安装会按需补齐 [PATH](#path)。若自行管理启动文件，请加 `--no-modify-path`。
 
 **升级或回退前，先暂停历史记录写入。** 请停止向同一历史文件写入的所有进程和后台任务，即使它们使用不同的 TAFFISH 数据目录。
 
 - `taf history --path` 显示默认文件，即用户 TAFFISH 数据目录下的 `logs/history.jsonl`。请另行核对 app 命令封装的运行环境。如果 `TAF_HISTORY_FILE` 非空，封装脚本会写入指定路径，`taf history` 仍使用默认文件。
 - 逐一核对历史文件的完整路径，以及在文件名后加 `.lock` 得到的同目录锁文件（如 `history.jsonl.lock`）。Han Lisp 0.5.0 修正了 SBCL 追加文件和加锁时对字面文件名的处理。如果目录名或文件名含方括号或反斜杠，请检查是否另有名称经过转义的副本。如有两份，请保留并备份两份，确认应使用的路径后再恢复写入。遇到超时请勿直接删锁或合并目录。[历史文件位置](../docs/standards/zh-CN/history-spec.md#文件位置) · [迁移说明](../vendor/han/docs/upgrade-0.5.zh-CN.md)
 
-**从 0.12.0 升级时，检查个人 app 的启动器。** 如果用户 TAFFISH 数据目录下的 `bin` 是指向该目录之外的符号链接，请先迁移启动器，再用 0.13.1 管理 app。在同一用户数据目录内新建专用目录，避开 TAFFISH 管理的数据子目录。对照原有的 `install.json` 记录找出本次安装的带版本启动器和默认启动器。只复制其中的普通文件，并保留可执行权限。将链接指向新目录，并通过链接核对带版本命令和默认命令。核对完成前请保留原文件。[启动器路径与旧安装记录](../docs/standards/zh-CN/install-metadata-spec.md#command-alias-刷新)
+**从 0.12.0 升级时，检查个人 app 的启动器。** 如果用户 TAFFISH 数据目录下的 `bin` 是指向该目录之外的符号链接，请先迁移启动器，再用 0.13.2 管理 app。在同一用户数据目录内新建专用目录，避开 TAFFISH 管理的数据子目录。对照原有的 `install.json` 记录找出本次安装的带版本启动器和默认启动器。只复制其中的普通文件，并保留可执行权限。将链接指向新目录，并通过链接核对带版本命令和默认命令。核对完成前请保留原文件。[启动器路径与旧安装记录](../docs/standards/zh-CN/install-metadata-spec.md#command-alias-刷新)
 
 **升级三个核心命令。** 使用新版安装器，沿用原来的安装范围和路径。先加 `--dry-run` 预览安装计划，确认后去掉该选项执行。离线升级时，用 `--local` 选择同版平台包。如果安装器拒绝替换命令，请先[核对路径和收据](#核对命令路径和安装收据)。
 
 macOS 用户从 0.11.0 的 SBCL 构建升级时，请保留 Homebrew 的 `zstd`，直到安装器识别完旧命令并完成升级。
-分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告 `0.13.1`。
+分别执行 `taf --version`、`taffish --version` 和 `taffish-mcp --version`，确认三个命令均报告本次安装的版本。
 
 **更新[随包 Skill](#agent-skill)。** 使用同一安装器，每次升级时重新指定所需的 `--skill-links` 模式。若要沿用此前的 `--no-skill` 选择，请省略所有 Skill 选项。`taf update` 和 `taf upgrade` 都不会更新 Skill。
 

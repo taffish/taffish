@@ -19,9 +19,11 @@ def request(key, method, **params):
     return {"jsonrpc": "2.0", "id": key, "method": method, "params": params}
 
 
-def exchange(root, messages, mode="classic", runner=False, *, bin_dir=None):
+def exchange(root, messages, mode="classic", runner=False, *, bin_dir=None, utf8_paths=False):
     env = dict(os.environ, TAFFISH_USER_HOME=str(root / "user"),
                TAFFISH_SYSTEM_HOME=str(root / "system"), TAFFISH_CONFIG="")
+    if utf8_paths:
+        env["LC_ALL"] = env["LANG"] = env["TAFFISH_TEST_UTF8_LOCALE"]
     for key in list(env):
         if key.startswith("TAFFISH_MCP_"):
             del env[key]
@@ -112,6 +114,8 @@ def references(root):
                                 arguments={"topic": topic, "offset": 10, "limit": 113}))
     messages.append(request("flow", "tools/call", name="taffish_get_help", _meta=META,
                             arguments={"topic": "flow", "section": "dependencies"}))
+    messages.append(request("wrapper", "tools/call", name="taffish_get_help", _meta=META,
+                            arguments={"topic": "arguments", "section": "Wrapper Calls"}))
     messages.append(request("first-page", "tools/call", name="taffish_get_help", _meta=META,
                             arguments={"topic": "project-spec"}))
     responses = exchange(root, messages, "readonly")
@@ -124,6 +128,9 @@ def references(root):
         assert page["uri"] == resource["uri"] and page["source"] == "embedded"
         assert page["text"] == expected[10:123] and page["nextOffset"] == 123
     assert "taf build" in responses["flow"]["result"]["structuredContent"]["text"]
+    wrapper = responses["wrapper"]["result"]["structuredContent"]["text"]
+    assert "taf-suite --compile suite report" in wrapper and "'A (B)'" in wrapper
+    assert "`taf_status=$?`" in wrapper  # also valid in zsh, where status is read-only
     spec = responses["taffish-project-spec"]["result"]["contents"][0]["text"]
     assert all(term in spec for term in ("GitLab", "taf publish", "GitHub", "<taf-app:", "command_mode"))
     first = responses["first-page"]["result"]["structuredContent"]["text"]
@@ -166,6 +173,21 @@ def positional_examples(root):
 
 
 def shell_pages(root):
+    work = root / "work [1] 空"
+    folder = work / "src [2]"
+    folder.mkdir(parents=True)
+    path = folder / "load.taf"
+    text = '<shell>\ncat "::*LOADDIR*::/marker"\n'
+    path.write_text(text, encoding="utf-8")
+    rows = exchange(work, [
+        request(0, "tools/call", name="taffish_compile_source", _meta=META, arguments={"source": text}),
+        request(1, "tools/call", name="taffish_compile_file", _meta=META, arguments={"path": str(path)}),
+    ], "readonly", utf8_paths=True)
+    for i, directory in enumerate((work, folder)):
+        result = rows[i]["result"]["structuredContent"]
+        assert f'cat "{directory.resolve()}/marker"' in result.get("shell", ""), result
+    assert Path(rows[1]["result"]["structuredContent"]["path"]).samefile(path)
+
     source = "<shell>\necho " + "字😀" * 400 + " END\n"
     file = root / "unicode.taf"
     file.write_text(source, encoding="utf-8")

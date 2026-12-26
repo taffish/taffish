@@ -166,7 +166,7 @@ These names are provided by context and may be used without `ARGS` declarations:
 | `*USER*` | `taf-context-user` or binding system. |
 | `*HOMEDIR*` | `taf-context-homedir` or binding system. |
 | `*WORKDIR*` | `taf-context-workdir` or binding system. |
-| `*LOADDIR*` | `taf-context-loaddir`. |
+| `*LOADDIR*` | `taf-context-loaddir`. For a TAF file, the native path of its containing directory. Quote it in shell text when needed. |
 | `*ARGV*` | `taf-context-argv` joined with spaces, without per-argument shell encoding. |
 | `*CMD*` | `taf-context-cmd`. |
 | `*CPUS*` | `taf-context-cpus`. |

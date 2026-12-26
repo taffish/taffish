@@ -254,7 +254,7 @@ For a containerized app:
 3. Run `taf publish --release --yes`.
 4. Wait for the app repository `build-image.yml`, then confirm GHCR package is public.
 5. Request or wait for a normal update by `build-index.yml` in `taffish-index`. Check the index entry and `[smoke]` results for the exact version.
-6. Run `taf update` and `taf install <app> <version-id>`. Verify the source commit, then run the versioned command on a small example and check its output and exit status.
+6. Run `taf update` and `taf install <app> <selector>`. Verify the source commit, then run the versioned command on a small example and check its output and exit status. Check `version_id` before reusing a [selector](../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 7. Sync the Gitee mirror and verify installation of the same release in a separate test home with the China profile. Follow the [mirror checks](app-release-lifecycle.md#phase-10-gitee-and-china-mirror-verification) for a release that uses the Catalog.
 
 For the full app state model, manual checkpoints, and failure recovery, see [App Release Lifecycle](app-release-lifecycle.md).

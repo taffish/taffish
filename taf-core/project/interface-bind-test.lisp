@@ -376,6 +376,24 @@
                  (coerce (gethash "words" (%iv-test-assess "{\"x\":[\"x y\",\"a'b\"]}" :doc doc)) 'list))
     (check-equal "unsupported" (gethash "binding" (%iv-test-assess "{\"x\":[\"x|y\"]}" :doc doc)))))
 
+(deftest test-interface-plan-resource-diagnostic-location ()
+  (flet ((check-input (param raw path &rest hints)
+           (let* ((a (%iv-test-assess raw :doc (%iv-test-one param)))
+                  (note (find "invalid" (gethash "diagnostics" a) :test #'equal
+                              :key (lambda (n) (gethash "code" n)))))
+             (check-equal "invalid" (gethash "state" a))
+             (check-equal path (gethash "field" note))
+             (check-false (search "private" (gethash "message" note)))
+             (dolist (hint hints) (check-true (search hint (gethash "message" note)))))))
+    (let ((files "{\"id\":\"x\",\"type\":\"File[]?\",\"inputBinding\":{}}"))
+      (check-input files "{\"x\":\"private\"}" "x" "File[]" "or null" "string" "[{\"class\":\"File\"")
+      (check-input files "{\"x\":[false]}" "x" "Item [0]" "boolean" "example.nwk")
+      (check-input files "{\"x\":[{\"class\":\"File\",\"path\":\"a\"},\"private\"]}"
+                   "x" "Item [1]" "File" "string"))
+    (check-input "{\"id\":\"rows\",\"type\":{\"type\":\"array\",\"items\":{\"type\":\"record\",
+                   \"fields\":[{\"name\":\"a.b\",\"type\":\"Directory?\",\"inputBinding\":{}}]}}}"
+                 "{\"rows\":[{\"a.b\":\"private\"}]}" "rows/0/a.b" "Directory" "or null" "example-dir")))
+
 (deftest test-interface-plan-v1-record-and-list-mapping ()
   (let* ((doc (%iv-test-one
                "{\"id\":\"rows\",\"type\":{\"type\":\"array\",\"items\":{\"type\":\"record\",\"fields\":[

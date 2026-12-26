@@ -261,7 +261,17 @@
            :source-string (or (getf taf-app :source-string) raw-string)
            :hint '("call"))))))
 
-(defun %make-taf-app-prelude-lines (&optional (taf-apps (reverse *all-taf-apps*)))
+(defun %child-compile-prefix (taf-result)
+  ;; Scope an explicit request to the wrapper's --compile call, never the step itself.
+  (let ((context (and taf-result (taffish.core:taf-result-context taf-result))))
+    (ecase (and context (cdr (assoc :flow-backend (taffish.core:taf-context-extras context))))
+      ((nil) "")
+      (:docker "TAFFISH_INTERNAL_FLOW_BACKEND=docker ")
+      (:podman "TAFFISH_INTERNAL_FLOW_BACKEND=podman ")
+      (:apptainer "TAFFISH_INTERNAL_FLOW_BACKEND=apptainer "))))
+
+(defun %make-taf-app-prelude-lines (&optional (taf-apps (reverse *all-taf-apps*))
+                                             (compile-prefix ""))
   "Make prelude lines for taf-apps"
   (when taf-apps
     (let ((prelude-lines
@@ -278,8 +288,8 @@
                  (list
                   (taffish.core::%format-character-string "taffish_step_~A=\"$taffish_tmpdir/step-~A-taf-xxx.sh\""
                           number number)
-                  (taffish.core::%format-character-string "if ~A > \"$taffish_step_~A\" ; then"
-                          compiled-value number)
+                  (taffish.core::%format-character-string "if ~A~A > \"$taffish_step_~A\" ; then"
+                          compile-prefix compiled-value number)
                   "    :"
                   "else"
                   (taffish.core::%format-character-string "    printf '%s\\n' ~A >&2"
@@ -306,7 +316,7 @@
     (taffish.core::%format-character-string "~{~A~}" (nreverse string-list))))
 
 (defun emit-taffish (parsed-info lines taf-result)
-  (declare (ignore parsed-info taf-result))
+  (declare (ignore parsed-info))
   ;;(setf *taf-apps-count* 1)
   ;;(setf *all-taf-apps* nil)
   (let ((*taf-apps-count* 1)
@@ -315,7 +325,8 @@
     (dolist (raw-line lines)
       (let ((tokened-line (%scan-taffish-line raw-line)))
         (push (%tokened-line-to-string tokened-line) resolved-lines)))
-    (append (%make-taf-app-prelude-lines (reverse *all-taf-apps*))
+    (append (%make-taf-app-prelude-lines (reverse *all-taf-apps*)
+                                         (%child-compile-prefix taf-result))
             (nreverse resolved-lines))))
 
 ;;;; ============================================================

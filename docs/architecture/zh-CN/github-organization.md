@@ -52,7 +52,7 @@ flowchart TD
 | `taffish/taffish` | 核心源码与发布仓库 | 维护 `taf`、`taffish` 和 `taffish-mcp` 的源码、[Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md)、安装脚本、Shell 补全、Vim 文件、文档和平台包。 |
 | `taffish/.github` | 组织首页仓库 | GitHub organization profile 和项目总览。 |
 
-安装三个命令请从[主仓库](../../../README-CN.md#快速安装)开始。0.13.1 的两个平台包包含相同的 Skill 文件。[安装器](../../../install/README-CN.md#agent-skill)管理供本地客户端发现 Skill 的链接，保留客户端原有的 MCP 配置。
+安装三个命令请从[主仓库](../../../README-CN.md#快速安装)开始。0.13.2 的两个平台包包含相同的 Skill 文件。[安装器](../../../install/README-CN.md#agent-skill)管理供本地客户端发现 Skill 的链接，保留客户端原有的 MCP 配置。
 
 ### 文档和展示仓库
 
@@ -151,11 +151,13 @@ taffish-index workflow
   -> 更新 taffish-index
 taf update
   -> 用户下载 index
-taf install <app> <version-id>
+taf install <app> <selector>
   -> 用户按索引获取指定版本源码并在本地构建命令
 <command>-v<version-id>
   -> 运行最小示例并核对结果
 ```
+
+复用 `taf info` 精简 JSON 中的[选择串](../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 
 `taf publish` 默认预演，只有传入 `--yes` 才执行发布。仅发布源码和 tag 时，两步都省略 `--release`。
 

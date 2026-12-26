@@ -175,7 +175,10 @@ Latest；`:no-latest` 创建正式 Release 但不设置 Latest。`:release-p nil
 3. git add/commit/tag/push。
 4. 可选 gh repo create。
 5. 可选 gh release create。
-6. 在 TAFFISH user home 下写入 publish journal。
+6. 仓库预检通过后，在构建或修改本地 Git 仓库前，将[发布事务记录](../taf-core/project-publish.md#publish-journal)写入 TAFFISH 用户目录。
+
+若首次仓库预检失败且此前没有事务记录，可修正选项后用 `:dry-run t` 重新预演。
+已有事务仍须保持发布意图一致，包括 `:create-repo-p`。
 
 安全说明：TAFFISH 不接管 GitHub 登录。认证必须由用户在外部完成。
 

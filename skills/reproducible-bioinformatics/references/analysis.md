@@ -18,6 +18,7 @@ For group comparisons, map files to samples, independent units, groups and paire
 1. For a repeated analysis, start from the recorded method, version and settings. For new work, establish the intended comparison, acceptable inputs and expected output before comparing tools.
 2. Shortlist only options that fit the data and constraints. Use the [Hub](hub.md) for versioned capabilities and [other sources](environments.md#find-usage-evidence) for gaps. Explain the decisive tradeoff, such as a native per-file report versus custom aggregation. Avoid a catalog dump.
 3. Distinguish how software behaves from why a method fits the question. Use versioned documentation for flags and defaults. For a substantive scientific choice, check the original method or relevant domain guidance and explain applicability, assumptions and uncertainty. Registry inclusion, popularity and a smoke check carry no evidence of scientific validity.
+4. Once you choose an App, verify [which program runs](apps.md#move-a-wrapper-call) and [how arguments reach it](workflows.md#wrapper-arguments-and-mounts) before drafting a command.
 
 ## Interpret the evidence
 

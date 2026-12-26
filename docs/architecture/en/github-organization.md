@@ -54,7 +54,7 @@ flowchart TD
 | `taffish/taffish` | Core source and releases | Maintains the source for `taf`, `taffish` and `taffish-mcp`, the [Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md), installers, shell completions, Vim files, documentation and platform packages. |
 | `taffish/.github` | Organization profile repository | GitHub organization profile and project overview. |
 
-Start with [the core repository](../../../README.md#quick-install) to install the three commands. Both 0.13.1 platform packages include the same Skill files. The [installer](../../../install/README.md#agent-skill) manages local discovery links and leaves the client's MCP configuration unchanged.
+Start with [the core repository](../../../README.md#quick-install) to install the three commands. Both 0.13.2 platform packages include the same Skill files. The [installer](../../../install/README.md#agent-skill) manages local discovery links and leaves the client's MCP configuration unchanged.
 
 ### Documentation And Presentation Repositories
 
@@ -155,11 +155,13 @@ taffish-index workflow
   -> update taffish-index
 taf update
   -> user downloads index
-taf install <app> <version-id>
+taf install <app> <selector>
   -> obtain the indexed source and build the wrapper locally
 <command>-v<version-id>
   -> run a small example and verify the result
 ```
+
+Check `version_id` before reusing a [selector](../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 
 `taf publish` previews by default. Only `--yes` applies the plan. For a tag-only publication, omit `--release` in both steps.
 

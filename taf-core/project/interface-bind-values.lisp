@@ -195,7 +195,9 @@
 (defun %iv-value-ok (iv shape value)
   (cond ((%cwl-tag-p shape :array)
          (and (han.json:json-array-p value)
-              (every (lambda (v) (%iv-value-ok iv (second shape) v)) value)))
+              (loop for v across value for i from 0
+                    unless (%iv-value-ok iv (second shape) v) return (values nil i)
+                    finally (return t))))
         ((%cwl-tag-p shape :record) (hash-table-p value))
         ((and (%iv-option iv "example") (member shape '("File" "Directory") :test #'equal))
          (and (hash-table-p value) (= (hash-table-count value) 1)
@@ -205,6 +207,25 @@
               (hash-table-p value) (= 1 (hash-table-count value))
               (equal shape (gethash "class" value))) t)
         (t (%cwl-shape-accepts-p shape value nil))))
+
+(defun %iv-type-message (iv shape value index)
+  ;; Describe the first bad item without copying user input into diagnostics.
+  (when (%iv-option iv "example")
+    (return-from %iv-type-message "Value does not match the declared CWL type."))
+  (let* ((item (%cwl-item shape))
+         (array (and (not index) (%cwl-tag-p (%cwl-nonnull shape) :array)))
+         (actual (if index (aref value index) value))
+         (example (cond ((equal item "File") "{\"class\":\"File\",\"path\":\"example.nwk\"}")
+                        ((equal item "Directory") "{\"class\":\"Directory\",\"path\":\"example-dir\"}"))))
+    (format nil "~@[Item [~D]: ~]Expected ~A~:[~;[]~]~:[~; or null~], got ~A.~@[ Example: ~A~]"
+            index (cond ((%cwl-tag-p item :record) "record")
+                        ((%cwl-tag-p item :enum) "a declared enum value")
+                        (t item))
+            array (and (not index) (%cwl-tag-p shape :nullable))
+            (cond ((eq actual :null) "null") ((stringp actual) "string")
+                  ((hash-table-p actual) "object") ((han.json:json-array-p actual) "array")
+                  ((numberp actual) "number") (t "boolean"))
+            (if (and example array) (format nil "[~A]" example) example))))
 
 (defun %iv-companions (iv value path)
   (loop for name in '("secondaryFiles" "listing")
@@ -378,10 +399,11 @@
     (when pending (setf (%iv-pending iv) path))
     (cond ((eq value :missing) (%iv-fail iv "missing" path "A required input is missing."))
           ((or (eq value :unknown) (member path (%iv-option iv "omitDefaults") :test #'equal)))
-          ((not (or (and (eq value :null) (%cwl-tag-p shape :nullable))
-                    (%iv-value-ok iv (%cwl-nonnull shape) value)))
-           (%iv-fail iv "invalid" path "Value does not match the declared CWL type.")
-           (setf value :unknown)))
+          ((not (and (eq value :null) (%cwl-tag-p shape :nullable)))
+           (multiple-value-bind (ok index) (%iv-value-ok iv (%cwl-nonnull shape) value)
+             (unless ok
+               (%iv-fail iv "invalid" path (%iv-type-message iv shape value index))
+               (setf value :unknown)))))
     (let ((words
             (if record-p
                 (progn

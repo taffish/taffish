@@ -397,6 +397,53 @@ PY
   )
 }
 
+_taf_project_case_utf8_project_writes() {
+  env LC_ALL="$TAFFISH_TEST_UTF8_LOCALE" LANG="$TAFFISH_TEST_UTF8_LOCALE" \
+    TAF_HISTORY_MODE=off python3 - <<'PY'
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+root = Path(os.environ["TAFFISH_TEST_TMP_ROOT"]) / "项目 目录"
+root.mkdir()
+taf = os.environ["TAF_BIN"]
+subprocess.run([taf, "new", "write-flow", "--flow"], cwd=root, check=True)
+project = root / "write-flow"
+manifest = project / "taffish.toml"
+main = project / "src/入口.taf"
+(project / "src/main.taf").rename(main)
+text = "中文 café 𝄞".encode("utf-8")
+original = b"# " + text + b"\n" + manifest.read_bytes().replace(b"src/main.taf", "src/入口.taf".encode())
+manifest.write_bytes(original)
+manifest.chmod(0o640)
+main.write_bytes(b"<shell>\nprintf '%s' '" + text + b"'\n")
+assert subprocess.check_output([taf, "run"], cwd=project) == text
+subprocess.run([taf, "build"], cwd=project, check=True)
+assert subprocess.check_output(["target/taf-write-flow-v0.1.0-r1"], cwd=project) == text
+assert manifest.read_bytes() == original
+
+# Pipes carry bytes, even when there is no trailing newline.
+main.write_bytes(b"<shell>\ncat\nprintf '%s' '" + text + b"' >&2\nexit 17\n")
+data = text + b"\x00\xff"
+result = subprocess.run([taf, "run"], cwd=project, input=data, capture_output=True, timeout=15)
+assert (result.returncode, result.stdout, result.stderr) == (17, data, text), result
+
+# Change dependencies once, then prove that an unchanged build skips the write.
+main.write_bytes(b"<taffish>\n[[taf: taf-demo-v1.2-r1 ]]\n")
+subprocess.run([taf, "build"], cwd=project, check=True)
+expected = original.rstrip(b"\n") + b'\n\n[dependencies]\ntaf-demo = "1.2-r1"\n'
+assert manifest.read_bytes() == expected
+assert stat.S_IMODE(manifest.stat().st_mode) == 0o640
+os.utime(manifest, (946684800, 946684800))
+before = manifest.stat()
+subprocess.run([taf, "build"], cwd=project, check=True)
+after = manifest.stat()
+assert manifest.read_bytes() == expected
+assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns), (before, after)
+PY
+}
+
 _taf_project_case_run_stdin_process_boundary() {
   dir=$TAFFISH_TEST_TMP_ROOT/taf-project-run-stdin
   mkdir -p "$dir"
@@ -491,6 +538,34 @@ assert with_input.stdout == b"pipe-data\nsecond-line\n", (
     f"taf run did not forward piped stdin: stdout={with_input.stdout!r}; "
     f"stderr={with_input.stderr!r}"
 )
+
+# CCL 1.14 can fail before Lisp starts if fd 0 is closed. Probe startup
+# independently of run. Official builds must exercise actual closed fds.
+boot = subprocess.run(["/bin/sh", "-c", 'exec "$1" --version <&-', "sh", taf],
+                      env=env, capture_output=True, timeout=15)
+redirect = ("<&-", ">&-", "2>&-")
+if boot.returncode == 255 and boot.stderr.startswith(b"Couldn't load lisp heap image from "):
+    print("CCL cannot start with closed stdin. Testing explicit /dev/null redirections.")
+    redirect = ("</dev/null", ">/dev/null", "2>/dev/null")
+else:
+    assert boot.returncode == 0, boot
+
+# Closing one stream must not disturb the other two or start the script twice.
+with open("src/main.taf", "w") as source:
+    source.write("RUN\n<shell>\nprintf x >> ran\ncat\nprintf diagnostic >&2\nexit 23\n")
+data = b"raw\x00\xff\n"
+for mask in range(8):
+    close = " ".join(redir for bit, redir in enumerate(redirect) if mask & (1 << bit))
+    result = subprocess.run(
+        ["/bin/sh", "-c", 'exec "$1" run ' + close, "sh", taf],
+        cwd=project, env=dict(env, TAF_HISTORY_MODE="off"),
+        input=data, capture_output=True, timeout=20,
+    )
+    assert result.returncode == 23, (mask, result)
+    assert result.stdout == (b"" if mask & 3 else data), (mask, result)
+    assert result.stderr == (b"" if mask & 4 else b"diagnostic"), (mask, result)
+    with open("ran", "rb") as marker:
+        assert marker.read() == b"x" * (mask + 1), mask
 PY
   )
 }
@@ -971,6 +1046,10 @@ case "$command" in
         printf '%s\t%s\n' "$commit" "$ref"
       fi
     elif [ "$mode" = "--tags" ]; then
+      if [ -p "$state/pause-tags" ]; then
+        printf 'ready\n' > "$state/pause-tags"
+        IFS= read -r _ < "$state/resume-tags"
+      fi
       if [ -f "$state/other-tags" ]; then
         cat "$state/other-tags"
       fi
@@ -2019,6 +2098,130 @@ _taf_project_case_publish_resumes_release_and_noops() {
   )
 }
 
+_taf_project_case_publish_retry_create_repo() {
+  dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-retry-create
+  (
+    _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+    _taf_project_prepare_publish_project "$dir/work" publish-retry-create || exit 1
+    journal=$TAFFISH_USER_HOME/history/publish/taffish--publish-retry-create/v0.1.0-r1.json
+
+    capture_command "$TAF_BIN" publish --release --yes
+    _taf_project_require_publish_failure "missing repository without creation permission" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "--create-repo" "missing repository guidance" || exit 1
+    [ ! -e "$journal" ] || { harness_fail "failed preflight pinned publish intent"; exit 1; }
+    [ ! -e .git ] || { harness_fail "failed preflight initialized Git"; exit 1; }
+    assert_eq '' "$(cat "$FAKE_PUBLISH_STATE/mutations.log")" "preflight remote writes" || exit 1
+
+    capture_command "$TAF_BIN" publish --release --create-repo --dry-run
+    _taf_project_require_publish_success "preview with creation permission" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "outcome : planned" "corrected preview" || exit 1
+    if [ -e "$journal" ] || [ -e .git ]; then
+      harness_fail "preview wrote local state"
+      exit 1
+    fi
+    assert_eq '' "$(cat "$FAKE_PUBLISH_STATE/mutations.log")" "preview remote writes" || exit 1
+
+    capture_command "$TAF_BIN" publish --release --create-repo --yes
+    _taf_project_require_publish_success "corrected publish" || exit 1
+    [ -s "$journal" ] || { harness_fail "missing journal after publish"; exit 1; }
+    _taf_project_assert_mutation_count repository-create 1 "repository created once" || exit 1
+    _taf_project_assert_mutation_count release-create 1 "release created once" || exit 1
+    before=$(cat "$FAKE_PUBLISH_STATE/mutations.log")
+    capture_command "$TAF_BIN" publish --release --create-repo --yes
+    _taf_project_require_publish_success "repeat corrected publish" || exit 1
+    assert_contains "$TAFFISH_CAPTURE_OUTPUT" "outcome : skipped" "repeat outcome" || exit 1
+    assert_eq "$before" "$(cat "$FAKE_PUBLISH_STATE/mutations.log")" "no repeated mutations" || exit 1
+  )
+}
+
+_taf_project_case_publish_concurrent_channels() {
+  for mode in normal interrupted; do
+    (
+      dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-concurrent-$mode
+      export TAFFISH_USER_HOME=$dir/home
+      _taf_project_setup_fake_publish_commands "$dir/fake" || exit 1
+      _taf_project_prepare_publish_project "$dir/work" concurrent 0.1.0 --tool || exit 1
+      : > "$FAKE_PUBLISH_STATE/repository"
+      printf PUBLIC > "$FAKE_PUBLISH_STATE/visibility"
+      python3 -I - "$mode" <<'PY'
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+
+state = Path(os.environ["FAKE_PUBLISH_STATE"])
+journal = Path(os.environ["TAFFISH_USER_HOME"]) / "history/publish/taffish--concurrent/v0.1.0-r1.json"
+command = [os.environ["TAF_BIN"], "publish", "--release"]
+interrupted = sys.argv[1] == "interrupted"
+
+def publish(*args, timeout=30):
+    return subprocess.run(command + list(args), capture_output=True, text=True, timeout=timeout)
+
+# Stop only the first tag query, after entering preflight but before a journal exists.
+pause, resume = state / "pause-tags", state / "resume-tags"
+os.mkfifo(pause)
+os.mkfifo(resume)
+ready = os.open(pause, os.O_RDWR)
+go = os.open(resume, os.O_RDWR)
+owner = subprocess.Popen(command + ["--yes"], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+try:
+    if not select.select([ready], [], [], 15)[0]:
+        raise TimeoutError("publish did not reach tag preflight")
+    pause.unlink()
+    assert not journal.exists()
+    contender = publish("--pre", "--yes", timeout=15)
+    assert contender.returncode != 0 and "[publish:conflict]" in contender.stderr, contender
+    assert "in progress" in contender.stderr, contender
+    lock = journal.with_suffix(".json.lock")
+    inode = lock.stat().st_ino
+    preview = publish("--pre", "--dry-run")
+    assert preview.returncode == 0 and "outcome : planned" in preview.stdout, preview
+    assert not journal.exists() and not Path(".git").exists()
+    assert not (state / "mutations.log").read_bytes()
+    if interrupted:
+        (state / "fail-after-remote-tag").touch()
+finally:
+    os.write(go, b"go\n")
+    try:
+        output, _ = owner.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        owner.kill()
+        owner.wait()
+        raise
+    finally:
+        os.close(ready)
+        os.close(go)
+        resume.unlink()
+
+if interrupted:
+    assert owner.returncode != 0 and "[publish:unavailable]" in output, output
+    assert not (state / "release-tag").exists()
+    (state / "outage-git").unlink()
+else:
+    assert owner.returncode == 0, output
+saved = journal.read_bytes()
+record = json.loads(saved)
+assert record["channel"] == "latest", record
+assert record["status"] == ("unavailable" if interrupted else "ready"), record
+wrong = publish("--pre", "--dry-run")
+assert wrong.returncode != 0 and "[publish:conflict]" in wrong.stderr, wrong
+assert journal.read_bytes() == saved
+retry = publish("--yes")
+outcome = "resumed" if interrupted else "skipped"
+assert retry.returncode == 0 and "outcome : " + outcome in retry.stdout, retry
+assert lock.stat().st_ino == inode
+assert (state / "release-prerelease").read_text() == "false"
+assert (state / "release-latest-policy").read_text() == "true"
+mutations = (state / "mutations.log").read_text().splitlines()
+assert mutations == ["branch-push", "remote-tag-push", "release-create"], mutations
+PY
+    ) || return 1
+  done
+}
+
 _taf_project_case_publish_dry_run_and_conflict() {
   dir=$TAFFISH_TEST_TMP_ROOT/taf-publish-conflict
   mkdir -p "$dir"
@@ -2299,6 +2502,8 @@ run_taf_project_conformance() {
   run_case "taf-project/publish-explicit-tag" _taf_project_case_publish_explicit_ref tag
   run_case "taf-project/new-check-compile-from-nested" _taf_project_case_new_check_compile_from_nested
   run_case "taf-project/flow-dependency-identity" _taf_project_case_flow_dependency_identity
+  run_case "taf-project/flow-backend" \
+    python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-project/flow-backend.py"
   run_case "taf-project/interface-author-check" _taf_project_case_interface_author_check
   run_case "taf-project/interface-regression" \
     python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-project/interface-regression.py" \
@@ -2313,6 +2518,7 @@ run_taf_project_conformance() {
     _taf_project_case_wrapper_history_concurrency
   run_case "taf-project/unicode-build-and-history" \
     _taf_project_case_unicode_build_and_history
+  run_case "taf-project/utf8-project-writes" _taf_project_case_utf8_project_writes
   run_case "taf-project/run-stdin-process-boundary" \
     _taf_project_case_run_stdin_process_boundary
   run_case "taf-project/run-concurrent-temp-directories" _taf_project_case_run_concurrent_temp_directories
@@ -2324,6 +2530,8 @@ run_taf_project_conformance() {
   run_case "taf-project/publish-resumes-remote-tag" _taf_project_case_publish_resumes_remote_tag
   run_case "taf-project/publish-build-resumes-without-rebuild" _taf_project_case_publish_build_resumes_without_rebuild
   run_case "taf-project/publish-resumes-release-and-noops" _taf_project_case_publish_resumes_release_and_noops
+  run_case "taf-project/publish-retry-create-repo" _taf_project_case_publish_retry_create_repo
+  run_case "taf-project/publish-concurrent-channels" _taf_project_case_publish_concurrent_channels
   run_case "taf-project/publish-dry-run-and-conflict" _taf_project_case_publish_dry_run_and_conflict
   run_case "taf-project/publish-local-tag-locale-independent" \
     _taf_project_case_publish_local_tag_locale_independent

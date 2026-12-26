@@ -163,6 +163,8 @@ Hub 命令：
   - 将 ARGS 传给 .taf 程序
   - 未给出 --backend 时使用
     TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker
+  - --backend 也适用于各层内联 Flow 步骤的通用标签。
+    只列出具体后端的标签仍按声明顺序选择。
   - TAFFISH_DOCKER_RUN_ARGS、TAFFISH_PODMAN_RUN_ARGS 和
     TAFFISH_APPTAINER_RUN_ARGS 追加本地后端专用运行参数
 
@@ -418,7 +420,7 @@ Hub 命令：
               [--prompt] [--prune-old] [-j | --json]
               [APP-NAME|TAF-COMMAND...]
   taf upgrade --interfaces [--user | --system] [--dry-run | --yes] [--json]
-              {APP VERSION-ID | VERSIONED-COMMAND | --all-installed}
+              {APP SELECTOR | VERSIONED-COMMAND | --all-installed}
 
 升级已安装应用或单独更新参数描述。
 
@@ -430,8 +432,13 @@ Hub 命令：
   - 跳过本地/私有 --from 安装
   - 在线目标使用 index.latest；不会自动降级较新的本地版本
   - --prune-old 在升级成功且目标验证有效后清理同源旧版本
-  - --interfaces 只采用本地索引为已装版本推荐的参数描述。请指定包名或命令名
-    加完整 VERSION-ID，或一个带版本的命令名。--all-installed 包含本范围的历史版本
+  - --interfaces 只采用本地索引为已装版本推荐的参数描述。可单独指定带版本的
+    完整命令名，也可在包名或命令名后加含 -rN 的选择值。
+    --all-installed 包含本范围的历史版本
+  - 原样记录 version_id。重选时复制 taf info VERSIONED-COMMAND --compact --json
+    返回的 selector。例如，版本 ID 为 v1.2.3-r1 时，传入 vv1.2.3-r1
+  - 每条命令都沿用原安装范围（--user 或 --system）。
+    先用 --dry-run --json 核对选中的 version_id
   - 预演仅使用本地资料。加 --yes 才会按需下载并启用描述，保留应用、启动器和依赖
   - --interfaces 不能与 --all、--kind、--tools、--flows、--force、--prompt
     或 --prune-old 同用。未完成的更新返回退出码 1
@@ -459,6 +466,8 @@ Hub 命令：
   taf upgrade taf-fastqc --yes --prune-old
   taf upgrade --interfaces agat 1.7.0-r1
   taf upgrade --interfaces taf-agat-v1.7.0-r1 --yes
+  taf upgrade --interfaces demo vv1.2.3-r1 --dry-run --json
+  taf upgrade --interfaces taf-demo-vv1.2.3-r1 --system --dry-run --json
   taf upgrade --interfaces --all-installed --system --json")
    (cons "prune"
          "用法：
@@ -568,6 +577,9 @@ Hub 命令：
   - 省略 VERSION-ID 时必须恰好匹配一个已安装版本
   - 批量指定精确版本时，优先使用精确版本命令名
   - --json 对单个目标输出 object，对多个目标输出 array
+  - 从启动器的 --help 确认实际程序与子命令
+  - 预览时将 --compile 放在首位，例如 taf-my-tool --compile ...
+    开头的 -- 会选择执行模式，即使后面紧跟 --compile。
 
 选项：
   -u, --user                搜索用户 home [默认]

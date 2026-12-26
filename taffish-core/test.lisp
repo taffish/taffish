@@ -815,6 +815,19 @@ c"))
     (check-true (%string-contains-p shell "taf-child --compile echo '\"$threads\"'"))
     (check-true (< (search "taf-child --compile" shell) (search "threads=7" shell)))))
 
+(deftest test-taffish-inline-flow-backend-scoped-to-compilation ()
+  (let ((code (format nil "<taffish>~%[[taf: taf-child 'two words' '' ]]~%"))
+        (base (%default-test-context '((:force-backend . :docker)))))
+    (check-true (search "if taf-child --compile"
+                        (taffish.core:taffish-to-shell code nil base)))
+    (dolist (backend '(:docker :podman :apptainer))
+      (let* ((context (acons :flow-backend backend base))
+             (shell (taffish.core:taffish-to-shell code nil context)))
+        (check-true (search (format nil "if TAFFISH_INTERNAL_FLOW_BACKEND=~(~A~) taf-child --compile 'two words' '' >"
+                                    backend)
+                            shell))
+        (check-equal (search "export TAFFISH" shell) nil)))))
+
 (deftest test-taffish-inline-horizontal-whitespace-keeps-compile-first ()
   (let ((arguments "'sample A.fa' '' '\"$threads\"'"))
     (dolist (separator (list " " (string #\Tab) (format nil " ~C " #\Tab)))
@@ -1052,6 +1065,38 @@ c"))
          '("my-cmd")
          (%default-test-context))))
      t)))
+
+(deftest test-taffish-container-pull-redirects-only-the-pull ()
+  (dolist (backend '(:docker :podman :apptainer))
+    (let* ((shell (taffish.core:taffish-to-shell
+                   (format nil "<container:demo:1>~%probe~%") nil
+                   (%default-test-context
+                    (list (list :available-backends backend)))))
+           (sif-p (eq backend :apptainer))
+           (pull (%line-containing shell (if sif-p " pull \"$taffish_sif_file\"" " pull \"demo:1\"")))
+           (run (%line-containing shell (if sif-p " exec --pwd " " run --rm "))))
+      (check-true (%string-contains-p pull ">&2"))
+      (check-true (%string-contains-p run " probe"))
+      (check-false (%string-contains-p run ">&2"))
+      (unless sif-p
+        (check-true (%string-contains-p shell " pull failed"))
+        (check-true (%string-contains-p shell "exit \"$taffish_pull_status\""))))))
+
+(deftest test-taffish-container-literal-automatic-paths ()
+  (dolist (backend '(:docker :podman :apptainer))
+    (let* ((context (list (cons :homedir "/home/taff$1")
+                          (cons :workdir "/tmp/路径[1]$1\"")
+                          (cons :container (list (list :available-backends backend)))))
+           (shell (taffish.core:taffish-to-shell
+                   (format nil "<container:demo:1>~%echo \"$HOME\"~%pwd~%") nil context))
+           (sif-p (eq backend :apptainer))
+           (run (%line-containing shell (if sif-p " exec --pwd " " run --rm "))))
+      (check-true (%string-contains-p run "'/tmp/路径[1]$1\"'"))
+      (check-true (%string-contains-p run "'/tmp/路径[1]$1\":/tmp/路径[1]$1\"'"))
+      (check-true (%string-contains-p run "'/home/taff$1:/home/taff$1'"))
+      (check-true (%string-contains-p run (if sif-p "HOME='/home/taff$1'" "'HOME=/home/taff$1'")))
+      (check-true (%string-contains-p run "bash <<EOF"))
+      (check-true (%string-contains-p shell "echo \"$HOME\"")))))
 
 (deftest test-taffish-to-shell-podman-container-tag-single-command ()
   (let* ((code (format nil

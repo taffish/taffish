@@ -270,7 +270,8 @@ def check_unavailable():
         assert "repair" not in hint
         if reason == "missing":
             assert all(k in hint for k in ("taffish_check_outdated", "taf upgrade --interfaces",
-                                            "scope", "--system", "--dry-run")), hint
+                                            "scope", "--system", "--dry-run",
+                                            "selector", "version_id", "vv1.2.3-r1")), hint
             # Private staging is not a published generation. A lost pointer
             # with real remnants is still damage, even with no temp storage.
             generations = f.copies / "generations"
@@ -338,6 +339,7 @@ def check_wrapper_versions():
     check_old(by_name)
     check_old(by_alias)
     assert absent["isError"] and "shell" not in absent["structuredContent"], absent
+    assert "args" not in absent["structuredContent"], absent
 
     # Even an exact version cannot borrow an unrelated commit's trust record.
     f.record(name, old)["source"]["commit"] = "0" * len(commit)
@@ -369,6 +371,28 @@ def check_wrapper_versions():
         preview = success(row)
         assert preview["command_name"] == artifact and preview["executed"] is False
         assert f"echo {version} {artifact}" in preview["shell"]
+
+
+def check_wrapper_args():
+    f = fixture.Installation("mcp-args")
+    required = "positional-demo"
+    f.source_text = lambda app, version: "<shell>\necho [::$1::]\n"
+    f.add(required, (VERSION,))
+    for target in (APP, required):
+        f.cli("install", target, VERSION)
+        calls = [dict(target=target, **params) for params in ({}, {"args": []}, {"args": [""]}, {"args": ["x"]})]
+        replies = tool_calls(f, "taffish_compile_app_invocation", *calls)
+        for request, reply in zip(calls, replies):
+            words = request.get("args", [])
+            body = reply["structuredContent"]
+            compiled = target != required or bool(words)
+            assert reply["isError"] is False and body["args"] == words, (request, reply)
+            assert body["ok"] is compiled and body["compiled"] is compiled, reply
+            assert body["executed"] is False and body["app_option_validity"] == "unknown", reply
+            if not compiled:
+                assert "$1" in body["error"]["message"] and "shell" not in body, reply
+            elif target == required:
+                assert f"echo [{words[0]}]" in body["shell"], reply
 
 
 def check_installed_main():
@@ -623,6 +647,7 @@ def check_frozen():
 
 if __name__ == "__main__":
     check_wrapper_versions()
+    check_wrapper_args()
     check_installed_main()
     check_custom_scope()
     check_unmapped_risk()

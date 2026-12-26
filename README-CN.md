@@ -29,7 +29,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 1. **描述工具或流程。** app 作者用 `.taf` 文件描述命令、参数和需要的容器镜像，`taffish` 编译器将它翻译为 POSIX shell。项目的 `taffish.toml` 记录版本、封装修订号和依赖关系。一个 flow 可以在同一份脚本中调用多个固定版本的 app。
 2. **找到并安装指定版本。** 你可以浏览 Hub，也可以用 `taf` 搜索索引。`taf install` 安装所选 app 的源码和 shell 启动脚本。带版本的命令对应一个确定的发行版。像 `taf-fastqc` 这样的简短别名则指向同一安装范围内已装的最新版本。[在 Hub 查看示例所用的 FastQC 0.12.1-r1](https://taffish.github.io/?lang=zh&pkg=fastqc&ver=0.12.1-r1)
-3. **在 shell 中运行。** 对于容器化 app，启动脚本会调用 Docker、Podman 或 Apptainer。首次运行时，后端会按需获取缺少的镜像，之后复用缓存。同一条命令也可以放进更大的脚本或工作流。
+3. **在 shell 中运行。** 容器化 app 使用 Docker、Podman 或 Apptainer。后端可按需获取缺少的镜像，之后复用缓存。组合命令前，先看[参数如何加引号](docs/standards/zh-CN/argument-passing.md#包装器调用)和 [Flow 如何选择后端](docs/standards/zh-CN/runtime-container-spec.md#后端选择)。
 
 **想让 AI 助手帮忙？** 助手加载 [Reproducible Bioinformatics Skill](skills/reproducible-bioinformatics/SKILL.md) 后，可以根据你提供的材料或 Hub 公开资料回答，无需在本机安装 TAFFISH 或注册 MCP。你可以问“这条命令指定了哪个 FastQC 版本？封装修订号是多少？要复现报告还缺什么信息？”需要[用 MCP 或 CLI 预览 Flow](docs/dev/zh-CN/taffish-mcp/usage.md#只读检查-flow) 时，可以说“把这条命令写成 TAF 草稿，用含空格的输入路径检查。给我看源码，先不运行。”
 
@@ -37,7 +37,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 ## 快速安装
 
-0.13.1 提供 `taf`、`taffish` 和 `taffish-mcp`，内置 Han Lisp 0.5.1。安装和验证命令无需另装 Lisp、编译器或容器后端。[发布说明（英文）](docs/releases/v0.13.1.md)
+0.13.2 提供 `taf`、`taffish` 和 `taffish-mcp`，内置 Han Lisp 0.5.1。安装和验证命令无需另装 Lisp、编译器或容器后端。[发布说明（英文）](docs/releases/v0.13.2.md)
 
 | <a name="支持平台"></a><a name="系统需求"></a>平台 | 需额外准备 | 构建实现 |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 ### 验证安装
 
-打开新终端，或按安装器提示设置当前终端的 `PATH`。运行以下命令应显示 `0.13.1`。若找不到命令或版本不符，请[检查命令路径和安装收据](install/README-CN.md#核对命令路径和安装收据)。
+打开新终端，或按安装器提示设置当前终端的 `PATH`。运行以下命令应显示 `0.13.2`。若找不到命令或版本不符，请[检查命令路径和安装收据](install/README-CN.md#核对命令路径和安装收据)。
 
 ```sh
 taf --version
@@ -138,7 +138,7 @@ FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 Fast
 
 ## 按需查阅
 
-阅读[快速开始](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)等外部教程时，请先核对适用版本。使用 0.13.1 时，请以本仓库的[安装指南](install/README-CN.md)和 [Skill 与 MCP 使用指南](docs/dev/zh-CN/taffish-mcp/usage.md)为准。
+阅读[快速开始](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)等外部教程时，请先核对适用版本。使用 0.13.2 时，请以本仓库的[安装指南](install/README-CN.md)和 [Skill 与 MCP 使用指南](docs/dev/zh-CN/taffish-mcp/usage.md)为准。
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |

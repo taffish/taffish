@@ -20,8 +20,9 @@
 读取标准输入并把参数交给 TAF 程序。不存在的文件名也属于后一种情况，拼错文件名
 可能导致编译器等待终端输入。`taffish -- < example.taf > example.sh` 明确选择标准输入。
 
-`TAFFISH_CONTAINER_BACKEND` 可选 `apptainer`、`podman`、`docker`。未设置时，为通用
-`<container:...>` 标签自动选择可用后端；显式指定后端的标签不变。例如：
+`TAFFISH_CONTAINER_BACKEND` 可选 `apptainer`、`podman`、`docker`。所有候选中含 `container` 的标签
+都受它影响，包括 `<docker/container:...>`。未设置时按候选顺序选择可用后端。
+仅列出具体后端的标签（如 `<docker/podman:...>`）始终沿用声明顺序。
 
 ```sh
 TAFFISH_CONTAINER_BACKEND=podman taffish example.taf > example.sh
@@ -51,7 +52,8 @@ echo "::name::"
 ```
 
 示例使用可信文本。双引号可保留普通空格，标量仍按 shell 文本插入。运行前先查看生成的脚本。
-子命令与参数块的写法见[参数传递](../../../standards/zh-CN/argument-passing.md)。
+参数块的写法见[参数传递](../../../standards/zh-CN/argument-passing.md)。
+把终端命令移入 Flow 时，参照[包装器调用](../../../standards/zh-CN/argument-passing.md#包装器调用)核对分隔符和引号。
 
 这不会全局屏蔽库函数 condition 或 warning。实现相关的中断行为和错误边界限制见
 [han.host](../han/host.md)。

@@ -69,7 +69,7 @@ history event 可以包含：
 | `command` | string | 命令或 artifact 名。 |
 | `args` | array | 参数列表。 |
 | `cwd` | string | 当前工作目录。 |
-| `backend` | string/null | 运行后端。 |
+| `backend` | string/null | 对 `taf run`，记录显式指定的后端。由环境选择时该字段可能缺省，不记录每个步骤实际使用的后端。 |
 | `exit_code` | number/null | 退出码。 |
 | `taf_version` | string/null | TAFFISH 版本信息。 |
 

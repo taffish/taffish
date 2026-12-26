@@ -123,18 +123,27 @@
 
 (defun %absolute-directory-namestring (path)
   (%strip-trailing-slash
-   (han.path:->namestring
+   (han.host:native-namestring
     (han.path:directory-pathname
      (han.path:absolute-pathname path)))))
 
 (defun %load-directory-namestring (file)
   (%strip-trailing-slash
-   (han.path:->namestring
+   (han.host:native-namestring
     (han.path:parent-directory-pathname
      (han.path:absolute-pathname file)))))
 
+(defun %probe-taf-source-file (path)
+  ;; Keep existing Lisp namestrings readable. A wrapper's literal Unix
+  ;; path can also contain brackets that a Lisp reader treats as a glob.
+  ;; Han 0.5.1 has a native parser only in its host adapter.
+  (if (and (stringp path) (find #\[ path))
+      (or (ignore-errors (han.path:file-exists-p path))
+          (han.path:file-exists-p (han.host::%literal-file-pathname path)))
+      (han.path:file-exists-p path)))
+
 (defun %make-project-core-context
-    (command-name main-file args workdir &key container-backend)
+    (command-name main-file args workdir &key container-backend run-p)
   (let* ((user (han.os:current-user))
          (home (or (let ((name (han.os:home-directory)))
                      (and name (han.host:native-namestring (pathname name))))
@@ -154,14 +163,27 @@
         (push (cons :podman-env-run-args podman-run-args) container-config))
       (when apptainer-run-args
         (push (cons :apptainer-env-exec-args apptainer-run-args) container-config)))
-    (list (cons :user user)
-          (cons :homedir (and home (%strip-trailing-slash home)))
-          (cons :workdir (%absolute-directory-namestring workdir))
-          (cons :loaddir (%load-directory-namestring main-file))
-          (cons :argv args)
-          (cons :cmd command-name)
-          (cons :cpus (%get-cpus))
-          (cons :container (nreverse container-config)))))
+    (list* (cons :user user)
+           (cons :homedir (and home (%strip-trailing-slash home)))
+           (cons :workdir (%absolute-directory-namestring workdir))
+           (cons :loaddir (%load-directory-namestring main-file))
+           (cons :argv args)
+           (cons :cmd command-name)
+           (cons :cpus (%get-cpus))
+           (cons :container (nreverse container-config))
+           ;; Do not freeze an ambient default into child compilations.
+           (when (and run-p container-backend force-backend)
+             (list (cons :flow-backend force-backend))))))
+
+(defun %compile-project (args start-dir container-backend &key run-p)
+  (let* ((project (%read-checked-project start-dir))
+         (main-file (getf project :main-file))
+         (command-name (getf project :command-name))
+         (taf-code (han.os:load-string main-file))
+         (context (%make-project-core-context
+                   command-name main-file args start-dir
+                   :container-backend container-backend :run-p run-p)))
+    (taffish.core:taffish-to-shell taf-code args context)))
 
 (defun project-compile (&optional (args nil)
                           (start-dir (han.os:current-directory))
@@ -169,13 +191,5 @@
   (unless (listp args)
     (%project-error "compile-args"
                     :value (%project-repr (type-of args))))
-  (let* ((parsed-options (%parse-project-compile-options options))
-         (container-backend (getf parsed-options :container-backend))
-         (project (%read-checked-project start-dir))
-         (main-file (getf project :main-file))
-         (command-name (getf project :command-name))
-         (taf-code (han.os:load-string main-file))
-         (context (%make-project-core-context
-                   command-name main-file args start-dir
-                   :container-backend container-backend)))
-    (taffish.core:taffish-to-shell taf-code args context)))
+  (%compile-project args start-dir
+                    (getf (%parse-project-compile-options options) :container-backend)))

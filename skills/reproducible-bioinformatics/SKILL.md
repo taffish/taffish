@@ -25,7 +25,8 @@ RUN
 ## Check an App
 
 - **Find** candidates with `taffish_search_apps`. For a known release go straight to `taffish_get_app_info`. Use `taf info PACKAGE UPSTREAM --compact --json` for the highest numeric release of that exact upstream version. Compare `version_id` with recommended `latest`. Pass `selector` to CLI or MCP to pin the release. Prefer `compact=true` for [Index lookups](references/local.md#search-the-index).
-- **Verify installation** with `taffish_locate_app`. Match scope and full version including `-rN`. Index hits cannot prove installation.
+- **Verify installation** with `taffish_locate_app` or `taf which`. Match scope and full version including `-rN`. An Index hit cannot prove installation.
+- **Check the [program, subcommand and `--`](references/apps.md#move-a-wrapper-call)**. Keep original values. Preview with `--compile` first and check for [another shell parse](references/workflows.md#wrapper-arguments-and-mounts). Prefer a reviewed script for complex expressions.
 - **Check options** with `taffish_get_app_interface` using the exact artifact as `target`. Use `compact=true` for navigation. Read `app.version`, `app.command` and description `revision` separately. For help-v1 defaults see topic `app`. Keep returned IDs and both digests. Read the full scenario before [planning](references/apps.md#check-an-invocation). [Missing help or truncated pages](references/apps.md)
 
 ## Other requests

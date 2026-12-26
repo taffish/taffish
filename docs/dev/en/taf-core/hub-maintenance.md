@@ -103,11 +103,13 @@ Use `taf doctor index --user` for the local index, or
 `taf doctor hub APP --user --verbose` for installed files. Choose `--system`
 for system installations. Each problem identifies its target, scope, stable
 code, path, consequence and remediation. Back up intentional edits and review an
-exact-version `install APP VERSION-ID --repair --dry-run` plan before authorizing
+exact-version `taf install APP SELECTOR --repair --dry-run` plan before authorizing
 a rebuild. Repair
 is not a substitute for owner/compatibility review of permission or unknown-format
 problems. Private installations require review against their original local
 source, not replacement from the public index.
+
+Check `version_id` before reusing a [selector](../../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 
 Validation never executes the installed wrapper, fetches a container, or creates
 historical manifests. Checksums establish local consistency, not authenticity,
@@ -195,7 +197,7 @@ label/value lines without truncating their values.
 
 ## Updating only installed descriptions
 
-`taf outdated --json` lists software in `items` and separate release-level comparisons in `interfaces`. Inspect `active`, `recommended`, `cached` and `requires_fetch`. A newer description can be available even when the software is current. Use `taf which APP VERSION-ID --json` for local evidence and `taf info APP VERSION-ID --json` for the Index record.
+`taf outdated --json` lists software in `items` and separate release-level comparisons in `interfaces`. Inspect `active`, `recommended`, `cached` and `requires_fetch`. A newer description can be available even when the software is current. Use `taf which APP SELECTOR --json` for local evidence and `taf info APP SELECTOR --json` for the Index record.
 
 In previews of `taf install --all` and software upgrades, `items[].interface` describes the target release. For a catalog selection, `needs_fetch_p` indicates whether the ZIP still needs to be fetched. In `interfaces`, a known source or manifest rejection is reported as `invalid` with a reason and `requires_fetch=false`. The active copy is reported separately.
 

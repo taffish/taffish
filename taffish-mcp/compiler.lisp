@@ -130,22 +130,14 @@
       (subseq string 0 (1- (length string)))
       string))
 
-(defun %compiler-load-dir (source-path)
-  (if source-path
-      (%strip-trailing-slash
-       (han.path:->namestring
-        (han.path:parent-directory-pathname
-         (han.path:absolute-pathname source-path))))
-      (%strip-trailing-slash
-       (han.path:->namestring
-        (han.path:directory-pathname
-         (han.path:absolute-pathname (han.os:current-directory)))))))
-
 (defun %compiler-work-dir ()
   (%strip-trailing-slash
-   (han.path:->namestring
-    (han.path:directory-pathname
-     (han.path:absolute-pathname (han.os:current-directory))))))
+   (han.host:native-namestring (han.host:working-directory-pathname))))
+
+(defun %compiler-load-dir (source-path)
+  (if source-path
+      (taf.core::%load-directory-namestring source-path)
+      (%compiler-work-dir)))
 
 (defun %compiler-context (arguments args &optional source-path (command-name "taffish"))
   (let* ((user (han.os:current-user))
@@ -384,7 +376,7 @@
 (defun %read-taf-source-file (path)
   (unless (%string-suffix-p ".taf" path)
     (error "path must point to a .taf file, got: ~S" path))
-  (let ((file (han.path:file-exists-p path)))
+  (let ((file (taf.core::%probe-taf-source-file path)))
     (unless file
       (error "TAF source file does not exist: ~A" path))
     (values (%ensure-taf-source-size
@@ -424,7 +416,7 @@
                     (cons "shellSha256" digest) (cons "shellPart" (subseq shell offset end))))))
 
 (defun %compile-preview (shell source program arguments &optional file)
-  (let ((path (when file (han.path:->namestring file))))
+  (let ((path (when file (han.host:native-namestring file))))
     (if (some (lambda (key) (nth-value 1 (gethash key arguments)))
               '("offset" "limit" "shellSha256"))
         (let ((page (%shell-page shell arguments)))
@@ -461,10 +453,10 @@
           (%tool-success
            "TAF file compiled. Nothing ran."
            (list :ok t
-                 :path (han.path:->namestring file)
+                 :path (han.host:native-namestring file)
                  :summary (%taffish-source-summary source program))))
       (error (c)
-        (%compiler-failure c :path (han.path:->namestring file))))))
+        (%compiler-failure c :path (han.host:native-namestring file))))))
 
 (defun %call-taffish-compile-file (arguments)
   (multiple-value-bind (source file)
@@ -478,5 +470,5 @@
       (%read-taf-source-file (%required-json-string arguments "path"))
     (let ((program (%parse-taffish-source source)))
       (%source-summary-result
-       (append (list :path (han.path:->namestring file))
+       (append (list :path (han.host:native-namestring file))
                (%taffish-source-summary source program arguments))))))

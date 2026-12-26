@@ -85,7 +85,9 @@ echo backend-specific args
 2. `:force-backend`
 3. tag 中请求的 backend kinds
 
-如果 `:force-backend` 设置了，并且 tag 允许 `:container`，则会优先使用强制后端。否则按可用后端和顺序选择。
+若设置了 `:force-backend`，候选中含 `:container` 的标签（包括 `<docker/container:...>`）
+必须使用该后端，不可用时编译失败。其余情况按顺序选择首个可用候选，遇到 `container`
+时在原位展开。自动拉取的诊断和失败处理见[镜像拉取](../../../standards/zh-CN/runtime-container-spec.md#镜像拉取)。
 
 ## Docker 与 Podman
 

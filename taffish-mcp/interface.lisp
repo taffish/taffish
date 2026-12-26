@@ -328,7 +328,7 @@
                           ((member reason '("missing" "not-adopted" "private" "template") :test #'equal)
                            (format nil "~A No typed plan. Read same-version help or use taffish_summarize_app_usage when available. With exact user argv, local Index and source, taffish_compile_app_invocation can preview the wrapper only."
                                    (cond ((member reason '("missing" "not-adopted") :test #'equal)
-                                          "Check taffish_check_outdated for the exact installed release. A recommendation can be missing, unknown or in conflict. Preview with taf upgrade --interfaces APP VERSION-ID --dry-run in the original scope. Add --system for system installs. Ask before any update.")
+                                          "Check taffish_check_outdated in the original scope. A recommendation can be missing, unknown or in conflict. Record the installed version_id unchanged. Preview with taf upgrade --interfaces APP SELECTOR --dry-run --json. Use the matching selector (vv1.2.3-r1 for v1.2.3-r1) or replace APP SELECTOR with the exact versioned artifact name. Keep --system for system installs. Verify version_id and ask before any update.")
                                          ((equal reason "private") "Check the private project's bundled interface.")
                                          (t "A template has no verified usage."))))
                           ((equal reason "damaged")

@@ -16,6 +16,9 @@
 help 是公开 CLI 表面的一部分。`taf --help` 应保持简洁，而 `taf help <command>`
 和 `taf <command> --help` 应把用户带到同一份 command-specific help 文本。
 
+调用已安装的 App 时，参照[包装器调用](../../../standards/zh-CN/argument-passing.md#包装器调用)
+确认程序名、分辨 `--` 的位置并用 `--compile` 预览参数。
+
 顶层帮助依次提供项目、Hub、系统命令，再给出入门示例、语言设置和官网/Hub/支持邮箱。
 描述中应区分刷新索引与升级应用，并明确 doctor 默认只读。联系信息只放在顶层帮助，
 不重复加入每个子命令或机器输出。`--version` 保持单行命令名和版本号。
@@ -90,7 +93,9 @@ user
 | `taf upgrade --interfaces` | 仅预演已安装版本的资料更新，须指定一个精确版本或 `--all-installed`。 |
 | `taf prune` | 输出 dry-run cleanup 计划；必须显式 `--yes` 才会删除本地旧 app 版本。 |
 
-用 `taf which APP VERSION-ID --json` 查看实际启用的资料，`taf outdated --json` 查看与本地索引的比较结果。[单独更新资料](../taf-core/hub-maintenance.md#单独更新已安装版本的说明)接受一个包名或命令名加完整 ID、一个带版本的产物名，或选定作用域下的全部已安装版本。
+用 `taf which APP SELECTOR --json` 查看实际启用的资料，`taf outdated --json` 查看与本地索引的比较结果。[单独更新资料](../taf-core/hub-maintenance.md#单独更新已安装版本的说明)接受一个包名或命令名加完整选择串、一个带版本的产物名，或选定作用域下的全部已安装版本。
+
+复用 `taf info` 精简 JSON 中的[选择串](../../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 
 前两条命令假设个人范围已安装 `agat 1.7.0-r1`，且本地索引为该版本推荐了参数资料。预演显示 `would-update` 时，用第二条命令按产物名执行更新。若显示 `current`，可跳过这一步。最后一条命令预演同一范围的全部已安装版本。
 

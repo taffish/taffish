@@ -120,6 +120,14 @@ It includes version-independent admission (PLINK2-style and maintenance
 versions), explicit Latest/Pre-release/non-Latest creation, channel conflicts,
 strict Release identity, old/new/missing journals, post-create outage recovery,
 tag-only compatibility, and no-op retries that preserve a later Latest pointer.
+`taf-project/publish-concurrent-channels` pauses one publisher during preflight
+and checks competing channels, dry runs and recovery after a lost tag response.
+`taf-project/run-stdin-process-boundary` tests all eight combinations of open
+and closed standard descriptors with binary input and a nonzero exit status.
+If a separate `taf --version <&-` probe reproduces the CCL heap startup
+failure, that development runtime exercises explicit `/dev/null` redirection
+instead. Both official runtimes must handle descriptors closed by the caller.
+
 The fake GitHub transport requires `--verify-tag` and an explicit Latest policy;
 these tests do not create any real repository, tag, Release, or container image.
 
@@ -148,6 +156,9 @@ Current suites:
   `<container:...>` backend selection for structured `$@[...]` arguments,
   plus concurrent delivered-binary
   compilation to catch temporary-file collisions and process cross-talk.
+  `--filter taffish/container-runtime-` then runs generated scripts against
+  recording backends to check cold and warm image caches, stream separation,
+  failed pulls, exit codes and literal home and working directory paths.
   `taffish/argument-contract.py` adds offline compiler cases for scalar text, block
   token forwarding/display, raw and quoted `*ARGV*`, command-mode shell text,
   three-level compilation, delayed expansion, empty input, source-only inline
@@ -177,6 +188,12 @@ Current suites:
   and offline publish transaction recovery at each remote boundary. Fake
   Git/GitHub commands record mutations, exit status, stdout/stderr, and
   before/after state snapshots without contacting a remote service.
+  `--filter taf-project/flow-backend` runs three nested projects with built
+  wrappers and recording backends. It checks explicit and ambient choices,
+  concrete and generic steps, wrapper arguments and the shell environment.
+  `--filter taf-project/utf8-project-writes` checks UTF-8 output through
+  `taf run` and a built wrapper, Flow manifest contents and permission bits
+  after a dependency change, and unchanged inode and mtime on a repeat build.
   `--filter taf-project/wrapper-history-concurrency` runs 32 instances of a
   generated wrapper and eight native history writers against one file. It matches
   each wrapper's PID, original arguments (including long UTF-8 strings), working directory and
@@ -387,18 +404,23 @@ python3 -I test/installer/platform-packages.py
 The first test runs the [unified signing and packaging script](../target/make-sha-asc.sh) against temporary payloads and disposable GPG keys. It covers the default sign-then-package path, separate-stage retries, signature reuse, UTF-8 settings passed to GPG, input locking, existing-output protection, and signing or compression failure recovery. The generated archive signer is tested separately; no maintainer key is used. macOS transport-part tests cover ordered reassembly, size boundaries, existing-output protection and split-only operation without modifying the original archive. Linux archives remain unsplit.
 The second test uses a temporary GPG key and two installer copies pinned to its fingerprint.
 For each provider and platform, it installs the 0.11.0 fixture and upgrades the same prefix
-to 0.12.0 and then to the default 0.13.1. It checks that user files survive both upgrades.
+through 0.12.0 and 0.13.1 to the default version in `taffish.asd`. It checks that user files
+survive every upgrade and that the managed Skill is present at each supported version.
 The suite covers GitHub Release downloads and raw fallback, Gitee/macOS part reassembly,
 both archive formats, dry runs, local package selection and renamed archives.
 Missing, damaged, reordered or mismatched parts must be rejected before installation.
 Failure at either verification layer must preserve the existing installation.
 The tests cover the Linux notice before program execution, installation without a terminal under revision 2, explicit acceptance, refusal or EOF under older terms, `--show-runtime-license`, receipt fields and license rollback.
 The personal Skill fixture also exercises the 0.13.0 to 0.13.1 transition.
-For release acceptance, use the actual signed 0.13.0 and 0.13.1 packages on both platforms.
+
+For 0.13.2 release acceptance, use the actual signed 0.13.1 and 0.13.2 packages on both platforms.
 Check a clean install and an in-place upgrade through each installer using `--verify gpg`.
-Keep the same scope and prefix. Confirm that all three commands report 0.13.1,
+Keep the same scope and prefix. Confirm that all three commands report 0.13.2,
 the receipt identifies the new archive, managed Skill files match the new package
-and existing configuration and user files survive the upgrade.
+and existing configuration and user files survive the upgrade. Run an existing
+standard App launcher with the new compiler, including a check of `TAFFISH`
+and `PATH`. Test re-exported scripts separately. Reconnect MCP and compare
+its offline references with the matching English standards.
 
 In a temporary home, check each command path with an unrelated namesake and a misleading version prefix. Rejection must preserve the original bytes. Remove execute permissions from a managed binary and reinstall. All three commands must report the expected version. Parse receipts, including those for paths containing spaces, non-ASCII text or a literal backslash. Exercise system-directory creation under different masks with and without the Skill. Verify that existing permissions survive, and test access as an ordinary account separately.
 
@@ -410,16 +432,16 @@ test/run-tests.sh --target-dir "$scratch/release/target"
 
 For 0.12.0 and later, preparation reads `target/packages-<version>/`, verifies both archive digests
 against the signed manifest and installs the native package using `--local --verify gpg`. The external suite receives the installed
-programs together with their original signed inner manifest. For 0.13.1,
+programs together with their original signed inner manifest. For both platforms,
 [the transport check](verify-release-parts.py) verifies the Gitee part names,
 order and hashes. Each part must match its byte range in the authenticated
 macOS archive. The 0.11.0 branch checks all six raw binaries.
 
-On Linux, the 0.13.1 custom prefix check requires revision 2 and verifies
+On Linux, the 0.13.x custom prefix check requires revision 2 and verifies
 `runtime_license_acceptance = "installation"`. The 0.12.0 check still uses
 `--accept-runtime-license`.
 
-For 0.13.1, preparation also installs the package into a second temporary
+For 0.13.x, preparation also installs the package into a second temporary
 home using the Gitee installer in local mode with `--accept-runtime-license`.
 On Linux this records `flag` in the receipt. The script checks both personal
 discovery links, the installed files and executable bits, and the
@@ -448,7 +470,7 @@ toolchain prerequisites; it does not reimplement the standard POSIX userland.
 
 ### Bundled Skill
 
-For 0.13.1, compare both archives with [the file and mode list](../install/skill-files.txt).
+For this release, compare both archives with [the file and mode list](../install/skill-files.txt).
 Check personal discovery in an isolated `HOME` with no prefix or home overrides.
 Keep system-link tests confined to fixture directories. Exercise both the source
 and installed Skill, passing the directory that contains `SKILL.md` (a discovery
@@ -473,7 +495,7 @@ The `--paired` check uses two temporary stdio connections to compare matching an
 
 The installed MCP check must resolve the bound executable without a server
 override or a TAFFISH directory on `PATH`. Use only version, tool-list and
-configuration queries. On 0.13.1 an unset mode and explicit `classic` expose
+configuration queries. In this release, an unset mode and explicit `classic` expose
 management tools. Explicit `readonly` and unrecognized values exclude them.
 Execution is disabled in all these cases. Use a stand-in for `execute`
 pass-through. Test client discovery separately.

@@ -16,7 +16,7 @@ Publish handles:
 6. Optional GitHub Release creation.
 7. Automatic continuation after an interrupted matching publish.
 
-The default is dry-run, so it does not publish or write a publish journal.
+The default dry run writes neither a publish journal nor a publish history event.
 
 Publish the App source and keep generated wrappers and snapshots local.
 `taf check` reports whether `target/` exists. A missing directory does not block
@@ -64,7 +64,7 @@ overwrites a tag or GitHub Release to simulate rollback.
 
 ## Automatic Resume
 
-After an interruption, repeat the original command with the same options.
+Once publication has started, resume with the same options and Release notes.
 No `--resume` flag is needed. For example, if you started the release with
 the command below, run it again.
 
@@ -106,11 +106,31 @@ source of truth; the journal does not authorize skipping an inconsistent build.
 
 ## Publish Journal
 
-Non-dry-run publication records intent and last-known progress under:
+With the same TAFFISH user home, only one `--yes` command at a time can
+publish a given repository and tag. A second attempt stops with
+`[publish:conflict]` before reading the journal. Wait for the first command
+to finish and check its result before retrying. The adjacent `.json.lock`
+file can remain after the lock is released. Leave it in place. A dry run
+takes no lock and reserves no channel.
+
+With `--yes`, TAFFISH checks any existing journal before inspecting the remote
+repository. Once that preflight passes, it saves intent before building or
+changing the local Git repository, then records progress here:
 
 ```text
 $TAFFISH_USER_HOME/history/publish/<owner>--<repo>/<tag>.json
 ```
+
+**New publication in 0.13.2.** A failed initial repository check can leave a
+failure history event but creates no journal. Check the URL and access first.
+If the repository really is missing, preview again with `--create-repo` and
+the intended visibility. Add `--yes` only after reviewing the plan.
+
+**Existing journal, including one from 0.13.1.** A failed repository check
+leaves the journal intact. Keep the original options even if `commit` is empty.
+If you omitted `--create-repo`, restore access or create the missing repository
+manually and verify its visibility and release protections. Preview the original
+command without `--yes` before resuming. Do not delete the journal to change options.
 
 The journal records the repository, tag, target commit, build intent, release intent,
 repository-policy intent, last processed phase, and last confirmed phase. It is

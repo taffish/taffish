@@ -178,7 +178,11 @@ Non-dry-run side effects:
 3. `git add/commit/tag/push`.
 4. Optional `gh repo create`.
 5. Optional `gh release create`.
-6. Writes a publish journal under the TAFFISH user home.
+6. Writes a [publish journal](../taf-core/project-publish.md#publish-journal) under the TAFFISH user home after repository preflight and before build or local Git changes.
+
+If initial repository preflight fails with no existing journal, correct the
+options and preview again with `:dry-run t`. Existing journals still require
+matching intent, including `:create-repo-p`.
 
 Safety note: TAFFISH does not take over GitHub login. Authentication must be configured externally by the user.
 

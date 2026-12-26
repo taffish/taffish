@@ -6,7 +6,7 @@ Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl`. Check the 
 
 ## Set up a practice directory
 
-Start at the root of a TAFFISH source checkout. Check that both `taf` and `taffish` are at 0.13.1. Use the same shell throughout. The examples write the practice projects in a new temporary directory.
+Start at the root of a TAFFISH source checkout. Check that both `taf` and `taffish` are at 0.13.2. Use the same shell throughout. The examples write the practice projects in a new temporary directory.
 
 ```sh
 repo=$PWD

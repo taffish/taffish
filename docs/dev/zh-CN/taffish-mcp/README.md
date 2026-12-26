@@ -161,7 +161,8 @@ Package 维护工具以 planner 为核心。`taffish_check_outdated`、
 2. MCP server 进程环境中的 `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。
 3. 自动后端选择。
 
-这只会影响通用 `<container:...>` tag 的生成 shell。编译工具仍然不会执行 shell 或启动容器。
+本次编译中，候选含 `container` 的标签（包括 `<docker/container:...>`）都受此设置影响。
+仅列出具体后端的标签保留声明顺序。编译工具不会执行 shell 或启动容器。详见[后端选择](../../../standards/zh-CN/runtime-container-spec.md#后端选择)。
 
 MCP compile 工具也会继承 MCP server 进程中的本机 runtime arg 环境变量：
 

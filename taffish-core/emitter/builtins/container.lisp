@@ -456,6 +456,13 @@ selection against AVAILABLE-BACKENDS."
 (defun %podman-or-docker-workdir (taf-result)
   (%effective-container-workdir taf-result))
 
+(defun %container-literal (&rest parts)
+  "Quote one generated shell word, retaining ordinary double-quoted paths."
+  (let ((word (apply #'concatenate 'string parts)))
+    (if (some (lambda (ch) (member ch '(#\$ #\` #\" #\\))) word)
+        (han.os:escape-sh-token word)
+        (taffish.core::%format-character-string "\"~A\"" word))))
+
 (defun %podman-or-docker-default-run-args-list (backend taf-result)
   "Return docker/podman default run args as an ordered list of strings."
   (declare (ignore backend))
@@ -474,12 +481,12 @@ selection against AVAILABLE-BACKENDS."
       (setf args
             (append args
                     (list "-v"
-                          (taffish.core::%format-character-string "\"~A:~A\"" host-homedir container-home)))))
+                          (%container-literal host-homedir ":" container-home)))))
     (when (and mount-workdir-p host-workdir)
       (setf args
             (append args
                     (list "-v"
-                          (taffish.core::%format-character-string "\"~A:~A\"" host-workdir host-workdir)))))
+                          (%container-literal host-workdir ":" host-workdir)))))
     (dolist (mount extra-mounts)
       (setf args
             (append args
@@ -490,12 +497,12 @@ selection against AVAILABLE-BACKENDS."
         (setf args
               (append args
                       (list "-e"
-                            (taffish.core::%format-character-string "\"HOME=~A\"" container-home)))))
+                            (%container-literal "HOME=" container-home)))))
       (when user
         (setf args
               (append args
                       (list "-e"
-                            (taffish.core::%format-character-string "\"USER=~A\"" user))))))
+                            (%container-literal "USER=" user))))))
     args))
 
 (defun %podman-or-docker-config-run-args-list (backend taf-result)
@@ -577,12 +584,16 @@ selection against AVAILABLE-BACKENDS."
       "    :"
       "else"
       (taffish.core::%format-character-string "    echo \"[TAFFISH] Pull image: ~A\" >&2" image)
-      (taffish.core::%format-character-string "    ~A pull ~S" command image)
+      (taffish.core::%format-character-string "    ~A pull ~S >&2 || {" command image)
+      "        taffish_pull_status=$?"
+      (taffish.core::%format-character-string "        echo \"[TAFFISH] ~A pull failed: ~A\" >&2" command image)
+      "        exit \"$taffish_pull_status\""
+      "    }"
       "fi"
       ""
-      (taffish.core::%format-character-string "~A run --rm -i -w ~S~@[ ~A~] ~S ~A"
+      (taffish.core::%format-character-string "~A run --rm -i -w ~A~@[ ~A~] ~S ~A"
               command
-              workdir
+              (%container-literal workdir)
               (and run-args-string
                    (not (string= "" (%clean-string run-args-string)))
                    run-args-string)
@@ -725,12 +736,12 @@ selection against AVAILABLE-BACKENDS."
             (append args
                     (list "--no-home"
                           "--bind"
-                          (taffish.core::%format-character-string "\"~A:~A\"" host-homedir container-home)))))
+                          (%container-literal host-homedir ":" container-home)))))
     (when (and mount-workdir-p host-workdir (not home-bind-covers-workdir-p))
       (setf args
             (append args
                     (list "--bind"
-                          (taffish.core::%format-character-string "\"~A:~A\"" host-workdir host-workdir)))))
+                          (%container-literal host-workdir ":" host-workdir)))))
     (dolist (mount extra-mounts)
       (setf args
             (append args
@@ -763,9 +774,9 @@ selection against AVAILABLE-BACKENDS."
     (if pass-user-env-p
         (%join-non-empty-strings
          (when container-home
-           (taffish.core::%format-character-string "HOME=~S" container-home))
+           (taffish.core::%format-character-string "HOME=~A" (%container-literal container-home)))
          (when user
-           (taffish.core::%format-character-string "USER=~S" user)))
+           (taffish.core::%format-character-string "USER=~A" (%container-literal user))))
         "")))
 
 (defun %apptainer-sif-name-shell (image)
@@ -812,7 +823,7 @@ selection against AVAILABLE-BACKENDS."
                (append
                 mksquashfs-lines
                 (list "    echo \"[TAFFISH] Pull apptainer image: $taffish_pull_ref\" >&2"
-                      (taffish.core::%format-character-string "    if ~A pull \"$taffish_sif_file\" \"$taffish_pull_ref\"; then"
+                      (taffish.core::%format-character-string "    if ~A pull \"$taffish_sif_file\" \"$taffish_pull_ref\" >&2; then"
                               apptainer-command)
                       "        :"
                       "    else"
@@ -875,12 +886,12 @@ selection against AVAILABLE-BACKENDS."
      (list
       "fi"
       ""
-      (taffish.core::%format-character-string "~@[~A ~]~A exec --pwd ~S~@[ ~A~] \"$taffish_sif_file\" ~A"
+      (taffish.core::%format-character-string "~@[~A ~]~A exec --pwd ~A~@[ ~A~] \"$taffish_sif_file\" ~A"
               (and env-prefix
                    (not (string= "" (%clean-string env-prefix)))
                    env-prefix)
               apptainer-command
-              workdir
+              (%container-literal workdir)
               (and exec-args-string
                    (not (string= "" (%clean-string exec-args-string)))
                    exec-args-string)

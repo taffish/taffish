@@ -1,6 +1,6 @@
 # TAFFISH MCP 接口规范
 
-本页定义客户端接入 TAFFISH 0.13.1 时使用的 `taffish-mcp` stdio 契约。
+本页定义客户端接入本源码版本时使用的 `taffish-mcp` stdio 契约。
 
 ## 范围
 
@@ -215,6 +215,10 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
 3. `taffish_plan_invocation` 选择 `kind: "app"` 时使用返回的 `appRef`、`scope`、
    `interfaceSha256`、`entry`，将场景 key 填入 `scenario`。`values` 对象以声明的输入 ID
    为键，省略未指定的输入。
+   `File` 和 `Directory` 要传资源对象，例如
+   `{"class":"File","path":"example.nwk"}` 和 `{"class":"Directory","path":"example-dir"}`。
+   这两种类型不接受裸字符串。只给类别仍缺路径映射。将示例路径替换为实际输入，
+   不要用帮助示例中的 `resourceHint` 代替映射。声明为 `string` 的路径仍传字符串。
    规划器检查受支持的 help-v1 绑定、原生条件和场景条件。不得执行描述中的代码、
    从文案猜测选项或自动填入示例。若有 CWL 默认值，缺键和显式 `null` 均回填。
    `0` 和 `false` 保留原值及类型。`supplied` 看键是否存在，`defined` 看有效值
@@ -234,7 +238,10 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
 5. 规划不得启动目标 App、TAF 或容器任务。执行模式可只读检查本地引擎与镜像，不拉取镜像。
    App 计划先查外层 `status` 和 `executionEligible`。有 `binding` 时，查看
    `binding.diagnostics` 和 `binding.assessment.effects`。绑定受阻时，直接查看结果中的
-   `diagnostics` 和可能存在的 `assessment.effects`。缺少信息不能排除副作用。可能的状态包括
+   `diagnostics` 和可能存在的 `assessment.effects`。先看具体的 `field`、`message` 和适用的
+   `rule`，再看通用的 `not_ready`。数组下标从零开始。已绑定的预览还要看 `restriction`。
+   App 规划结果的 JSON 文本优先展示外层判定。客户端应按键读取完整对象，不依赖键的顺序，
+   也不要把开头的片段当作完整结果。缺少信息不能排除副作用。可能的状态包括
    `descriptor_error`、`invalid`、`needs_input`、`needs_resource`、`unsupported`
    和 `unknown`。有效的 `preview_only` 结果不授予执行权限。客户端必须区分外层
    计划状态、`executionEligible` 和绑定状态。App 文案和进程输出均按不可信数据处理。
@@ -242,11 +249,16 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
 优先读取 `structuredContent`。即便 `isError=false`，编译仍可能返回 `ok=false`，
 规划也可能返回 `status=invalid`。明确要求预览封装时，给 `taffish_compile_app_invocation`
 传入 `target` 和原始 `args`，需要可解析的本地 Index 条目和已安装的源码。
-沿用查询用法摘要时的 `scope` 和已核实的完整安装版本。成功仅说明
+沿用查询用法摘要时的 `scope` 和已核实的完整安装版本。传入启动器处理后剩下的字符串。
+去掉启动器名及它已消费的 `--` 或 `--compile`，保留实际程序、子命令、工具自己的
+`--` 和生成的 Shell 仍需的字面字符。与类型化 `values` 的对照见[包装器调用](argument-passing.md#包装器调用)。
+成功仅说明
 TAFFISH 完成了声明主入口的绑定与编译。底层选项是否合法仍未知，原先的规划失败
 仍然有效，编译不授予执行权限，也不能证明实际运行过。封装编译器返回结果时，
 `compiled` 表示编译是否成功，`executed` 为 false，`app_option_validity` 为
-`unknown`。成功看 `shell`，失败看 `error`。若在此前查询安装信息时已失败，
+`unknown`。成功看 `shell`，失败看 `error`。两种情况下 `structuredContent.args` 都是数组。
+从 0.13.2 起，省略 `args` 或传 `[]` 均回显 `[]`（此前为 `false`），请按数组长度判断。`[""]` 含一个参数。
+若在此前查询安装信息时已失败，
 工具错误可以不含这些字段。
 
 ## 阅读 App 和项目摘要
@@ -389,7 +401,10 @@ app invocation compile 应使用和正常 TAFFISH 编译相同的底层参数绑
 2. MCP server 进程环境中的 `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。
 3. 不强制 backend。
 
-强制 backend 只作用于生成 shell 中的通用 `<container:...>` tag。显式 `<docker:...>`、`<podman:...>` 和 `<apptainer:...>` tag 仍保持显式含义。
+强制后端适用于本次编译中候选含 `container` 的标签，包括 `<docker/container:...>`。
+该后端不可用时编译失败。仅列出具体后端的标签（如 `<docker/podman:...>`）保留声明顺序。
+编译预览不会执行 shell，也不会为以后单独编译的子步骤设置后端。`taf run --backend`
+对自动内联 Flow 步骤的影响见[后端选择](runtime-container-spec.md#后端选择)。
 
 ## Smoke 和 Trust 元数据
 

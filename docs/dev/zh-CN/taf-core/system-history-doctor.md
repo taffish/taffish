@@ -154,10 +154,12 @@ Hub 默认文本在所选作用域内按问题类型/状态和处理策略汇总
 摘要渲染不会删除返回结果中的条目。
 
 按照报告的作用域和路径决定恢复方式。先备份本地修改，用
-`taf install APP VERSION-ID --repair --user --dry-run`（或 `--system`）预览并核对安全分类。
+`taf install APP SELECTOR --repair --user --dry-run`（或 `--system`）预览并核对安全分类。
 旧安装须明确指定精确版本。doctor 不调用 repair，也不补写旧清单。repair 拒绝私有来源、
 自定义 launcher 和未知 schema；权限与兼容性仍需所有者核对。全部目标选择、只读预检
 及事务限制见[显式修复](hub-maintenance.md#显式修复)。
+
+复用 `taf info` 精简 JSON 中的[选择串](../../../standards/zh-CN/hub-index-spec.md#version-id)前，先核对 `version_id`。例如，原始 ID 为 `v1.2.3-r1` 时传 `vv1.2.3-r1`。
 
 专项模式拒绝 `--init` 和 `--shell`，不探测 backend，不执行 app、不联网、不改文件或权限。
 在 `taffish.doctor/v1` 中增量增加 `check` 和 `exit_code`：出现 error/unknown 时退出 1，
@@ -227,7 +229,7 @@ system cache 对所有用户可写但没有 sticky bit 时属于 error。doctor 
 一个版本可以有多个问题。不可读或不安全路径会提示检查不完整；枚举数量不代表
 全部验证通过。`--verbose` 和 JSON 保留完整证据。旧构建清单缺失表示未验证，不表示已损坏。
 
-对已通过验证的软件，`taf doctor hub` 单独检查已安装的参数资料。在 `--json` 输出中查找 `id` 为 `hub_interface` 的诊断项。资料无效时，`status` 为 `error`，无法完成检查时为 `unknown`。仅缺少可选资料不算故障。请保留本地文件，用 [`taf which APP VERSION-ID --json`](hub-list-which.md#hubwhich) 查看证据后再决定如何处理。
+对已通过验证的软件，`taf doctor hub` 单独检查已安装的参数资料。在 `--json` 输出中查找 `id` 为 `hub_interface` 的诊断项。资料无效时，`status` 为 `error`，无法完成检查时为 `unknown`。仅缺少可选资料不算故障。请保留本地文件，用 [`taf which APP SELECTOR --json`](hub-list-which.md#hubwhich) 查看证据后再决定如何处理。
 
 需要同时检查历史版本的修复时，使用 `taf install --all-installed --repair --user`
 （系统安装改用 `--system`），完整审阅计划后才加 `--yes`。`--all --repair` 仍只选择

@@ -6,6 +6,8 @@
 列表。选择写法时，需要区分下一层需要的是 shell 源码、多个参数，还是供人阅读的
 展示文本。这不是新增的引用模式，也不是自动安全保证。
 
+使用已安装的 App 时，见[包装器调用](#包装器调用)中的终端、Flow 和 MCP 对照。
+
 ## 必填位置参数
 
 下例从 1 起连续编号，直接用 `::$1::`、`::$2::` 指代必填的输入路径和输出路径。
@@ -200,6 +202,54 @@ taffish ./entry.taf printf "'<%s>\n'" "'sample A.fa'"
 生成 `printf '<%s>\n' 'sample A.fa'`，执行后输出 `<sample A.fa>`，不会输出
 `DEFAULT`。如果仅传入 `"sample A.fa"` 而没有字面的内层引号，空格连接时会丢失
 这一参数边界。若第一个参数以 `-` 开头，则仍使用原 block 内容。
+
+## 包装器调用
+
+先用 `taf which` 或 `taffish_locate_app` 确认已安装的启动器，再看该版帮助。
+假设 `taf-suite` 指向示例版本 `taf-suite-v1.0-r1`，其 `<taf-app:container:…>`
+默认正文为 `suite ::*ARGV*::`。其他 App 的程序名和转发规则可能不同。
+
+| 用途 | 终端写法 | 本例行为 |
+| --- | --- | --- |
+| 查看包装版本 | `taf-suite --version` | 启动器显示包信息。 |
+| 查看上游版本 | `taf-suite -- --version` | 首个实参是选项，使用默认正文，在容器中运行 `suite --version`。 |
+| 调用子命令 | `taf-suite suite report` 或 `taf-suite -- suite report` | 两者都运行 `suite report`。 |
+| 调用独立程序 | `taf-suite solo` | 直接运行 `solo`。同理，`taf-suite report` 和 `taf-suite -- report` 都会尝试运行名为 `report` 的程序。 |
+
+**迁移同一条调用。** 只有直接运行时，启动器才消耗开头的 `--`。上游程序自己的
+`--` 要原样保留，例如 `suite report -- x`。
+
+| 入口 | 同一安装版本的写法 |
+| --- | --- |
+| 终端预览 | `taf-suite --compile suite report` |
+| Flow 的 `<taffish>` 块内 | `[[taf: taf-suite-v1.0-r1 suite report ]]` |
+| MCP 用 `taffish_compile_app_invocation` 预览 | `target` 为 `taf-suite-v1.0-r1`，`args` 为 `["suite","report"]`。 |
+
+内联调用会补入 `--compile`。若把启动器分隔符也带进预览或内联调用，
+本例就会生成 `suite -- suite report`。
+
+**保留标题原值。** 假设这条简单命令接受 `--title`，并将参数拼成 shell 文本。
+目标是让上游只收到一个标题值 `A (B)`。
+
+| 输入位置 | 示例 |
+| --- | --- |
+| `taffish_plan_invocation` 的 `values` 片段，前提是描述已声明该字段及编码 | `{"title":"A (B)"}` |
+| `taffish_compile_app_invocation` 的原始 `args` | `["suite","report","--title","'A (B)'"]` |
+| POSIX shell 预览 | `taf-suite --compile suite report --title "'A (B)'"` |
+
+规划时由绑定器按声明编码原值。手写命令时，调用端 shell 去掉外层双引号。
+内层单引号随参数传给包装器，在生成的 shell 中保护标题。
+少了这层引号，括号可能引发语法错误，含空格的路径也可能悄悄拆成多项。
+在接收端核对参数个数、顺序和每一项原值。普通 argv 和逐项编码的实传参数块无需
+额外加引号。含撇号的文本、不同模板及多层展开要另行检查。
+
+**定位失败。** `--compile` 和 MCP 预览只生成 shell，无法验证上游选项或运行结果。
+`Rscript -e` 表达式中的分号可能使调用进入 heredoc。外层 `sh -n` 通过时，内层 Bash
+仍可能报错。先确认宿主展开后的正文，再用 `bash -n` 检查实际传给 Bash 的内容。
+复杂表达式优先放入已检查的脚本文件。
+单独运行目标命令，立即用 `taf_status=$?` 保存退出状态，再读日志。
+若 Shell 遇错退出，在 `if` 的失败分支中取值，避免 `tail` 成功掩盖失败。
+区分本次新生成的结果和已有文件。
 
 ## 快速入门
 

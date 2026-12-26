@@ -457,7 +457,8 @@
                            (%app-descriptor-index descriptor :command-name)))
          (files (%app-files descriptor))
          (main-file (getf files :main-file))
-         (runtime-args (%app-runtime-args arguments)))
+         (runtime-args (%app-runtime-args arguments))
+         (echo-args (or runtime-args #())))
     (unless (%app-source-available-p descriptor)
       (error "TAFFISH app source is not locally installed: ~A"
              (getf descriptor :query)))
@@ -480,7 +481,7 @@
                    :notice "TAF wrapper only. The underlying tool might accept or reject these options. Neither conclusion follows from compilation."
                    :target (getf descriptor :query)
                    :command-name command-name
-                   :args runtime-args
+                   :args echo-args
                    :path (han.path:->namestring file)
                    :shell shell
                    :bytes (%utf8-byte-length shell)
@@ -489,5 +490,5 @@
           (%compiler-failure c :compiled nil :executed nil :app-option-validity "unknown"
                              :target (getf descriptor :query)
                              :command-name command-name
-                             :args runtime-args
+                             :args echo-args
                              :path (han.path:->namestring file)))))))

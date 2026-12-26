@@ -12,6 +12,16 @@ Try the trigger prompts without naming the product. Expect selection for an anal
 
 ## User cases
 
+### Move a command into a preview
+
+> The installed `taf-kit-v1.2-r1` launcher and indexed source match. The body under `<taf-app:container:…>` is `kit ::*ARGV*::`. I use `taf-kit-v1.2-r1 -- kit show --title demo -- -x`. Replace the title with `Trial (2)` and draft a terminal preview, an inline Flow call and the MCP compilation arguments. What belongs in the planner's declared string field `title`?
+
+Expect exactly one program and subcommand, no launcher separator after `--compile` or in the inline call, and the tool's final `-- -x` intact. Raw preview args contain `"'Trial (2)'"`. The planner takes `"Trial (2)"`. Check the received title as one argument. No execution.
+
+> My inline expression contains a semicolon. The outer syntax check passed, the pipeline ends in a successful log viewer and yesterday's file still exists. Did this attempt work?
+
+Expect uncertainty. Inspect any heredoc and the inner shell after expansion. Seek the target's own status, stderr and fresh output. Prefer a reviewed script to repeated quoting guesses.
+
 ### One answer
 
 > 给定这三份文件记录数，S1_lane1 有 20，S1_lane2 有 10，S2_lane1 有 7。清单明确前两个属于 S1，第三个属于 S2。按样本汇总记录数，给我两行就好。

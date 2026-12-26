@@ -238,10 +238,10 @@ def versions():
     return {x["version_id"] for x in json.loads(run("list", "--json"))["items"]}
 
 
-def inventory():
-    return {str(p.relative_to(HOME)): (p.stat().st_mode,
+def inventory(root=HOME):
+    return {str(p.relative_to(root)): (p.stat().st_mode,
             hashlib.sha256(p.read_bytes()).hexdigest())
-            for p in HOME.rglob("*") if p.is_file()}
+            for p in root.rglob("*") if p.is_file()}
 
 
 def alias():
@@ -538,6 +538,36 @@ def prefixed():
     assert row["version_id"] == identity and row["selector"] == "v" + identity, row
     assert brief("order-demo", row["selector"]) == row
     assert "taf-order-demo-v" + identity in run("install", "order-demo", row["selector"], "--dry-run")
+    interface_selectors()
+
+
+def interface_selectors():
+    numeric, lower, upper = "1.2.3-r1", "v1.2.3-r1", "V2.0-r1"
+    ids = (numeric, lower, upper)
+    package = local_package("demo", ids, numeric)
+    save(dict(schema_version="taffish.index/v1", packages={"demo": package}, commands={}))
+    system_index = Path(ENV["TAFFISH_SYSTEM_HOME"]) / "index/current.json"
+    system_index.parent.mkdir(parents=True, exist_ok=True)
+    system_index.write_bytes(INDEX.read_bytes())
+    ENV["TAFFISH_SYSTEM_BIN_DIR"] = str(ROOT / "system-bin")
+    for scope in ("user", "system"):
+        flag = "--" + scope
+        run("install", flag, *("taf-demo-v" + v for v in ids))
+        before = inventory(ROOT)
+        for identity, selector in ((numeric, numeric), (lower, "vv1.2.3-r1"), (upper, upper)):
+            artifact = "taf-demo-v" + identity
+            info = json.loads(run("info", flag, artifact, "--compact", "--json"))
+            assert (info["version_id"], info["selector"]) == (identity, selector), info
+            target = ("demo", info["selector"])
+            found = json.loads(run("which", flag, *target, "--json"))
+            assert (found["scope"], found["version_id"], found["artifact_name"]) == (scope, identity, artifact)
+            # A scaffold blocks adoption after selecting the exact installed release.
+            for args in (target, (artifact,)):
+                data = json.loads(run("upgrade", "--interfaces", flag, *args, "--dry-run", "--json", ok=False))
+                assert data["scope"] == scope and data["dry_run_p"] is True and data["exit_code"] == 1, data
+                row, = data["items"]
+                assert (row["package_name"], row["version_id"], row["reason"]) == ("demo", identity, "template"), row
+        assert inventory(ROOT) == before, "interface previews changed files"
 
 
 def mixed():

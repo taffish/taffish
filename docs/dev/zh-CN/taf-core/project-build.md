@@ -13,8 +13,7 @@ build 是把项目目录变成可安装 artifact 的步骤。它输出：
 5. 对 flow 项目的 dependencies 同步。
 
 flow 依赖同步与 `taf check` 和编译器使用同一套源码内联边界。引号内的结束标记和
-参数默认值不会产生额外依赖。版本规范化和 `[dependencies]` 写回仍沿用既有规则，
-见[项目检查](project-check.md)。
+参数默认值不会产生额外依赖。版本规范化规则见[项目检查](project-check.md)。
 
 ## artifact 命名
 
@@ -99,9 +98,13 @@ wrapper 会记录运行历史到 JSONL，默认异步写入。可通过环境变
 
 ## flow dependency 同步
 
-对于 flow 项目，`%build-sync-flow-dependencies` 会扫描 main TAF 的 `[[taf: ...]]` 引用，并重写 `taffish.toml` 的 `[dependencies]` section。
+对于 Flow，`%build-sync-flow-dependencies` 将主 TAF 中 `[[taf: ...]]` 引用的命令和版本
+与 `taffish.toml` 的 `[dependencies]` 核对。两者一致时保留文件原样，包括注释。
+有变化时重新生成该节，过期条目和节内注释可能被移除。构建时以 UTF-8 写入同目录
+临时文件，保留权限位，再原子替换原文件。
 
-这使 flow 的实际组合依赖和项目元数据保持一致。
+用旧版 Linux/LispWorks 程序重新构建前，请备份含非 ASCII 文本的配置。
+若旧版写回时已截断文件，请从可靠副本恢复。
 
 ## 容器镜像构建
 

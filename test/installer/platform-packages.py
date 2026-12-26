@@ -339,7 +339,7 @@ cp "$source_file" "$out"
                     self.assertIn('source_kind = "raw"', receipt.read_text())
                     marker = home / "kept.txt"
                     marker.write_text("user data")
-                    for version, use_default in (("0.12.0", False), (current, True)):
+                    for version, use_default in (("0.12.0", False), ("0.13.1", False), (current, True)):
                         legacy = osname == "linux" and version == "0.12.0"
                         name = self.release(osname, version, extra_files=(
                             {"licenses/LISPWORKS-RUNTIME.txt": LEGACY_TERMS} if legacy else None))
@@ -362,7 +362,7 @@ cp "$source_file" "$out"
                         self.assertEqual(marker.read_text(), "user data")
                         self.assert_installed_licenses(prefix, osname, "flag" if legacy else "installation",
                                                        LEGACY_TERMS if legacy else None)
-                        if use_default:
+                        if version != "0.12.0":
                             self.assert_skill(home, prefix / "bin")
                         else:
                             self.assertFalse((home / "share/skills").exists())

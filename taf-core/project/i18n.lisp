@@ -103,6 +103,9 @@
          ("publish.action.manual-or-create"
           "use --yes to publish after creating the repository manually or adding --create-repo"
           "使用 --yes 发布；请先手动创建仓库或添加 --create-repo")
+         ("publish.action.restore-access"
+          "restore repository access and retry with the original publish options"
+          "恢复仓库访问后，按原发布选项重试")
          ("publish.action.create-lock"
           "use --yes to create missing repo, lock release tags and publish"
           "使用 --yes 创建缺失仓库、锁定发布标签并发布")
@@ -233,6 +236,12 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
          ("error.build-staging-invalid"
           "[build] staged artifact failed validation: {artifact}"
           "[build] 暂存构建产物验证失败：{artifact}")
+         ("error.build-dependency-file"
+          "[build] To update dependencies, use a writable regular file with no other hard links: {path}"
+          "[build] 更新依赖需要可写且没有其他硬链接的普通文件：{path}")
+         ("error.build-dependency-changed"
+          "[build] The manifest changed during dependency update. Review it and retry: {path}"
+          "[build] 更新依赖期间项目配置已变化，请核对后重试：{path}")
          ("error.build-commit-invalid"
           "[build] installed artifact failed validation: {artifact}"
           "[build] 已安装构建产物验证失败：{artifact}")
@@ -514,8 +523,11 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
           "TAF does not handle GitHub login. Please authenticate GitHub yourself, for example by using an SSH repository URL with a loaded key, configuring a git credential helper, or running `gh auth login` outside TAF."
           "TAF 不负责 GitHub 登录。请自行完成 GitHub 认证，例如使用已加载密钥的 SSH 仓库 URL、配置 git credential helper，或在 TAF 外运行 `gh auth login`。")
          ("publish.repository-missing-hint"
-          "GitHub repository does not exist or is not accessible: {url}. Create it manually or rerun with --create-repo."
-          "GitHub 仓库不存在或不可访问：{url}。请手动创建，或添加 --create-repo 后重新运行。")
+          "GitHub repository does not exist or is not accessible: {url}. Check access. If the repository is new, create it manually or rerun with --create-repo."
+          "GitHub 仓库不存在或不可访问：{url}。请检查访问权限。若需新建仓库，请手动创建或添加 --create-repo 后重试。")
+         ("publish.repository-missing-resume"
+          "GitHub repository does not exist or is not accessible: {url}. Check the repository and access rights. An existing transaction requires the original publish options."
+          "GitHub 仓库不存在或不可访问：{url}。请核对仓库状态和访问权限，已有事务须按原发布选项续发。")
          ("error.publish-git-command"
           "[publish] git command failed ({code}): git -C {root} {args}
 {output}{hint}"
@@ -578,9 +590,12 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
          ("error.publish-operation"
           "[publish] unknown operation: {value}"
           "[publish] 未知操作：{value}")
+         ("error.publish-in-progress"
+          "A publish is already in progress for {repository} at {tag}. Wait for it to finish, then check the result before retrying."
+          "正在发布 {repository} 的 {tag}。请等待本次发布结束，核对结果后再重试。")
          ("error.publish-journal-conflict"
-          "publish intent conflicts with the existing transaction journal ({field}). Use the same publish options and release.md, or inspect {file} manually."
-          "发布意图与现有事务记录冲突（{field}）。请使用相同的发布选项和 release.md，或手动检查 {file}。")
+          "publish intent conflicts with the existing transaction journal ({field}). Check the repository and retry with the original publish options and release.md. Keep the journal at {file}."
+          "发布意图与现有事务记录冲突（{field}）。请核对仓库状态，使用原发布选项和 release.md 重试。请保留事务记录 {file}。")
          ("error.publish-commit-identity"
           "commit identity differs: expected {expected}, observed {actual}"
           "commit 标识不一致：预期 {expected}，实际 {actual}")
@@ -606,8 +621,8 @@ Project name should use only letters, digits, '-' and '_', and must not start wi
           "command-wrapper build failed before the release commit was established: {error}"
           "在发布 commit 建立前，command wrapper 构建失败：{error}")
          ("publish.phase.repository-manual"
-          "repository must be created manually or with --create-repo"
-          "必须手动创建仓库，或使用 --create-repo")
+          "repository does not exist or is not accessible"
+          "仓库不存在或不可访问")
          ("publish.phase.repository-create"
           "missing repository will be created"
           "将创建缺失的仓库")

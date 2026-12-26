@@ -41,6 +41,18 @@ For pagination keep the **same live server process**, original selectors, `compa
 
 After EOF, an expired cursor or changed evidence, discard `queryId`, `cursor` and `offset`. Start a fresh, narrower query. If the host cannot keep the connection or verify a split response, use matching release help and report the limitation. Never claim full coverage from a partial page.
 
+## Move a wrapper call
+
+Read the pinned launcher's help. For long help, search by topic (e.g. `taf-suite-v1.0-r1 --help | grep -inE 'report|title|quot'`) and read the surrounding sections. Verify the wrapper body. Do not infer a program from an App name.
+
+Suppose `taf-suite` selects `taf-suite-v1.0-r1` with a `<taf-app:container:…>` body of `suite ::*ARGV*::`.
+
+- `taf-suite --version` shows package metadata. `taf-suite -- --version` runs the upstream program here and may start a container.
+- `taf-suite suite report` and `taf-suite -- suite report` run the subcommand. Both `taf-suite report` and `taf-suite -- report` try a program named `report`. A standalone program like `solo` needs no `suite` prefix.
+- For preview replace the launcher's leading `--` with `--compile`. **`-- --compile` selects execution.** Inline calls insert `--compile` themselves. Copying the launcher separator after it would generate `suite -- suite report` here.
+
+Keep the tool's own `--` in every form. For the same pin and source, a direct `taf-suite -- suite report -- x` maps to shell preview `taf-suite --compile suite report -- x`, inline `[[taf: taf-suite-v1.0-r1 suite report -- x ]]` and MCP compile `args` of `["suite","report","--","x"]`. Check [literal values](workflows.md#wrapper-arguments-and-mounts) at the next shell.
+
 ## Check an invocation
 
 Use `taffish_plan_invocation` with `kind=app`, the returned `appRef`, `scope`, `interfaceSha256`, `entry`, `scenario` and `values` keyed by declared input IDs. When supported, pass `provenanceSha256` from the same local response to pin the source and review evidence. Omit unspecified inputs, retain types including `0` and `false`, and separate files from stdin and stdout from file writes. Examples are not defaults. Preserve argument boundaries.

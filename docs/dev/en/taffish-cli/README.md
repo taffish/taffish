@@ -25,9 +25,10 @@ and treats the arguments as TAF program arguments. This includes nonexistent
 filenames, so a typo can leave the compiler waiting for terminal input.
 `taffish -- < example.taf > example.sh` explicitly selects standard input.
 
-`TAFFISH_CONTAINER_BACKEND` accepts `apptainer`, `podman`, or `docker`. Unset,
-it selects an available backend for generic `<container:...>` tags; explicit
-backend tags are unchanged. For example:
+`TAFFISH_CONTAINER_BACKEND` accepts `apptainer`, `podman`, or `docker`. It applies
+to every tag that lists `container`, including `<docker/container:...>`.
+Without a setting, compilation tries available candidates in order.
+Concrete-only tags such as `<docker/podman:...>` always use their declared order.
 
 ```sh
 TAFFISH_CONTAINER_BACKEND=podman taffish example.taf > example.sh
@@ -61,7 +62,9 @@ echo "::name::"
 
 The example uses trusted text. Double quotes preserve ordinary spaces, but a
 scalar still inserts shell text. Review the generated script before running it.
-For child commands and token blocks, see [argument passing](../../../standards/en/argument-passing.md).
+For token blocks, see [argument passing](../../../standards/en/argument-passing.md).
+When moving a terminal command into a Flow, check the separator and quoting
+in [Wrapper Calls](../../../standards/en/argument-passing.md#wrapper-calls).
 
 Library conditions and warnings are not globally suppressed. See
 [han.host](../han/host.md) for the implementation-specific interrupt behavior

@@ -45,6 +45,11 @@ shell 输出最容易出错的是 quoting、路径和空格。涉及以下内容
 命令名与参数接受 SPACE/TAB 分隔，子命令以 `--compile` 为首个选项调用。这些
 子命令编译操作位于生成 shell 的前置部分；编译 TAF 或构建 wrapper 不执行该部分。
 
+在 0.13.2 中，`taf run -b NAME` 或 `taf run --backend NAME` 仅通过自动内联
+编译命令自身的环境逐层传递[后端请求](runtime-container-spec.md#后端选择)。
+子步骤参数、普通 shell 代码看到的环境和手写调用保持不变。
+`taf run -- --backend X` 仍将 `--backend X` 作为参数传给 App。
+
 ## 容器运行契约
 
 container emitter 是生成 shell 中最复杂的部分之一。它需要协调：
@@ -56,7 +61,9 @@ container emitter 是生成 shell 中最复杂的部分之一。它需要协调�
 5. heredoc 或单命令执行。
 6. 后端差异。
 
-修改 container 输出时，应同时考虑 Docker、Podman 和 Apptainer。
+0.13.2 的生成器会把自动生成的主目录和工作目录挂载参数、容器工作目录参数
+按字面值传给后端。上文的参数替换规则保持不变。此前导出的 shell 脚本需要
+重新生成，才能应用这些改动和新的[镜像拉取行为](runtime-container-spec.md#镜像拉取)。
 
 ## 调试友好性
 

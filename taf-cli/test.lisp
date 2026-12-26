@@ -105,9 +105,9 @@
 (deftest test-taf-cli-version-string-basic ()
   (check-equal (stringp taf.cli:*taf-version*) t)
   (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "taf") t)
-  (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "0.13.1") t)
+  (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "0.13.2") t)
   (check-equal taf.cli:*taf-version*
-               "taf         0.13.1"))
+               "taf         0.13.2"))
 
 (deftest test-taf-cli-help-string-basic ()
   (let ((help-string (taf.cli::%get-taf-help-string)))
@@ -1111,6 +1111,11 @@
   (dolist (language '("en" "zh"))
     (taffish.i18n:with-language (language)
       (let ((help (taf.cli::%get-taf-upgrade-help-string)))
+        (check-true (search "APP SELECTOR" help))
+        (check-true (search "version_id" help))
+        (check-true (search "selector" help))
+        (check-true (search "--interfaces demo vv1.2.3-r1 --dry-run" help))
+        (check-true (search "--interfaces taf-demo-vv1.2.3-r1 --system --dry-run" help))
         (check-true (search "--interfaces agat 1.7.0-r1" help))
         (check-true (search "--interfaces --all-installed" help)))))
   (flet ((parse (args) (multiple-value-list (taf.cli::%parse-taf-upgrade-args args))))
@@ -1368,6 +1373,7 @@
     (check-equal (%taf-cli-string-contains-p help-string "-j, --json") t)
     (check-equal (%taf-cli-string-contains-p help-string "--json") t)
     (check-equal (%taf-cli-string-contains-p help-string "install metadata") t)
+    (check-equal (%taf-cli-string-contains-p help-string "taf-my-tool --compile") t)
     (check-equal (%taf-cli-string-contains-p help-string "frozen command file") t)))
 
 (deftest test-taf-cli-parse-taf-which-args-default ()

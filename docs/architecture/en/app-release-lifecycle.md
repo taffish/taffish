@@ -250,13 +250,17 @@ taf publish --release --yes
 The publish flow is an ordered inspect/ensure state machine:
 
 1. Check the project identity, ready interface, license and requested Release notes. Preview the two identity and interface files as Git would stage them.
-2. Inspect the remote repository and existing release identity. Build the wrapper locally if requested.
+2. Check the remote repository. After preflight passes, save the publish intent, then build the wrapper locally if requested.
 3. Reuse the matching local commit or stage the project and create one. Read `taffish.toml` and `docs/interface.cwl` from that commit and verify their identity and readiness.
 4. Apply the requested repository and policy settings, push the verified commit, ensure its local and remote tags, and create the optional GitHub Release in the selected channel.
-5. Record progress in the local publish journal so a retry can inspect and resume matching phases.
 
-If any phase is interrupted, restore connectivity and run the same command
-again. TAFFISH re-inspects Git/GitHub and continues only the missing phases.
+In 0.13.2, a failed initial repository check creates no new transaction.
+Verify access first. If the repository is missing and no journal existed,
+you can add `--create-repo` and preview again.
+
+For an [existing transaction](../../dev/en/taf-core/project-publish.md#publish-journal),
+including one from an older version, keep the original options when resuming.
+TAFFISH re-inspects Git/GitHub and continues only the missing phases.
 Matching completed publications become successful no-ops; conflicting commit,
 tag, repository-policy, or Release identities stop without force or overwrite.
 
@@ -398,7 +402,7 @@ identity and canonical GitHub source records stay the same.
 the manifest download fails. An App can install without activating a description.
 
 1. Select an exact release with `interface.source = "catalog"` in the Index. If the example above does not qualify, repeat the steps with a qualifying release in another empty test home. Check `taf update` for manifest warnings.
-2. In the output of `taf which APP VERSION-ID --json`, confirm that `interface.status` is `ready` and `interface.source` is `catalog`. Compare `interface.sha256` with the release's `interface.members["interface.cwl"].sha256` in the Index.
+2. In the output of `taf which APP SELECTOR --json`, confirm that `interface.status` is `ready` and `interface.source` is `catalog`. Compare `interface.sha256` with the release's `interface.members["interface.cwl"].sha256` in the Index. Check `version_id` before reusing a [selector](../../standards/en/hub-index-spec.md#version-id) from compact `taf info` JSON. For ID `v1.2.3-r1`, pass `vv1.2.3-r1`.
 3. Under `install_root`, follow `interfaces/current.json` to the [active generation](../../standards/en/install-metadata-spec.md#optional-interface-data). In its `provenance.json`, confirm that `catalog.site` is `gitee` and `catalog.commit` matches `interface_source.commit` in the Index.
 
 Container images are separate. The China profile does not automatically rewrite GHCR to another registry. Containerized apps still require the runtime machine to pull the declared OCI image.
@@ -503,9 +507,9 @@ The most important rule: public Git tags and image tags are immutable. Fixes adv
 - [ ] `taffish-index` workflow succeeded.
 - [ ] `index/index.json` contains the package/version.
 - [ ] Check the Pages deployment and `/build-receipt.json` and confirm `taffish.github.io` displays the release.
-- [ ] After `taf update`, `taf search <app>` finds the package and `taf info <app> <version-id>` shows the release.
-- [ ] `taf install --dry-run <app> <version-id>` previews the correct target.
-- [ ] `taf install <app> <version-id>` succeeds and `taf which --json <app> <version-id>` shows the expected launcher and source commit.
+- [ ] After `taf update`, `taf search <app>` finds the package and `taf info <app> <selector>` shows the release.
+- [ ] `taf install --dry-run <app> <selector>` previews the correct target.
+- [ ] `taf install <app> <selector>` succeeds and `taf which --json <app> <selector>` shows the expected launcher and source commit.
 - [ ] The versioned command produces the expected output and exit status on a representative input.
 - [ ] Gitee mirror is synchronized.
 - [ ] `taf update` and `taf install` work with the China profile.

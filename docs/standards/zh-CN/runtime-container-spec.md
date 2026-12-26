@@ -114,23 +114,24 @@ my-tool --help
 
 ## 后端选择
 
-后端选择流程：
+项目编译时会探测本机的 Apptainer、Podman 和 Docker 可执行程序，得到
+`:available-backends`。每个步骤按自己的标签选择后端。
 
-1. 如果 tag 明确指定 `docker`、`podman` 或 `apptainer`，只从这些候选中选择。
-2. 如果 tag 使用 `container`，按 `:backend-order` 展开。
-3. `:force-backend` 只在候选包含 `:container` 时强制生效。
-4. 最终后端必须存在于 `:available-backends` 中。
-5. 找不到可用后端时，应报错。
+- **只列具体后端**（如 `<docker:...>`、`<docker/podman:...>`）。按声明顺序
+  选择第一个可用的后端，全部不可用时报错。
+- **候选含 `container`**（如 `<container:...>`、`<docker/container:...>`）。
+  `taf run -b NAME` 或 `taf run --backend NAME` 的显式选择优先于环境变量
+  `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。强制指定的后端
+  （`:container :force-backend`）不可用时编译失败。两者均未指定时，按声明
+  顺序选择，在 `container` 所在位置按 `:backend-order` 展开，全部不可用时报错。
 
-`taf compile` 和项目编译层会根据本机可执行程序检测 `:available-backends`，顺序包括 Apptainer、Podman、Docker。
+在 0.13.2 中，`taf run` 会沿 Flow 自动编译的内联调用逐层传递本次显式请求，
+即使父级没有容器也会继续传递。例如指定 `-b podman` 后，`<docker:...>` 步骤
+仍使用 Docker，嵌套的 `<container:...>` 步骤使用 Podman。未显式指定时，
+每次编译仍读取当时的环境。
 
-运行时调用方可以通过设置 `:container :force-backend` 强制通用 `<container:...>` tag 的后端。在 CLI/project 层，来源优先级是：
-
-1. 显式命令选项，例如 `taf run --backend podman`。
-2. `TAFFISH_CONTAINER_BACKEND=apptainer|podman|docker`。
-3. 不强制 backend。
-
-这条强制规则不会覆盖显式 backend tag，例如 `<docker:...>`、`<podman:...>` 或 `<apptainer:...>`。
+**从 0.13.1 迁移时**，如果原先依靠环境变量让子步骤使用与 Flow 显式指定值
+不同的后端，请在该步骤的标签中写明具体后端，例如 `<docker:...>`。
 
 ## 运行参数分层
 
@@ -155,6 +156,13 @@ proxy 或单次运行策略。本机环境参数最后追加，用于扩展而�
 
 TAFFISH 仍是执行层，不是 scheduler。CPU、内存、queue 和 wall-time 申请应由外层 HPC
 job script 或 workflow system 负责，除非它们本来就是被包装工具的普通参数。
+
+## 镜像拉取
+
+在 0.13.2 生成的脚本中，自动执行的 `pull` 命令将输出送到 stderr，拉取进度
+不会混入工具的 stdout。拉取失败时，脚本在执行 `run` 或 `exec` 之前终止。
+Docker 和 Podman 分支返回 `pull` 的退出码，Apptainer 分支返回 1。
+调用方的 shell 仍决定 `2>&1` 等重定向和外层管道的退出状态。
 
 ## Docker/Podman 运行契约
 
