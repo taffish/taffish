@@ -1,10 +1,10 @@
 # TAFFISH Documentation
 
-[中文](README.zh-CN.md) · [Project README](../README.md) · [0.13.0 release notes](releases/v0.13.0.md)
+[中文](README.zh-CN.md) · [Project README](../README.md) · [0.13.1 release notes](releases/v0.13.1.md)
 
 ## Start Here
 
-Use the instructions in this checkout for TAFFISH 0.13.0. The separate [Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md) may cover an earlier version.
+Use the instructions in this checkout for TAFFISH 0.13.1. The separate [Quick Start](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md) may cover an earlier version.
 
 | I want to… | Start with |
 | --- | --- |
@@ -36,6 +36,7 @@ ecosystem repositories. Paper narratives remain outside this source tree.
 - [Developer Manual](dev/README.en.md)
 - [TAFFISH Specification Draft](standards/README.en.md)
 - [TAFFISH System Architecture](architecture/README.en.md)
+- [TAFFISH 0.13.1 release notes](releases/v0.13.1.md)
 - [TAFFISH 0.13.0 release notes](releases/v0.13.0.md)
 - [TAFFISH 0.12.0 release notes](releases/v0.12.0.md)
 

@@ -794,6 +794,106 @@ url = \"~A\"
         (check-equal (getf result :total) 2)
         (check-equal (length (getf result :matches)) 1)))))
 
+(deftest test-taf-hub-search-metadata-and-sources ()
+  (let ((entry (han.json:parse-json
+                "{\"latest\":\"1-r1\",\"versions\":{
+                    \"0-r1\":{\"meta\":{\"summary\":\"obsolete\"}},
+                    \"1-r1\":{\"kind\":\"tool\",\"meta\":{
+                      \"keywords\":[\"Orchid\",42,null,\"orchid\"],\"categories\":[\"plots\"],
+                      \"domain\":\"science\",\"category\":\"misc\",\"summary\":\"Create diagrams\",
+                      \"description\":\"Distinct terms\",\"custom\":\"ignored\"},
+                      \"source\":{\"html_url\":\"https://example.org/demo/tree/v1-r1\"}}}}")))
+    (flet ((lookup (query)
+             (taf.core::%hub-search-package "demo" entry (taf.core::%hub-search-split-query query))))
+      (let ((match (lookup "ORCHID science misc plots diagrams terms tool")))
+        (check-equal "1-r1" (getf match :version-id))
+        (check-equal '("meta.keywords" "meta.domain" "meta.category" "meta.categories"
+                       "meta.summary" "meta.description")
+                     (getf match :matched-fields)))
+      (dolist (query '("tree" "orchid missing" "obsolete" "42" "ignored"))
+        (check-false (lookup query)))
+      (check-true (lookup "https://example.org/demo/tree/v1-r1"))
+      (check-true (lookup "tool /tree/"))
+      (check-false (lookup "tree /demo/"))
+      (setf (gethash "latest" entry) :null)
+      (check-false (lookup "orchid"))
+      (check-false (getf (lookup "demo") :version-id))
+      (setf (gethash "meta" entry)
+            (han.json:parse-json "{\"keywords\":\"invalid\",\"summary\":[\"invalid\"]}"))
+      (check-false (lookup "invalid")))))
+
+(deftest test-taf-hub-search-recommended-identity ()
+  (let* ((entry (han.json:parse-json
+                 "{\"command\":{\"name\":\"taf-demo\"},\"latest\":\"v1-r2\",
+                  \"versions\":{\"v1-r2\":{\"version\":\"v1\",\"release\":\"2\",
+                   \"meta\":{\"summary\":\"Draw maps\"}}}}"))
+         (record (han.json:get-json (han.json:get-json entry "versions") "v1-r2")))
+    (flet ((hit (&rest words) (taf.core::%hub-search-package "demo" entry words)))
+      (check-equal "v1-r2" (getf (hit "TAF-DEMO-vv1-r2") :version-id))
+      (check-equal "taf-demo" (getf (hit "maps") :command))
+      (check-false (hit "taf-demo-v1-r2"))
+      (check-false (hit "taf-demo-vv1-r2" "mo-vv1"))
+      (dolist (key '("name" "version_id" "release"))
+        (let ((old (gethash key record)))
+          (setf (gethash key record) "different")
+          (check-false (getf (hit "demo") :version-id))
+          (check-false (hit "maps"))
+          (if old (setf (gethash key record) old) (remhash key record)))))))
+
+(deftest test-taf-hub-search-category-ties ()
+  (let ((plain '(:name "a" :score 530 :matched-fields ("meta.keywords")))
+        (category '(:name "z" :score 530 :matched-fields ("meta.category")))
+        (higher '(:name "zz" :score 600)))
+    (check-true (taf.core::%hub-search-match< category plain))
+    (check-false (taf.core::%hub-search-match< plain category))
+    (check-true (taf.core::%hub-search-match< higher category))
+    (check-false (taf.core::%hub-search-match< category category))))
+
+(deftest test-taf-hub-search-compound-words ()
+  (flet ((score (word value &optional (key "meta.keywords"))
+           (taf.core::%hub-search-score (list word) (list (list 230 key value)))))
+    (check-true (> (score "file-type" "file-type") (score "file-type" "file type")))
+    (check-true (score "file_type" "FILE-type"))
+    (check-false (score "file-type" "file or type"))
+    (check-false (score "file-type" "file_type" nil))
+    (check-false (score "file-type" "file_type" :url))
+    (check-false (score "-" "file type"))
+    (check-false (score "file--type" "file  type"))))
+
+(deftest test-taf-hub-query-summary ()
+  (let* ((record (han.json:parse-json
+                  "{\"meta\":{\"summary\":\"  \",\"description\":\" two\\nlines \"}}"))
+         (meta (gethash "meta" record)))
+    (check-equal "two lines" (taf.core::%hub-short-summary record))
+    (setf (gethash "description" meta) 4)
+    (check-false (taf.core::%hub-short-summary record))
+    (let ((text (make-string 160 :initial-element #\科)))
+      (setf (gethash "summary" meta) text)
+      (check-equal text (taf.core::%hub-short-summary record))
+      (setf (gethash "summary" meta) (concatenate 'string text "x"))
+      (check-equal (concatenate 'string (subseq text 0 159) "…")
+                   (taf.core::%hub-short-summary record)))))
+
+(deftest test-taf-hub-info-selector-display ()
+  (dolist (id '("0.4-r1" "v0.4-r1" "V0.4-r1" "vv1-r1" "taf-kit-v1-r1" "-2.4-r12"))
+    (let ((selector (taf.core::%hub-version-argument id)))
+      (check-false (char= #\- (char selector 0)))
+      (check-true (taf.core::%hub-positional-version-id-p selector))
+      (check-equal id (taf.core::%hub-normalize-version-id selector))
+      (check-true (search selector (taf.core::%hub-version-display id))))))
+
+(deftest test-taf-hub-search-offset ()
+  (with-taf-hub-temp-dir (root)
+    (%taf-hub-write-current-index root (%taf-hub-sample-search-index))
+    (flet ((page (offset)
+             (taf.core:hub-search :query "taffish" :user-home root :verbose nil
+                                  :offset offset :limit 1)))
+      (check-equal "bwa-mem" (getf (first (getf (page 0) :matches)) :name))
+      (check-equal "hic-loop-flow" (getf (first (getf (page 1) :matches)) :name))
+      (check-equal 2 (getf (page 2) :total))
+      (check-false (getf (page 9999) :matches))
+      (check-true (%taf-hub-signal-error-p (lambda () (page -1)))))))
+
 (deftest test-taf-hub-search-missing-index-error ()
   (with-taf-hub-temp-dir (root)
     (let* ((user-home (han.path:join-path root "user-home"))

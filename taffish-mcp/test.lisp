@@ -65,6 +65,59 @@
 (defun %mcp-test-reply-text (result)
   (han.json:get-json (aref (han.json:get-json result "content") 0) "text"))
 
+(han.test:deftest test-taffish-mcp-compact-keywords ()
+  (flet ((words (values)
+           (%compact-info-keywords
+            (%json-object (cons "meta" (%json-object (cons "keywords" values)))))))
+    (han.test:check-equal "[]" (%compact-json (words #())))
+    (han.test:check-equal "label" (aref (words #("label" "label2")) 0))
+    (han.test:check-true (words (vector (make-string 1020 :initial-element #\a))))
+    (han.test:check-false (words (vector (make-string 1021 :initial-element #\a))))
+    (han.test:check-false (words (vector (make-string 400 :initial-element #\中))))
+    (dolist (value '(#("ok" 1) :null "text" nil))
+      (han.test:check-false (words value)))
+    (han.test:check-false (%compact-info-keywords (%json-object)))))
+
+(han.test:deftest test-taffish-mcp-compact-search ()
+  (let* ((schema (%json-get (%mcp-test-tool "taffish_search_apps") "inputSchema"))
+         (fields (%json-get schema "properties"))
+         (record (%json-object (cons "meta" :null)))
+         (result (list :query "example" :scope :system :limit 1 :total 3
+                       :matches (list (list :name "example" :record record))))
+         (page (%compact-search-page result 1))
+         (item (aref (%json-get page "matches") 0)))
+    (han.test:check-equal "boolean" (%json-get (%json-get fields "compact") "type"))
+    (han.test:check-equal 0 (%json-get (%json-get fields "offset") "minimum"))
+    (han.test:check-equal "system" (%json-get page "scope"))
+    (han.test:check-equal 2 (%json-get page "nextOffset"))
+    (han.test:check-equal :null (%json-get (%compact-search-page result 2) "nextOffset"))
+    (han.test:check-equal "example" (%json-get item "name"))
+    (dolist (field '("summary" "version_id" "command" "kind"))
+      (han.test:check-equal :null (%json-get item field)))
+    (han.test:check-equal "[]" (%compact-json (%json-get item "matched_fields")))
+    (han.test:check-false (nth-value 1 (gethash "record" item)))
+    (han.test:check-equal record (getf (first (getf result :matches)) :record))))
+
+(han.test:deftest test-taffish-mcp-compact-inventory ()
+  (dolist (name '("taffish_get_app_info" "taffish_list_apps"))
+    (let* ((schema (%json-get (%mcp-test-tool name) "inputSchema"))
+           (fields (%json-get schema "properties")))
+      (han.test:check-equal "boolean" (%json-get (%json-get fields "compact") "type"))
+      (when (string= name "taffish_list_apps")
+        (han.test:check-equal 0 (%json-get (%json-get fields "offset") "minimum")))))
+  (let* ((result (list :scope :system :mode :online :total 2 :home "/example/"
+                       :items (list (list :name "a") (list :name "b" :versions '("1-r1")))))
+         (page (%list-apps-page result 1 1 t))
+         (item (aref (%json-get page "items") 0)))
+    (han.test:check-equal "system" (%json-get page "scope"))
+    (han.test:check-equal 1 (%json-get (%list-apps-page result 0 1 t) "nextOffset"))
+    (han.test:check-equal :null (%json-get page "nextOffset"))
+    (han.test:check-equal "b" (%json-get item "name"))
+    (han.test:check-equal :null (%json-get item "latest_version_id"))
+    (han.test:check-false (nth-value 1 (gethash "home" page)))
+    (han.test:check-equal "/example/" (%json-get (%list-apps-page result 0 nil nil) "home"))
+    (han.test:check-equal "[]" (%compact-json (%json-get (%list-apps-page result 2 1 t) "items")))))
+
 (defun %mcp-test-temp-root ()
   (han.path:join-path
    (han.path:temporary-directory)
@@ -260,7 +313,7 @@ Initial MCP project test release.
        (han.path:delete-directory-tree ,root :if-does-not-exist :ignore))))
 
 (han.test:deftest test-taffish-mcp-version-string-basic ()
-  (han.test:check-true (search "taffish-mcp 0.13.0" *taffish-mcp-version*)))
+  (han.test:check-true (search "taffish-mcp 0.13.1" *taffish-mcp-version*)))
 
 (han.test:deftest test-taffish-mcp-initialize-response ()
   (let* ((raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}")
@@ -345,7 +398,7 @@ Initial MCP project test release.
          (structured (%mcp-test-structured result)))
     (han.test:check-equal nil (han.json:get-json result "isError"))
     (han.test:check-true
-     (search "taffish-mcp 0.13.0"
+     (search "taffish-mcp 0.13.1"
              (han.json:get-json structured "taffish_mcp")))
     (han.test:check-true
      (> (length (han.json:get-json structured "features")) 0))

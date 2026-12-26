@@ -10,12 +10,12 @@ It should not contain TAF language semantics. Language semantics belong to `taff
 
 `main.lisp` establishes the human language through `taffish.i18n` before
 dispatch. `i18n.lisp` owns the built-in English/Chinese help and top-level
-missing-command diagnostic. Compiler diagnostics and generated shell remain
-outside the localization layer.
+missing-command diagnostic and repair hints. The native compiler message and
+generated shell are independent of the CLI language.
 
 ## Help and input
 
-`taffish --help` describes usage, input, container settings, examples, language,
+`taffish --help` describes usage, input, TAF syntax, container settings, examples, language,
 and contact links in that order. Both built-in languages expose the same
 options. `--version` remains a single command-name/version line.
 
@@ -45,6 +45,23 @@ with the same internal error boundary used for compilation failures. Errors use
 the `[TAFFISH-ERROR]` stderr prefix and exit status 1; compiler line, column, and
 caret diagnostics are preserved. If stderr or error rendering fails, the process
 still exits unsuccessfully without using generated-shell stdout as a fallback.
+
+For a located error, the excerpt refers to the original TAF line. Positions start
+at one. A missing required argument points to its declaration or first inline
+use when available. For a named option, pass the value at compilation time.
+For example, save this as `greet.taf` and run `taffish greet.taf --name Ada`.
+
+```taf
+ARGS
+<!(--/-n)name>
+RUN
+<shell>
+echo "::name::"
+```
+
+The example uses trusted text. Double quotes preserve ordinary spaces, but a
+scalar still inserts shell text. Review the generated script before running it.
+For child commands and token blocks, see [argument passing](../../../standards/en/argument-passing.md).
 
 Library conditions and warnings are not globally suppressed. See
 [han.host](../han/host.md) for the implementation-specific interrupt behavior

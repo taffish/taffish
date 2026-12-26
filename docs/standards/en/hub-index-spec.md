@@ -99,6 +99,7 @@ Index keys, exact dependency IDs and Flow slot targets preserve every character 
 | --- | --- | --- |
 | `0.1.0-r1` | `0.1.0-r1` or `v0.1.0-r1` | `-v0.1.0-r1` |
 | `v0.1.0-r1` | `vv0.1.0-r1` | `-vv0.1.0-r1` |
+| `-2.4-r12` | `v-2.4-r12` | `-v-2.4-r12` |
 
 Local ordering compares numeric components as integers, then prerelease identifiers. A final release ranks above its prereleases. Build metadata has no effect on precedence. Tied versions are ordered by their packaging release (`r10` follows `r9`). Other formats have a deterministic display order, but maintenance needs a reliable comparison before upgrading or pruning. See [version selection and safe pruning](../../dev/en/taf-core/hub-system.md#version-selection-and-safe-pruning).
 
@@ -134,7 +135,8 @@ For an explicit `interface` field, the version record must include `name` and `v
 
 `meta` records discovery metadata from `[meta]` in `taffish.toml`. It is meant
 for search, categorization, and display. Consumers should treat it as optional.
-Local `taf search` does not match these fields.
+Local `taf search` matches the following fields on the selected record. It ignores
+missing or mistyped metadata and uses only string elements of arrays.
 
 Recommended fields:
 
@@ -142,6 +144,8 @@ Recommended fields:
 | --- | --- | --- |
 | `domain` | string | Broad domain, such as `bioinformatics`. |
 | `category` | string | More specific area, such as `molecular-docking`. |
+| `categories` | array | Additional categories. |
+| `description` | string | Longer description. |
 | `summary` | string | One-sentence description. |
 | `keywords` | array | Search keywords and aliases. |
 
@@ -348,6 +352,19 @@ An ID such as `taf-kit-v1-r1` also looks like a versioned command. If it resolve
 The upstream shorthand is limited to these two CLI operations. Use a full ID when pinning a dependency or specifying a version for repair, removal, local lookup or MCP.
 
 If the package has no default, `taf info demo` and `taf install demo` cannot select a version. To inspect and preview an indexed release, use `taf info demo 0.1.0-r1` and `taf install --dry-run demo 0.1.0-r1`. After installation, the unversioned launcher follows the highest installed version of that command in the same scope and bin directory. Use `taf-demo-v0.1.0-r1` to run this exact release.
+
+## Compact Query Results
+
+Use `--compact` for a short text view. Add `--json` to read the following fields. Omitting `--compact` preserves the original JSON format. When you only need identities, default search JSON can be smaller. The compact view trades repository and image URLs for a short description and the matching fields.
+
+| Example | Shape | Fields |
+| --- | --- | --- |
+| `taf search gget --compact --json` | Array, empty on no match | `name`, `command`, `kind`, `version_id`, `summary`, `matched_fields` |
+| `taf info gget 0.30.8 --compact --json` | Object for one target, array for a batch | `name`, `command`, `kind`, `version_id`, `summary`, `latest`, `selector`, `versions` |
+
+- Search uses the package recommendation. If it is missing or inconsistent, only package fields contribute and `version_id` is `null`. The `matched_fields` array lists matching `meta` fields and can be empty. A whole search term can match the recommended artifact name. Use `taf info` to look up an older artifact or check a command's own default.
+- In `info`, `latest` is the package recommendation, `version_id` is the selected ID and `versions` lists all indexed IDs in version order. Record `version_id` unchanged. Pass `selector` to select the same release again. The [selector](#version-id) adds a prefix for IDs starting with lowercase `v` or `-` so the CLI can distinguish the ID from a tag or an option. An ID that resembles a versioned command also needs the prefix, as in `vtaf-kit-v1-r1`.
+- Both commands derive `summary` from the selected record's `meta.summary`, falling back to `meta.description` if the summary is missing or blank. The result fits on one line and contains at most 160 characters, including the final `…` when shortened. If neither field supplies text, the result is `null`.
 
 ## Index Update
 

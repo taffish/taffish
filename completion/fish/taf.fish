@@ -65,6 +65,7 @@ complete -c taf -n "__fish_seen_subcommand_from update search info install outda
 complete -c taf -n "__fish_seen_subcommand_from update" -l url -r -d "Index URL or local index file"
 complete -c taf -n "__fish_seen_subcommand_from update" -s y -l yes -d "Non-interactive compatibility"
 complete -c taf -n "__fish_seen_subcommand_from search info install outdated upgrade prune list which history" -s j -l json -d "Print JSON"
+complete -c taf -n "__fish_seen_subcommand_from search info" -l compact -d "Show a compact summary"
 complete -c taf -n "__fish_seen_subcommand_from search" -s l -l limit -r -d "Limit result count"
 complete -c taf -n "__fish_seen_subcommand_from list" -s n -l limit -r -d "Limit result count"
 complete -c taf -n "__fish_seen_subcommand_from install" -s n -l dry-run -d "Print install plan only"

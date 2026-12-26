@@ -107,6 +107,21 @@ Diagnostic statuses mean:
 Unknown is intentionally different from success. For example, installed
 completion source files do not prove that the current shell loaded them.
 
+### Core commands on PATH
+
+If an older `taf` takes precedence, run the newly installed `taf` by its full
+path with `doctor --user --json` or `doctor --system --json`. The existing
+`command_path` check covers the app command directory. A separate
+`core_command_path` warning appears only when `PATH` selects a different
+executable file for `taf`, `taffish` or `taffish-mcp`. Links to the same file
+are fine. Use the intended path directly or adjust your `PATH` order.
+
+`evidence.version` and `evidence.bin_dir` come from the selected scope's
+`install-receipt.toml`. Each entry in `evidence.conflicts` gives the command
+`name`, the `expected` path and the `actual` path. An old receipt without
+`bin_dir` or insufficient file evidence produces no such warning. This check
+does not run the commands, verify their versions or change the exit code.
+
 ## Offline Index And Installation Checks
 
 ```sh

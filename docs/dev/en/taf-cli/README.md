@@ -32,6 +32,13 @@ must remain identical in every language.
 
 ## Error Handling
 
+`taf check` parses the project without binding runtime arguments. Use
+`taf compile -- --name Ada` to check a named input and inspect the generated
+shell. Neither command runs the Flow. When the compiler can identify a source
+location, the CLI prints the original line and a repair hint when available
+on stderr. The message keeps the `[TAF-ERROR]` prefix. See the
+[compiler example](../taffish-cli/README.md).
+
 The executable entry point establishes an internal error boundary before
 TAFFISH runtime I/O and language initialization. Errors escaping the command
 handler are reported with `[TAF-ERROR]` on stderr and exit status 1. If reporting
@@ -77,7 +84,7 @@ Examples:
 
 ## Hub Maintenance Commands
 
-Use `taf info gget 0.30.8` to inspect the highest indexed packaging release for that upstream version. Preview it with `taf install --dry-run gget 0.30.8`. To keep that release across index refreshes, pass the full ID, for example `taf install gget 0.30.8-r2`. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
+Use `taf info gget 0.30.8 --compact --json` to select the highest indexed packaging release of that upstream version. Record `version_id` and pass `selector` to preview that exact release. For example, if the selector is `0.30.8-r2`, run `taf install gget 0.30.8-r2 --dry-run`. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
 
 Only ordinary indexed installation and information queries accept this shorthand. For removal, use `taf uninstall gget 0.30.8-r2` or `taf uninstall taf-gget-v0.30.8-r2`. A batch of independent targets remains valid. Installation and removal [check the targets](../taf-core/hub-install-uninstall.md) before writing.
 

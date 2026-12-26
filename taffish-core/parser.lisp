@@ -43,19 +43,6 @@
         :column nil
         :source-string (taf-line-raw-string first-effective-line))))))
 
-(defun %extract-inline-args (taf-lines)
-  "Extract args from all lines ::...::"
-  (let ((args nil))
-    (dolist (line taf-lines)
-      (let ((tokens (taf-line-tokens line)))
-        (dolist (token tokens)
-          (case (taf-token-kind token)
-            (:arg (push (taf-token-value token) args))))))
-    (nreverse args)))
-
-(defun %build-args-spec (args-list)
-  (han.args:parse-args-spec (mapcar #'han.args:parse-arg-spec args-list)))
-
 (defun %normalize-block-subtags (args-or-run-block)
   (let ((block-list nil)
         (subtag-list nil))
@@ -82,7 +69,7 @@
            ;;       (taf-line-line-number line)
            ;;       (taf-line-raw-string line))
            (signal-taffish-error
-            "Code appears before any SUB-TAG."
+            "Code appears before any SUB-TAG." :hint '("tag")
             :line (taf-line-line-number line)
             :column nil
             :source-string (taf-line-raw-string line)))
@@ -112,7 +99,7 @@
                  ;;(error "[line: ~A] Duplicate ARGS block."
                  ;;       (taf-line-line-number line))
                  (signal-taffish-error
-                  "Duplicate ARGS block."
+                  "Duplicate ARGS block." :hint '("duplicate-args")
                   :line (taf-line-line-number line)
                   :column nil
                   :source-string (taf-line-raw-string line)))
@@ -120,7 +107,7 @@
                  ;;(error "[line: ~A] You can't set ARGS after RUN block."
                  ;;       (taf-line-line-number line))
                  (signal-taffish-error
-                  "You can't set ARGS after RUN block."
+                  "You can't set ARGS after RUN block." :hint '("args-first")
                   :line (taf-line-line-number line)
                   :column nil
                   :source-string (taf-line-raw-string line)))))
@@ -134,7 +121,7 @@
                  ;;(error "[line: ~A] Duplicate RUN block."
                  ;;       (taf-line-line-number line))
                  (signal-taffish-error
-                  "Duplicate RUN block."
+                  "Duplicate RUN block." :hint '("duplicate-run")
                   :line (taf-line-line-number line)
                   :column nil
                   :source-string (taf-line-raw-string line)))))
@@ -152,27 +139,28 @@
     (values (%normalize-block-subtags (nreverse args-block))
             (%normalize-block-subtags (nreverse run-block)))))
 
+(defun %parse-declaration (text line column)
+  (handler-case (han.args:parse-arg-spec text)
+    (simple-error (problem)
+      (signal-taffish-error
+       (%format-character-string "~A" problem)
+       :line (taf-line-line-number line) :column column
+       :source-string (taf-line-raw-string line) :hint '("spec")))))
+
 (defun %combine-args-value-lines-to-default (args-value-lines)
-  (let ((lines (mapcar #'taf-line-tokens
-                       (remove-if-not #'(lambda (line)
-                                          (eql :code (taf-line-kind line)))
-                                      args-value-lines)))
-        (default-list nil))
-    (dolist (line lines)
-      (dolist (token line)
-        (let ((kind (taf-token-kind token)))
-          (case kind
-            (:arg
-             (push (%format-character-string "@{~A}"
-                           (han.args:arg-spec-name
-                            (han.args:parse-arg-spec
-                             (taf-token-value token))))
-                   default-list))
-            (:text
-             (push (taf-token-value token)
-                   default-list)))))
-      (push " " default-list))
-    (%format-character-string "~{~A~}" (nreverse (cdr default-list)))))
+  (let ((parts nil))
+    (dolist (line args-value-lines)
+      (when (eq :code (taf-line-kind line))
+        (dolist (token (taf-line-tokens line))
+          (let ((value (taf-token-value token)))
+            (push (if (eq :arg (taf-token-kind token))
+                      (%format-character-string
+                       "@{~A}" (han.args:arg-spec-name
+                                (%parse-declaration value line (taf-token-column token))))
+                      value)
+                  parts)))
+        (push " " parts)))
+    (%format-character-string "~{~A~}" (nreverse (cdr parts)))))
 
 (defun %subtag-head-p (line)
   (and line
@@ -194,19 +182,33 @@
       ;;       (taf-token-column token)
       ;;       (taf-token-raw-string token))
       (signal-taffish-error
-       "ARGS SUB-TAG head can't contain arg token"
+       "ARGS SUB-TAG head can't contain arg token" :hint '("args-head")
        :line (taf-token-line token)
        :column (taf-token-column token)
        :source-string (taf-line-raw-string head))))
   (%format-character-string "~{~A~}" (mapcar #'taf-token-value (taf-line-tokens head))))
 
-(defun %extract-block-args (args-block)
-  (mapcar #'(lambda (arg-block)
-              (let ((head (car arg-block)))
-                (%format-character-string "~A=~A"
-                        (%subtag-head-string head)
-                        (%combine-args-value-lines-to-default (cdr arg-block)))))
-          args-block))
+(defun %map-declarations (function args-block lines)
+  "Visit ARGS headers first, then inline tokens, in Han declaration order."
+  (flet ((visit (text line column)
+           (funcall function (%parse-declaration text line column) line column)))
+    (dolist (block args-block)
+      (let ((head (car block)))
+        (visit (%format-character-string "~A=~A" (%subtag-head-string head)
+                                         (%combine-args-value-lines-to-default (cdr block)))
+               head (1+ (%first-non-space-tab-index (taf-line-raw-string head))))))
+    (dolist (line lines)
+      (dolist (token (taf-line-tokens line))
+        (when (eq :arg (taf-token-kind token))
+          (visit (taf-token-value token) line (taf-token-column token)))))))
+
+(defun %build-args-spec (args-block lines)
+  (let ((specs nil))
+    (%map-declarations (lambda (spec line column)
+                         (declare (ignore line column))
+                         (push spec specs))
+                       args-block lines)
+    (han.args:parse-args-spec (nreverse specs))))
 
 (defun %singlep (list)
   (and list (null (cdr list))))
@@ -229,7 +231,8 @@
            (%format-character-string "There is no content under your SUB-TAG [~A]."
                    (string-trim '(#\Space #\Tab) line-string))
            :line (taf-line-line-number line)
-           :column nil
+           :column (1+ (%first-non-space-tab-index line-string))
+           :hint '("empty-tag")
            :source-string line-string))))))
 
 (defun %validate-run-block (run-block)
@@ -285,6 +288,7 @@
                 ;;       (taf-token-line token) (taf-token-column token) arg-name)
                 (signal-taffish-error
                  (%format-character-string "[~A] arg can't be set and no default!" arg-name)
+                 :hint '("entry")
                  :line (taf-token-line token)
                  :column (taf-token-column token)
                  :source-string (taf-line-raw-string line))))))))))
@@ -292,19 +296,16 @@
 (defun parse-taf (taf-code)
   "Parse TAF-CODE string into a TAF-PROGRAM."
   (let* ((taf-lines (lex-taf taf-code))
-         (lines (%normalize-taf-lines taf-lines))
-         (inline-args (%extract-inline-args lines)))
+         (lines (%normalize-taf-lines taf-lines)))
     (multiple-value-bind (raw-args-block raw-run-block)
         (%split-args-run lines)
       (let ((args-block (%validate-args-block raw-args-block))
             (run-block (%validate-run-block raw-run-block)))
-        (let* ((block-args (%extract-block-args args-block))
-               (args-spec (%build-args-spec (append block-args inline-args)))
-               (body run-block))
+        (let ((args-spec (%build-args-spec args-block lines)))
           (%validate-args-used args-spec lines)
           (make-taf-program
            :source-string taf-code
            :lines lines
            :args-spec args-spec
-           :body body
+           :body run-block
            :metadata nil))))))

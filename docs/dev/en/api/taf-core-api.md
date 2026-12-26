@@ -313,7 +313,7 @@ Stability: stable.
 
 Role: search the local index.
 
-Return: plist containing `:query`, `:terms`, `:total`, and `:matches`.
+Use a nonnegative integer `:offset` (default 0) to skip sorted hits before applying `:limit`. The result plist includes `:query`, `:terms`, the total before pagination (`:total`) and the current page (`:matches`). Hits matching discovery metadata include the field names in `:matched-fields`.
 
 ### `taf.core:hub-install` / `hub-install-many`
 

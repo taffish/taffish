@@ -2,15 +2,36 @@
 
 ## Write and check a Flow
 
-Start from the [two-step example](../SKILL.md#draft-or-read-a-taf-flow). Put a pinned launcher and its arguments between `[[taf:` and `]]`. Put the pipe and file redirects **outside** the calls. Do not add a closing tag. For one required path use `"::$1::"` directly. Use `ARGS` when declaring options and defaults. In a `<shell>` block, shell expressions belong to the generated script.
+Use the [two-step example](../SKILL.md#draft-or-read-a-taf-flow) for inline calls. Replace the launchers and keep each child's arguments inside its own `[[taf: ... ]]`. Put shell operators outside. To write one shell command, use `RUN`, then `<shell>`, then the command on separate lines. End the block at the next tag or end of file. No closing tags.
 
-For example, `left | right < file > log 2>&1` gives `right` its input from `file`. Opening `log` with `>` can truncate it before the command succeeds. Only the second command's stderr joins its stdout. Reversing the last two redirects changes the destination of stderr. Check every stage separately, including redirects that can fail before a later file opens.
+For a plain required input path use `"::$1::"` directly. `args: ["one path"]` supplies one value. Shell quotes around the placeholder protect ordinary spaces. TAF inserts raw text, so review arbitrary values and [wrapper forwarding](#wrapper-arguments-and-mounts) separately.
 
-For source text use `taffish_compile_source` with `source` and `args` (one string per argument). Compare the generated step calls, pipeline, target path and words with the request. No App installation is needed to draft a pinned example. A missing launcher still blocks a real run. If the same failure recurs, stop permuting syntax. Separate a compiler diagnostic from a host permission failure.
+To pass a token block, put its declaration under `ARGS` and the child's block marker inside the call. For instance, a parent receiving `@step:` can pass its tokens to a child expecting `@flags:`. Check a space and an empty token with `args: ["@step:", "two words", ""]`.
+
+```taf
+ARGS
+<(@:)step>
+RUN
+<taffish>
+[[taf: taf-child-v1.0-r1 @flags: ::(@:)step::]]
+```
+
+The child must also preserve tokens. For a generic container with distinct backend flags see topic `containers`. Keep one tag and use `$@[docker/podman: FLAGS][apptainer: OTHER_FLAGS]` after the image.
+
+### Repair a draft
+
+Use `taffish_compile_source` with `source` and `args`, or `taffish_compile_file` with `path` and `args`. CLI alternative for stdin is `taffish -- [ARGS...]`. Never pipe the preview into a shell.
+
+1. Check the [response](mcp.md#interpret-the-response). Inspect the first failing line and column, message and hint. If the client reports a missing tool or file, resolve that first.
+2. **Missing argument** — keep the placeholder. For `::$2::` in a one-based draft with one supplied value, provide a second sample in `args`. Use one string per argument, without the executable. Label samples. Never guess a real input for a run.
+3. **Syntax error** — change the smallest relevant token in the draft. Close `::$1` as `::$1::`. Close an inline call with `]]` before a pipe. For unfamiliar syntax use `taffish_get_help` with `topic=flow`, `section=Quick start`.
+4. Repeat with the corrected input. Stop if blocked or the same error recurs unchanged. Compare pins, paths and redirects in the generated shell. For a required input, also try omitting it. Report residual uncertainty. Return corrected TAF for a source request.
+
+For long previews request `limit` if advertised, e.g. 1024 characters. Repeat identical inputs with `nextOffset` as `offset` and the same `shellSha256`. Join `shellPart` values through null `nextOffset`. Verify the full UTF-8 byte count and digest. Discard parts on mismatch. If recovery is unavailable, report the gap. A fragment cannot establish the complete command.
 
 ### Shell lines and named options
 
-A plain shell block needs only `RUN`, a line with `<shell>` and the command. Use `ARGS` before `RUN` to give a named option a default.
+Use `ARGS` before `RUN` to give a named option a default.
 
 ```taf
 ARGS
@@ -21,11 +42,11 @@ RUN
 echo "::name::"
 ```
 
-Preview with no arguments and with `["--name","Blue Sky"]`. Expect `World` and `Blue Sky` respectively. For a required named option use `<!(--/-n)name>` and omit the default line. For positions use `::$1::` directly. Passing `["one path"]` supplies one value. Include neither the executable name nor shell quoting in that JSON string.
+Preview with no arguments and with `["--name","Blue Sky"]`. Expect `World` and `Blue Sky` respectively. For a required named option use `<!(--/-n)name>` and omit the default line. Keep multiword values as single arguments without terminal quote characters.
 
 ### Read a Flow before changing it
 
-Ignore comment lines. `&&` gates the next command on success and `||` on failure. A child may be compiled before the body reaches that condition. Pipe endpoints are assigned before redirects. Read `2>&1` as copying the **current** stdout. Keep earlier file opens in view even if a later redirect wins. A null `streams` or partial step requires source review. For forwarding, see [wrapper boundaries](#wrapper-arguments-and-mounts).
+For a saved draft use `taffish_summarize_file` with `path`. For pasted code use `taffish_summarize_source` with `source`. Ignore comment lines. `&&` gates the next command on success and `||` on failure. A child may be compiled before the body reaches that condition. Pipe endpoints are assigned before redirects. Read `2>&1` as copying the **current** stdout. In `2>&1 >> log` errors still go to the original stdout. In `>> log 2>&1` both streams append to the file. Inspect ordered `redirects` for earlier file opens even if a later redirect wins. For `left | right < file > log 2>&1`, the file overrides the pipe into `right`. Opening the log can truncate it even on failure. Only the second command’s stderr follows stdout into the log. For `partial` or null `streams`, inspect the original lines, especially heredocs. Report uncertain connections as unknown. For forwarding, see [wrapper boundaries](#wrapper-arguments-and-mounts).
 
 ## Wrapper arguments and mounts
 
@@ -52,14 +73,14 @@ Inspect existing files and project instructions first. Keep the user's orchestra
 
 For a [mixed workflow](environments.md#keep-a-mixed-workflow-coherent), TAF can express ordinary shell lines with `<shell>`, TAFFISH composition with `<taffish>` and image-based steps with `<container:IMAGE>`. Preserve existing boundaries. Check external requirements separately. Under the current isolated MCP policy, nested `[[taf:...]]` calls are limited to compilation previews. Do not assume access to a host environment inside an isolated plan.
 
-- With [MCP](mcp.md), use `taffish_get_help` topic `flow` for inline calls, `arguments` for binding or `language` for file structure. Topic `reference` lists headings for targeted requests. Validate and compile drafts with `taffish_validate_source` and `taffish_compile_source` using the intended arguments. After an authorized save, reread and check the actual file with `taffish_validate_file`.
+- With [MCP](mcp.md), use `taffish_get_help` topic `flow` for inline calls, `arguments` for binding or `language` for file structure. Topic `reference` lists headings for targeted requests. For a diagnostic alone use `taffish_validate_source` or `taffish_validate_file` with the intended arguments. Check `structuredContent.ok` even when `isError` is false. If you need the resulting commands, [compile directly](#write-and-check-a-flow). After an authorized save, recheck the actual file.
 - With CLI only, verify the file exists before `taffish FILE.taf [ARGS...]`. A missing file selects stdin. For a project, run `taf check` and `taf compile` from the intended directory. Review the generated shell without executing it. If syntax is uncertain, open the [TAF specification](https://github.com/taffish/taffish/blob/main/docs/standards/en/taf-language-spec.md) and select the matching release tag.
 
 ## Make a reusable Flow
 
 For an existing public Flow, follow the [version guide](hub.md#select-one-release) and any linked step help. Preserve each child's pinned release, entry and description identity. If a step is unresolved, say so. A dependency list alone cannot establish runtime order, data transfer or permitted overrides.
 
-Consult `flow` and `project-spec` when available. Inspect the current project before creating another. With authorization, confirm the parent directory, use `taf new NAME --flow` or the `classic` MCP tool `taffish_create_project` with `kind=flow`, and use the created directory as `startDir`. Preserve unrelated edits. Show a patch if the host cannot save.
+Consult `flow` and `project-spec` when available. Inspect the current project before creating another. With authorization, confirm the parent directory, use `taf new NAME --flow` or the `classic` MCP tool `taffish_create_project` with `kind=flow`, and use the created directory as `startDir`. To set the package version add `--version VERSION --release N` to `taf new`. Use a positive integer for N. Preserve unrelated edits. Show a patch if the host cannot save.
 
 For child calls inspect `taffish_summarize_source` or `taffish_summarize_file` with a one-based `step`. Check redirects and follow `flow.child.help_query` on a server using the same installation directory. For a declared slot, send `helpQuery` unchanged for child help. Pass `trail` only when selecting the next slot. Static pipes and provided inputs do not establish runtime transfer or permission to override a child.
 

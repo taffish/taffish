@@ -12,6 +12,35 @@
     (taf.core::%hub-interface-provenance
      project bytes (taf.core::%hub-interface-summary project bytes) "catalog")))
 
+(deftest test-taf-install-interface-decimal-readback ()
+  (with-taf-hub-temp-dir (root)
+    (let* ((project (%installed-test-project))
+           (path (han.path:join-path root "interface.cwl"))
+           (doc (%iv-test-document))
+           (input (aref (gethash "inputs" doc) 0))
+           (rule (aref (gethash "rules" (gethash "taffish:form" doc)) 0))
+           (example (aref (gethash "examples" (%iv-test-scene doc)) 0)))
+      ;; The complete example omits the input. Its emitted guard needs the default's spelling.
+      (setf (gethash "type" input) "double"
+            (gethash "default" input) "DECIMAL"
+            (gethash "values" example) #()
+            (gethash "when" rule)
+            (han.json:parse-json "{\"op\":\"emitted\",\"ref\":{\"input\":\"sample_count\"}}"))
+      (flet ((write-default (token)
+               (%taf-hub-write-string path
+                 (%taf-project-replace-substring (han.json:encode-json doc) "\"DECIMAL\"" token))))
+        (write-default "1.25")
+        (multiple-value-bind (bytes info) (taf.core::%hub-interface-bundled project path)
+          (let ((taf.core::*interface-number-tokens* nil))
+            (check-true (hash-table-p (taf.core::%hub-interface-document project bytes info path)))
+            (check-false taf.core::*interface-number-tokens*))
+          (taf.core:with-interface-number-tokens
+            (let ((result (taf.core::%hub-interface-document project bytes info path)))
+              (check-equal "1.25" (gethash "sample_count" (taf.core:interface-default-lexemes result))))))
+        (write-default "-1.25")
+        (check-error (taf.core::%catalog-error)
+          (taf.core::%hub-interface-bundled project path))))))
+
 (deftest test-taf-install-interface-linked-worktree-proof ()
   (with-taf-hub-temp-dir (root)
     (let* ((path (han.path:join-path root "docs/interface.cwl"))

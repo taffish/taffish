@@ -1,10 +1,10 @@
 # TAFFISH 文档
 
-[English](README.en.md) · [项目首页](../README-CN.md) · [0.13.0 发布说明（英文）](releases/v0.13.0.md)
+[English](README.en.md) · [项目首页](../README-CN.md) · [0.13.1 发布说明（英文）](releases/v0.13.1.md)
 
 ## 从这里开始
 
-使用 TAFFISH 0.13.0 时请以本版仓库内的说明为准。独立维护的[快速开始教程](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)可能仍以早期版本为例。
+使用 TAFFISH 0.13.1 时请以本版仓库内的说明为准。独立维护的[快速开始教程](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)可能仍以早期版本为例。
 
 | 我想做什么 | 建议从哪里开始 |
 | --- | --- |
@@ -34,6 +34,7 @@
 - [开发者手册](dev/README.zh-CN.md)
 - [TAFFISH 规范草案](standards/README.zh-CN.md)
 - [TAFFISH 系统架构](architecture/README.zh-CN.md)
+- [TAFFISH 0.13.1 发布说明（英文）](releases/v0.13.1.md)
 - [TAFFISH 0.13.0 发布说明（英文）](releases/v0.13.0.md)
 - [TAFFISH 0.12.0 发布说明（英文）](releases/v0.12.0.md)
 

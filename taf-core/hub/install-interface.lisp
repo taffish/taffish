@@ -390,6 +390,8 @@
               (%catalog-check-review-bytes entry review)))))
 
   (let* ((*interface-member-order* (make-hash-table :test 'eq))
+         ;; Keep decimal spellings for validation and any later planning in this request.
+         (*interface-number-tokens* (or *interface-number-tokens* (make-hash-table :test 'eq)))
          (document (%parse-interface-json (%interface-decode-utf8 bytes))))
     (%catalog-ensure
      (and (eq :ready (%check-interface-document document project))

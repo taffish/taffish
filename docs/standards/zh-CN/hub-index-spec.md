@@ -99,6 +99,7 @@ Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 I
 | --- | --- | --- |
 | `0.1.0-r1` | `0.1.0-r1` 或 `v0.1.0-r1` | `-v0.1.0-r1` |
 | `v0.1.0-r1` | `vv0.1.0-r1` | `-vv0.1.0-r1` |
+| `-2.4-r12` | `v-2.4-r12` | `-v-2.4-r12` |
 
 本地排序先按整数比较数字段，再比较预发布标识。同一数字版本的正式版高于预发布版，构建元数据不影响优先级。版本优先级相同时再比较包装修订号（`r10` 高于 `r9`）。其他格式也有确定的展示顺序，但升级或清理前必须能可靠比较。见[版本选择与安全清理](../../dev/zh-CN/taf-core/hub-system.md#版本选择与安全清理)。
 
@@ -133,7 +134,8 @@ Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 I
 ## `meta`
 
 `meta` 记录 `taffish.toml` 中 `[meta]` 的发现元数据，用于搜索、分类和展示。
-消费端应把它视为可选字段。本地 `taf search` 不搜索这些字段。
+消费端应把它视为可选字段。本地 `taf search` 匹配选中记录的以下字段。
+缺失或类型不符的元数据会被忽略，数组只匹配字符串元素。
 
 推荐字段：
 
@@ -141,6 +143,8 @@ Index 版本键、精确依赖和 Flow 参数槽的目标都保留完整版本 I
 | --- | --- | --- |
 | `domain` | string | 大领域，例如 `bioinformatics`。 |
 | `category` | string | 更细分领域，例如 `molecular-docking`。 |
+| `categories` | array | 补充分类。 |
+| `description` | string | 详细描述。 |
 | `summary` | string | 一句话描述。 |
 | `keywords` | array | 搜索关键词和别名。 |
 
@@ -342,6 +346,19 @@ exact artifact name 形如：
 上游版本简写仅适用于这两种 CLI 操作。锁定依赖或给修复、卸载、本地查询和 MCP 指定版本时，请使用完整 ID。
 
 包没有默认版本时，`taf info demo` 和 `taf install demo` 都无法选版。可用 `taf info demo 0.1.0-r1` 查看已收录的指定版本，用 `taf install --dry-run demo 0.1.0-r1` 预览安装。安装后，无版本别名指向同一作用域和命令目录内该命令已安装的最高版本。要运行本次指定的版本，请使用 `taf-demo-v0.1.0-r1`。
+
+## 精简查询结果
+
+使用 `--compact` 查看精简文本。加上 `--json` 可读取下表中的字段。省略 `--compact` 时沿用原有 JSON 格式。仅需定位身份时，默认搜索 JSON 可能更短。精简视图省略仓库和镜像地址，提供简短用途与命中字段。
+
+| 示例 | 结构 | 字段 |
+| --- | --- | --- |
+| `taf search gget --compact --json` | 数组，无结果时为空数组 | `name`、`command`、`kind`、`version_id`、`summary`、`matched_fields` |
+| `taf info gget 0.30.8 --compact --json` | 单目标返回对象，批量返回数组 | `name`、`command`、`kind`、`version_id`、`summary`、`latest`、`selector`、`versions` |
+
+- 搜索按包的推荐版本检索。推荐记录缺失或身份不一致时，只使用包级字段，`version_id` 为 `null`。`matched_fields` 数组列出命中的 `meta` 字段，可以为空。推荐版本的产物名支持整词匹配。查询旧产物或核对命令自己的默认版本时用 `taf info`。
+- 在 `info` 中，`latest` 是包的推荐版本，`version_id` 是本次选中的 ID，`versions` 数组按版本顺序列出索引中该包的全部 ID。记录版本时原样保留 `version_id`。要再次选中同一版本，请传入 `selector`。[选择值](#version-id)会给以小写 `v` 或 `-` 开头的 ID 补前缀，避免 CLI 误读为标签或选项。形似完整产物名的 ID 也要加前缀，例如 `vtaf-kit-v1-r1`。
+- 两个命令都从选中记录的 `meta.summary` 提取摘要。缺失或空白时改用 `meta.description`。摘要为单行，最多 160 个字符，截短时计入末尾的 `…`。两者都无文本时，`summary` 为 `null`。
 
 ## index 更新
 

@@ -2,11 +2,11 @@
 
 [中文](../zh-CN/help-v1-examples.md) · [Project specification](taffish-project-spec.md#app-parameter-description) · [Argument forwarding](argument-passing.md)
 
-In TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl`. Check the commands, inputs and results for the exact packaged version before completing the template in English. The examples below use fictional projects and repository URLs to illustrate identity checks. You can follow along without downloading, installing or running any example App.
+Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl`. Check the commands, inputs and results for the exact packaged version before completing the template in English. The examples below use fictional projects and repository URLs to illustrate identity checks. You can follow along without downloading, installing or running any example App.
 
 ## Set up a practice directory
 
-Start at the root of a TAFFISH source checkout. Check that both `taf` and `taffish` are at 0.13.0. Use the same shell throughout. The examples write the practice projects in a new temporary directory.
+Start at the root of a TAFFISH source checkout. Check that both `taf` and `taffish` are at 0.13.1. Use the same shell throughout. The examples write the practice projects in a new temporary directory.
 
 ```sh
 repo=$PWD

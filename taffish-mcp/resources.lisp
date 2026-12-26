@@ -153,6 +153,9 @@
   (let ((record (find uri *reference-records* :key #'second :test #'equal)))
     (when record (%resource-result uri "text/markdown" (third record)))))
 
+(defparameter *hub-lookup-help*
+  "CLI lookup: taf search --json --limit N WORD... matches all words. Add --system for the system Index. Use taf info PACKAGE UPSTREAM --compact --json to select the highest numeric release of that exact upstream version. Record version_id for identity. Use the returned selector for taf install PACKAGE SELECTOR --dry-run and MCP version arguments. For example, ID v1.0-r2 needs selector vv1.0-r2. For exact keywords check meta.keywords in compact App info or record.meta.keywords in full info.")
+
 (defun read-resource (uri)
   (handler-case
       (cond
@@ -186,8 +189,9 @@
                             "taffish://mcp/safety" "taffish://hub/install-model")
                       :test #'equal))
          (%resource-result uri "text/markdown"
-                           (format nil "~A~%~%On this connection taffish_plan_install and taffish_plan_uninstall only preview local changes. Compare taffish_get_app_info record.interface with taffish_locate_app interface. Check taffish_check_outdated interfaces for changes per installed release. Repair is CLI-only. Do not emulate it with forced installs or uninstalls.~A"
+                           (format nil "~A~%~%~@[~A~%~%~]On this connection taffish_plan_install and taffish_plan_uninstall only preview local changes. Compare taffish_get_app_info record.interface with taffish_locate_app interface. Check taffish_check_outdated interfaces for changes per installed release. Repair is CLI-only. Do not emulate it with forced installs or uninstalls.~A"
                                    (%mode-instructions)
+                                   (and (string= uri "taffish://hub/install-model") *hub-lookup-help*)
                                    (if (%mcp-execution-enabled-p)
                                        " Use taffish_get_plan_summary to recover the sealed review summary. The legacy taffish_run_plan stages review and can start the same task when called again after independent approval."
                                        ""))))
@@ -217,7 +221,8 @@ Recommended flows:
 - Debug current project: taffish_inspect_project, taffish_check_project, then taffish_compile_project to validate arguments and generated shell without execution.
 - Understand installed options with taffish_get_app_interface. For wrapper help use taffish_summarize_app_usage. Use taffish_resolve_app for index metadata.
 - Check app arguments with taffish_get_app_interface and taffish_plan_invocation. Use taffish_compile_app_invocation only for a source preview.
-- Find/install apps: taffish_search_apps or taffish_get_app_info, then taffish_plan_install before any real install. Use taffish_plan_uninstall to preview removal.
+- Discover: taffish_search_apps with compact=true. Try another term on a miss, or pass nextOffset as offset for more. Stop once identified. Compare a selected release with the recommendation via taffish_get_app_info with compact=true. Confirm installation separately with taffish_locate_app.
+- Preview changes with taffish_plan_install or taffish_plan_uninstall before any real change.
 - Maintain local apps: taffish_check_outdated, taffish_plan_upgrade, and taffish_plan_prune before asking the user to run CLI mutating commands.
 - Review containerized trust metadata: inspect smoke, trust, container.digest, and container.platforms when they are available. MCP does not run smoke tests.
 
@@ -301,11 +306,13 @@ Ask for missing authorization before local changes. Recheck the exact installati
           "text/markdown"
           "# TAFFISH Compiler MCP Help
 
+For a token block, declare <(@:)step> under ARGS before RUN. Use ::(@:)step:: unquoted to forward each supplied token. See topic flow, section Parent And Child Flows. For backend-specific options see topic containers.
+
 Use ::$1::, ::$2:: directly for required positions starting at one. Preserve zero-based scripts where ::$0:: comes first. See taffish_get_help topic arguments for binding and topic flow for inline calls. After a syntax failure, use error.hint when available. Fix the cause and recheck. Stop if nothing changed.
 
-Use taffish_validate_source or taffish_validate_file to check whether TAF can parse, bind arguments, and compile.
+Use taffish_validate_source or taffish_validate_file to check whether TAF can parse, bind arguments, and compile. For a long compile_source or compile_file preview, request a limit. Repeat the same input with nextOffset as offset and shellSha256. Join shellPart values in order.
 
-Use taffish_compile_source or taffish_compile_file to obtain generated shell code without executing it.
+Use taffish_compile_source or taffish_compile_file to obtain generated shell code without executing it. Check summary.flow.steps when inline calls are expected. Plain text can pass through to the shell. For a TAF draft, return the original checked source.
 
 Use taffish_summarize_source or taffish_summarize_file to inspect arguments, tags, container blocks, and taf-app calls.
 
@@ -363,7 +370,9 @@ Use compiler tools to validate, summarize or compile these examples. Treat the i
          (%resource-result
           uri
           "text/markdown"
-          "# TAFFISH Hub Install Model
+          (concatenate 'string "# TAFFISH Hub Install Model
+
+" *hub-lookup-help* "
 
 This connection uses classic mode. TAFFISH uses a local index to resolve app names, command aliases, and version-pinned artifact commands.
 
@@ -375,19 +384,21 @@ Recommended AI flow:
 1. Use taffish_get_config or taffish_get_config_paths if source/mirror behavior matters.
 2. With authorization, taffish_update_index fetches the Index and saves its origin. syncInterfaceCatalog=true also caches catalog.json. Neither option downloads interface ZIPs or activates descriptions.
 3. Compare taffish_get_app_info record.interface (Index recommendation) with taffish_locate_app interface (installed evidence).
-4. Check taffish_check_outdated interfaces for each installed version. Preview a description-only change with taf upgrade --interfaces APP VERSION-ID --dry-run in the matching scope. This update is CLI-only.
+4. Check taffish_check_outdated interfaces for each installed version. Use the exact installed release's selector to preview taf upgrade --interfaces APP SELECTOR --dry-run in the matching scope. This update is CLI-only.
 5. Use taffish_plan_install_all, taffish_plan_upgrade, or taffish_plan_prune for safe package-management plans.
 6. Use taffish_plan_install or taffish_plan_uninstall for specific targets. Review dependencies, scope and paths.
 7. With explicit authorization use taffish_install_app or taffish_uninstall_app with dryRun=false. Installation may fetch and activate individual descriptions for Apps and dependencies. Check the actual installation afterward.
 
 For incomplete installation evidence, use taffish_check_environment with check=hub and optional targets. Its JSON retains full issue details even when CLI text is summarized. CLI install --repair is a separate opt-in operation, not an MCP input or permission to overwrite a private or unknown installation. For a human repair preview including historical installed versions, use taf install --all-installed --repair with the matching scope; --all --repair still selects installed index.latest only. Neither repair mode upgrades or installs missing versions.
 
-Installed version-pinned commands are reproducibility anchors, for example taf-example-v1.0.0-r1. Unversioned aliases may track the local latest installed version."))
+Installed version-pinned commands are reproducibility anchors, for example taf-example-v1.0.0-r1. Unversioned aliases may track the local latest installed version.")))
         ((string= uri "taffish://mcp/app-inspection-model")
          (%resource-result
           uri
           "text/markdown"
           "# TAFFISH MCP App Inspection Model
+
+help-v1 is a profile. In a complete input object a missing key or explicit null takes the CWL default if present. Preserve 0 and false. supplied means the key was present, defined means the effective value is non-null, and emitted depends on the actual binding. Native defaults and examples do not fill inputs.
 
 Installed options:
 1. Call taffish_get_app_interface with target and known version/scope. Repeat target with an entry ID, then a scenario key or parameter ID. Use returned IDs unchanged. Drop pagination fields on new selections. Keep interfaceSha256 and provenanceSha256. A new source or review requires a fresh plan even for identical text.
@@ -403,6 +414,8 @@ Wrapper and index:
           uri
           "text/markdown"
           "# TAFFISH MCP Project Inspection Model
+
+Flow scaffold with explicit packaging: taf new NAME --flow --version VERSION --release N. Use a positive integer for N. Only create files with permission.
 
 Goal:
 - Help AI clients understand and debug the current TAFFISH project without running it.

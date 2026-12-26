@@ -112,7 +112,7 @@ or a broken pipe, not assume that closing stdout/stderr guarantees failure.
 
 ## Release Evidence
 
-For 0.13.0, follow the [build guide](build-from-source.md#binary-smoke-test) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the same-prefix upgrade from 0.12.0 on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
+For 0.13.1, follow the [build guide](build-from-source.md#binary-smoke-test) to verify the signed archive manifest, install the native package in strict GPG mode and run the full external suite on the three installed programs. Test the upgrade from the signed 0.13.0 release in the same scope and prefix on both platforms. Record the platform, executable digests, test results and installation receipts in the release acceptance record.
 
 For the [bundled Skill](../../../test/README.md#bundled-skill), check both the custom prefix and a standard personal installation. Verify which copy each link points to and check the service mode through the launcher. On shared systems, confirm access from an ordinary user account.
 

@@ -214,7 +214,7 @@ cp "$source_file" "$out"
         files = {"target/" + n: data for n, data in binaries.items()}
         files["completion/bash/taf"] = b"# completion\n"
         files["vim-highlight/syntax/taf.vim"] = b'" syntax\n'
-        if version == "0.13.0":
+        if tuple(map(int, version.split(".")[:2])) >= (0, 13):
             for relative in SKILL_FILES:
                 member = f"skills/{SKILL}/{relative}"
                 files[member] = (ROOT / member).read_bytes()
@@ -327,6 +327,7 @@ cp "$source_file" "$out"
         return result.stdout, requests
 
     def test_default_provider_download_and_upgrade(self):
+        current = re.search(r'^\s*:version "([^"]+)"', (ROOT / "taffish.asd").read_text(), re.M).group(1)
         for provider in PROVIDERS:
             for osname in ("darwin", "linux"):
                 with self.subTest(provider=provider, os=osname):
@@ -338,7 +339,7 @@ cp "$source_file" "$out"
                     self.assertIn('source_kind = "raw"', receipt.read_text())
                     marker = home / "kept.txt"
                     marker.write_text("user data")
-                    for version, use_default in (("0.12.0", False), ("0.13.0", True)):
+                    for version, use_default in (("0.12.0", False), (current, True)):
                         legacy = osname == "linux" and version == "0.12.0"
                         name = self.release(osname, version, extra_files=(
                             {"licenses/LISPWORKS-RUNTIME.txt": LEGACY_TERMS} if legacy else None))
@@ -361,7 +362,7 @@ cp "$source_file" "$out"
                         self.assertEqual(marker.read_text(), "user data")
                         self.assert_installed_licenses(prefix, osname, "flag" if legacy else "installation",
                                                        LEGACY_TERMS if legacy else None)
-                        if version == "0.13.0":
+                        if use_default:
                             self.assert_skill(home, prefix / "bin")
                         else:
                             self.assertFalse((home / "share/skills").exists())
@@ -392,6 +393,101 @@ cp "$source_file" "$out"
         self.assertTrue(path.is_symlink(), path)
         self.assertTrue(path.samefile(target), path)
 
+    def test_config_upgrade_plan_and_preservation(self):
+        self.release("linux")
+        self.install("github", "linux", "0.12.0", None)
+        config = self.case / ".local/share/taffish/config.toml"
+        config.write_text('language = "zh"\n# User settings\n')
+        before = config.read_bytes(), config.stat().st_mtime_ns
+        args = ("gitee", "linux", "0.13.0", None, "--config-profile", "china")
+        self.release("linux", "0.13.0")
+        plan, requests = self.install(*args, "--dry-run", "--force-config", "--no-update")
+        self.assertFalse(requests)
+        self.assertRegex(plan, r"config.*replace")
+        self.assertRegex(plan, r"update.*skip")
+        self.assertIn("0.12.0", plan)
+        calls = self.case / "program-invocations"
+        output, _ = self.install(*args)
+        self.assertIn("config=skipped update=ok", output)
+        self.assertNotIn("config init", calls.read_text())
+        self.assertNotIn("[TAF-ERROR]", output)
+        self.assertEqual((config.read_bytes(), config.stat().st_mtime_ns), before)
+        self.install(*args, "--force-config")
+        self.assertRegex(calls.read_text(), r"config init .*--china .*--force")
+
+    def test_terminal_path_setup(self):
+        self.release("linux", "0.13.0")
+        args = ("github", "linux", "0.13.0", None)
+        for shell in ("bash", "zsh"):
+            with self.subTest(shell=shell):
+                env = {"SHELL": "/bin/" + shell, "CI": "", "ZDOTDIR": str(self.case)}
+                rc = self.case / ("." + shell + "rc")
+                original = f'touch "$HOME/{shell}-loaded"\n# My settings'
+                rc.write_text(original)
+                self.install(*args, terminal=b"", env_overrides=env)
+                installed = rc.read_bytes()
+                self.assertTrue(installed.startswith((original + "\n").encode()))
+                if shell == "bash":
+                    login = self.case / (".bash_profile" if os.uname().sysname == "Darwin" else ".profile")
+                    self.assertIn(".local/share/taffish/bin", login.read_text())
+                self.install(*args, terminal=b"", env_overrides=env)
+                self.assertEqual(rc.read_bytes(), installed)
+                self.assertFalse((self.case / (shell + "-loaded")).exists())
+                # Source the fixture twice, like a login shell also loading its rc.
+                path = subprocess.check_output(
+                    [shutil.which(shell) or "sh", "-c", '. "$1"; . "$1"; printf %s "$PATH"', "check", str(rc)],
+                    env={"HOME": str(self.case), "PATH": "/usr/bin:/bin"}, text=True).split(":")
+                for directory in (".local/bin", ".local/share/taffish/bin", "/usr/bin", "/bin"):
+                    self.assertEqual(path.count(str(self.case / directory)), 1, path)
+
+    def test_path_preference_and_boundaries(self):
+        self.release("linux", "0.13.0")
+        args = ("gitee", "linux", "0.13.0", None)
+        rc = self.case / ".bashrc"
+        env = {"SHELL": "/bin/bash", "CI": ""}
+        self.install(*args, env_overrides=env)
+        self.install(*args, terminal=b"", env_overrides=dict(env, CI="true"))
+        self.install(*args, terminal=b"", env_overrides=dict(env, SHELL="/bin/unknown"))
+        self.simulate_system_install("github", self.case / "system")
+        self.install("github", "linux", "0.13.0", None, "--system", terminal=b"", env_overrides=env)
+        self.assertFalse(rc.exists())
+        self.assertFalse((self.case / ".profile").exists())
+        self.install(*args, "--no-modify-path", terminal=b"", env_overrides=env)
+        self.install(*args, "--modify-path", "--dry-run", env_overrides=env)
+        self.install(*args, terminal=b"", env_overrides=env)
+        self.assertFalse(rc.exists())
+        marker = self.case / ".local/share/taffish/.path-disabled"
+        self.assertEqual(marker.read_bytes(), b"")
+        marker.write_bytes(b"user managed")
+        self.install(*args, "--modify-path", env_overrides=env)
+        self.assertEqual(marker.read_bytes(), b"user managed")
+        self.assertFalse(rc.exists())
+        marker.write_bytes(b"")
+        self.install(*args, "--modify-path", env_overrides=env)
+        self.assertFalse(marker.exists())
+        self.assertIn(".local/bin", rc.read_text())
+        linked = self.case / ".zshrc"
+        dotfile = self.case / "managed-elsewhere"
+        dotfile.write_text("# My settings\n")
+        linked.symlink_to(dotfile)
+        self.install(*args, terminal=b"", env_overrides=dict(env, SHELL="/bin/zsh", ZDOTDIR=str(self.case)))
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual(dotfile.read_text(), "# My settings\n")
+
+    def test_custom_path_activation(self):
+        self.release("linux", "0.13.0")
+        prefix = self.case / "local $dir"
+        output, _ = self.install("github", "linux", "0.13.0", prefix, terminal=b"",
+                                 env_overrides={"SHELL": "/bin/bash", "CI": ""})
+        self.assertFalse((self.case / ".bashrc").exists())
+        exports = [line.strip() for line in output.splitlines() if line.strip().startswith("export ")]
+        script = "\n".join(exports + ['printf "%s\\n" "$TAFFISH_USER_HOME" "$PATH"'])
+        home, path = subprocess.check_output(["sh", "-c", script], text=True,
+                                             env={"HOME": str(self.case), "PATH": "/bin"}).splitlines()
+        self.assertEqual(home, str(prefix / "share/taffish"))
+        self.assertIn(str(prefix / "bin"), path.split(":"))
+        self.assertIn(str(prefix / "share/taffish/bin"), path.split(":"))
+
     def test_personal_skill_upgrade_and_reinstall(self):
         self.release("linux")
         self.install("github", "linux", "0.12.0", None, "--local")
@@ -415,6 +511,40 @@ cp "$source_file" "$out"
         self.assertIn('binary_action = "unchanged"', (home / "install-receipt.toml").read_text())
         for link in links:
             self.assertEqual((link / "SKILL.md").read_bytes(), updated)
+        self.release("linux", "0.13.1")
+        self.install("gitee", "linux", "0.13.1", None, "--verify", "gpg", accept=False)
+        self.assert_skill(home, self.case / ".local/bin")
+        for link in links:
+            self.assert_skill_link(link, folder)
+
+    def test_skill_opt_out_and_recovery_across_versions(self):
+        home = self.case / ".local/share/taffish"
+        marker = home / ".skill-disabled"
+        self.release("darwin", "0.13.0")
+        self.install("github", "darwin", "0.13.0", None, "--no-skill")
+        self.release("darwin", "0.14.0")
+        args = ("gitee", "darwin", "0.14.0", None)
+        self.install(*args)
+        self.assertTrue(marker.exists())
+        self.assertFalse((home / "share/skills" / SKILL).exists())
+        self.install(*args, "--with-skill")
+        self.assertFalse(marker.exists())
+        folder = self.assert_skill(home, self.case / ".local/bin")
+        receipt = home / "install-receipt.toml"
+        before = receipt.read_bytes()
+        future = "1.0.0-rc.1+build.1"
+        self.release("darwin", future, fault="missing-skill")
+        self.install("github", "darwin", future, None, "--no-skill", success=False)
+        self.assertEqual((self.case / "program-invocations").read_text(), "")
+        self.assertEqual(receipt.read_bytes(), before)
+        self.assertFalse(marker.exists())
+        self.assert_skill(home, self.case / ".local/bin")
+        self.release("darwin", future)
+        self.install("github", "darwin", future, None)
+        self.assertIn(f'version = "{future}"', receipt.read_text())
+        self.assert_skill(home, self.case / ".local/bin")
+        for client in (".agents", ".claude"):
+            self.assert_skill_link(self.case / client / "skills" / SKILL, folder)
 
     def test_command_identity_rejects_prefixes_and_substitutions(self):
         self.release("darwin", "0.13.0")
@@ -1428,9 +1558,11 @@ exec /bin/mv "$@"
 
     def test_dry_run_selects_platform_without_download(self):
         prefix = self.case / "untouched"
-        for version in ("0.12.0", "0.13.0", "1.0.0"):
+        for tag in ("0.12.0", "0.12.9", "0.13.0", "v0.13.1", "0.14.0", "1.0.0"):
+            version = tag.lstrip("v")
             for provider in PROVIDERS:
-                output, requests = self.install(provider, "darwin", version, prefix, "--dry-run")
+                output, requests = self.install(provider, "darwin", tag, prefix, "--dry-run")
+                self.assertEqual("Skill (planned)" in output, version not in ("0.12.0", "0.12.9"), tag)
                 self.assertIn(f"/target/packages-{version}/taffish-{version}-darwin-arm64.tar.xz", output)
                 release_url = f"{GITHUB_RELEASE}/v{version}/taffish-{version}-darwin-arm64.tar.xz"
                 if provider == "github":

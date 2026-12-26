@@ -459,8 +459,14 @@
                (taffish.emitter.builtins.taffish::%scan-inline-parts
                 (taffish.emitter.builtins.taffish::%source-inline-parts source)
                 (taffish.core:taf-line-line-number source) line)
-             (taffish.core:taffish-error ()
-               (%project-error "check-flow-ref-unclosed" :prefix error-prefix :line line)))))
+             (taffish.core:taffish-error (problem)
+               (unless (equal (taffish.core::taffish-error-hint problem) '("call-close"))
+                 (error problem))
+               (taffish.core:signal-taffish-error
+                (%project-message "error.check-flow-ref-unclosed" :prefix error-prefix :line line)
+                :line (taffish.core:taffish-error-line problem)
+                :column (taffish.core:taffish-error-column problem)
+                :source-string line :hint '("call-close"))))))
          (deps nil))
     (dolist (node nodes (nreverse deps))
       (when (eq (getf node :kind) :taf-app)
@@ -468,11 +474,14 @@
                 (%dependency-first-word
                  (taffish.emitter.builtins.taffish::%inline-parts-string
                   (getf node :parts)))))
-          (when (%blank-string-p command)
-            (%project-error "check-flow-ref-empty" :prefix error-prefix :line line))
           (unless (%string-prefix-p "taf-" command)
-            (%project-error "check-flow-command" :prefix error-prefix
-                            :value (%project-repr command)))
+            (taffish.core:signal-taffish-error
+             (if (%blank-string-p command)
+                 (%project-message "error.check-flow-ref-empty" :prefix error-prefix :line line)
+                 (%project-message "error.check-flow-command" :prefix error-prefix
+                                   :value (%project-repr command)))
+             :line (taffish.core:taf-line-line-number source)
+             :column (getf node :line-column) :source-string line :hint '("call")))
           (push command deps))))))
 
 (defun %taffish-block-p (block)
@@ -547,7 +556,10 @@
 (defun %normalize-dependency-query (query existing error-prefix)
   ;; Both command names and versions can contain "-v". Resolve a declared
   ;; command or artifact before inferring a split for a new dependency.
-  (let ((declared (assoc query existing :test #'string=))
+  ;; A bare call and an exact call can coexist. Don't lose an explicit
+  ;; "latest" when re-reading the same declarations in a different order.
+  (let ((declared (or (find (cons query "latest") existing :test #'equal)
+                      (assoc query existing :test #'string=)))
         (exact-p nil))
     (loop for split = (search "-v" query) then (search "-v" query :start2 (+ split 2))
           while split

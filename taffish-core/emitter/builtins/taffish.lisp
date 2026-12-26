@@ -54,10 +54,11 @@
 
 (defparameter *all-taf-apps* nil)
 
-(defun %chars-to-token (line-number line-column kind chars)
+(defun %chars-to-token (line-number line-column kind chars &optional source)
   (let ((token (list :kind kind :value (taffish.core::%format-character-string "~{~A~}" chars)
                      :line-number line-number
                      :line-column line-column
+                     :source-string source
                      :number *taf-apps-count*)))
     (case kind
       (:text token)
@@ -158,7 +159,7 @@
                 (save-text len)))))
       (when (eq kind :taf-app)
         (taffish.core:signal-taffish-error
-         "'[[taf: ...]]' Missing right match ']]'"
+         "'[[taf: ...]]' Missing right match ']]'" :hint '("call-close")
          :line number :column column :source-string source))
       (flush-node)
       (nreverse nodes))))
@@ -226,9 +227,10 @@
               (column (getf node :line-column)))
          (when (and (eq kind :taf-app) (not (%non-blank-chars-p value)))
            (taffish.core:signal-taffish-error
-            "'[[taf: ...]]' is empty!" :line number :column column :source-string text))
+            "'[[taf: ...]]' is empty!" :hint '("call")
+            :line number :column column :source-string text))
          (%chars-to-token number column kind
-                          (list (if (eq kind :text) (%decode-text-brackets value) value)))))
+                          (list (if (eq kind :text) (%decode-text-brackets value) value)) text)))
      (%scan-inline-parts parts number text))))
 
 ;;;; ------------------------------------------------------------
@@ -256,7 +258,8 @@
            (taffish.core::%format-character-string "'[[taf: CMD ...]]' CMD must start with 'taf-', but: ~S" cmd)
            :line (getf taf-app :line-number)
            :column (getf taf-app :line-column)
-           :source-string raw-string)))))
+           :source-string (or (getf taf-app :source-string) raw-string)
+           :hint '("call"))))))
 
 (defun %make-taf-app-prelude-lines (&optional (taf-apps (reverse *all-taf-apps*)))
   "Make prelude lines for taf-apps"

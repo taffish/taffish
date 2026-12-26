@@ -99,7 +99,9 @@
          ("label.scope" "scope" "范围")
          ("label.query" "query" "查询")
          ("label.index" "index" "索引")
-         ("label.latest" "latest" "最新版本")
+         ("label.latest" "latest" "推荐版本")
+         ("label.summary" "summary" "用途")
+         ("label.selector" "selector" "选版参数")
          ("label.versions" "versions" "版本")
          ("label.name" "name" "名称")
          ("label.kind" "kind" "类型")
@@ -350,13 +352,19 @@ Run `taf update` first."
           "[{command}] package has no versions object: {package}"
           "[{command}] 软件包缺少 versions 对象：{package}")
          ("error.package-no-latest"
-          "[{command}] package has no latest version: {package}"
-          "[{command}] 软件包缺少 latest 版本：{package}")
+          "[{command}] package has no latest version: {package}
+Available versions: {available}
+Specify a version. Where shown, use the value in parentheses."
+          "[{command}] 软件包缺少 latest 版本：{package}
+可用版本：{available}
+请指定版本。版本后有括号时，请输入括号内的值。")
          ("error.package-version-missing"
           "[{command}] package {package} has no version {version}.
-Available versions: {available}"
+Available versions: {available}
+Where shown, use the value in parentheses as the version argument."
           "[{command}] 软件包 {package} 不包含版本 {version}。
-可用版本：{available}")
+可用版本：{available}
+版本后有括号时，请输入括号内的值。")
          ("error.version-record"
           "[{command}] version record is not an object: {package} {version}"
           "[{command}] 版本记录不是对象：{package} {version}")

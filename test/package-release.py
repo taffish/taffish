@@ -14,7 +14,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 PROGRAMS = ("taf", "taffish", "taffish-mcp")
 PLATFORMS = (("darwin-arm64", "xz"), ("linux-amd64", "gz"))
 MANIFEST = "SHA256SUMS"
@@ -93,12 +93,15 @@ class ReleasePackageTests(unittest.TestCase):
         (self.repo / SKILL / ".taffish-local").write_text("never package local paths")
         (self.repo / SKILL / "references/scratch.md").write_text("private fixture")
         self.out = self.work / "release output"
-        for platform, _ in PLATFORMS:
-            for program in PROGRAMS:
-                name = f"{program}-{platform}-{VERSION}"
-                (self.target / name).write_bytes(name.encode())
+        self.create_programs(VERSION)
         (self.target / KEY).write_bytes(self.key)
         self.run_signer(directory=self.target)
+
+    def create_programs(self, version):
+        for platform, _ in PLATFORMS:
+            for program in PROGRAMS:
+                name = f"{program}-{platform}-{version}"
+                (self.target / name).write_bytes(name.encode())
 
     def pack(self, *args, success=True):
         result = subprocess.run(["sh", str(self.script), "--package-only", VERSION, *args], cwd=self.work,
@@ -197,6 +200,27 @@ class ReleasePackageTests(unittest.TestCase):
             archive = self.target / f"packages-{old}/taffish-{old}-{platform}.tar.{fmt}"
             with tarfile.open(archive) as package:
                 self.assertFalse(any(name.startswith("skills/") for name in package.getnames()))
+
+    def test_skill_members_across_package_versions(self):
+        for version, expected in (("0.12.9", ()), ("0.13.0", SKILL_FILES), (VERSION, SKILL_FILES),
+                                  ("0.14.0", SKILL_FILES), ("1.0.0-rc.1+build.1", SKILL_FILES)):
+            self.create_programs(version)
+            self.remove_inner_signature()
+            self.run_signer(version, directory=self.target, combined=True)
+            for platform, fmt in PLATFORMS:
+                archive = self.target / f"packages-{version}/taffish-{version}-{platform}.tar.{fmt}"
+                with self.subTest(version=version, platform=platform), tarfile.open(archive) as package:
+                    self.assertCountEqual([m.name for m in package if m.name.startswith("skills/")
+                                           and not m.isdir()], expected)
+
+    def test_future_package_requires_skill_before_signing(self):
+        self.create_programs("0.14.0")
+        self.remove_inner_signature()
+        (self.repo / SKILL / "scripts/mcp.sh").unlink()
+        result = self.run_signer("0.14.0", directory=self.target, success=False, combined=True)
+        self.assertIn("scripts/mcp.sh", result.stdout)
+        self.assertFalse((self.target / "packages-0.14.0").exists())
+        self.assertFalse((self.target / (MANIFEST + ".asc")).exists())
 
     def test_license_and_skill_inputs_must_be_nonempty_regular_files(self):
         for name in ("LICENSE", "vendor/han/LICENSE", *RUNTIME_RESOURCES.values(),

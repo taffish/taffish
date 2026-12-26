@@ -56,6 +56,7 @@
        ("doctor.id.config" "config" "配置")
        ("doctor.id.index" "index" "索引")
        ("doctor.id.command-path" "command-path" "命令路径")
+       ("doctor.id.core-command-path" "core-command-path" "核心命令路径")
        ("doctor.id.shell-completion" "shell-completion" "Shell 补全")
        ("doctor.id.vim-runtime" "vim-runtime" "Vim 运行时")
        ("doctor.id.apptainer-sif-cache" "apptainer-sif-cache"
@@ -90,6 +91,9 @@
        ("doctor.summary.command-path.warning"
         "The selected TAFFISH command directory is not ready on PATH."
         "所选 TAFFISH 命令目录尚未在 PATH 中就绪。")
+       ("doctor.summary.core-command-path"
+        "PATH selects {actual} for {name}. The installation receipt for {version} points to {expected}."
+        "PATH 中的 {name} 优先使用 {actual}。{version} 的安装收据指向 {expected}。")
        ("doctor.summary.completion.shell-unknown"
         "The current shell could not be detected."
         "无法识别当前 shell。")
@@ -164,6 +168,9 @@
        ("doctor.remediation.command-path"
         "Initialize the selected TAFFISH home and review command-directory permissions."
         "请初始化所选 TAFFISH 目录并检查命令目录权限。")
+       ("doctor.remediation.core-command-path"
+        "Use the intended command by its full path or review PATH order."
+        "请直接使用所需命令的完整路径，或检查 PATH 顺序。")
        ("doctor.remediation.completion.shell-unknown"
         "Use `taf doctor --shell bash|zsh|fish` for shell-specific activation guidance."
         "使用 `taf doctor --shell bash|zsh|fish` 获取对应 shell 的激活指引。")
@@ -319,8 +326,17 @@
       (t nil))))
 
 (defun %doctor-human-summary (item)
-  (let ((key (%doctor-human-summary-key item)))
-    (if key (taffish.i18n:message key) (getf item :summary))))
+  (let ((key (%doctor-human-summary-key item))
+        (evidence (getf item :evidence)))
+    (cond (key (taffish.i18n:message key))
+          ((eq (getf item :id) :core-command-path)
+           (format nil "~{~A~^~%    ~}"
+                   (loop for c across (getf evidence :conflicts)
+                         collect (taffish.i18n:message-with
+                                  "doctor.summary.core-command-path"
+                                  :name (getf c :name) :actual (getf c :actual)
+                                  :version (getf evidence :version) :expected (getf c :expected)))))
+          (t (getf item :summary)))))
 
 (defun %doctor-completion-human-remediation (evidence)
   (let ((files (getf evidence :files))
@@ -376,6 +392,8 @@
            (taffish.i18n:message "doctor.remediation.index.unreadable")))
       ((eql id :command-path)
        (taffish.i18n:message "doctor.remediation.command-path"))
+      ((eql id :core-command-path)
+       (taffish.i18n:message "doctor.remediation.core-command-path"))
       ((eql id :shell-completion)
        (cond ((%doctor-evidence-has-key-p evidence :requested-shell)
               (taffish.i18n:message

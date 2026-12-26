@@ -13,6 +13,10 @@ if [[ ! $version =~ $release_pattern ]]; then
   exit 1
 fi
 legacy=false
+layout_013=false
+if (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 13 )); then
+  layout_013=true
+fi
 if (( 10#${BASH_REMATCH[1]} == 0 && 10#${BASH_REMATCH[2]} < 12 )); then
   legacy=true
   cd "$root/target"
@@ -63,7 +67,7 @@ python3 -I "$root/test/verify-release-parts.py" "$mac_archive"
 
 # Reject a stale signed Linux archive before an old agreement can prompt on a TTY.
 prefix_args=(--local --version "$version" --verify gpg --config-profile none --no-doctor)
-if [[ $version == 0.13.0 ]]; then
+if $layout_013; then
   tar -xOf "$linux_archive" licenses/LISPWORKS-RUNTIME.txt | cmp - "$root/licenses/LISPWORKS-RUNTIME.txt"
 else
   prefix_args+=(--accept-runtime-license)
@@ -88,7 +92,7 @@ grep -Fx "archive_sha256 = \"$(shasum -a 256 "$archive" | awk '{print $1}')\"" "
 grep -Fx "version = \"$version\"" "$receipt"
 
 # A prefix-only test would miss both default discovery and launcher binding.
-if [[ $version == 0.13.0 ]]; then
+if $layout_013; then
   [[ ! -e $work/home/.agents && ! -e $work/home/.claude ]]
   personal="$work/personal home"
   mkdir "$personal"
@@ -115,7 +119,7 @@ case "$platform" in
   darwin-arm64) cmp "$root/licenses/SBCL-NOTICES.txt" "$license_dir/SBCL-NOTICES.txt" ;;
   linux-amd64)
     cmp "$root/licenses/LISPWORKS-RUNTIME.txt" "$license_dir/LISPWORKS-RUNTIME.txt"
-    if [[ $version == 0.13.0 ]]; then
+    if $layout_013; then
       grep -Fx 'runtime_license_acceptance = "installation"' "$receipt"
       grep -Fx 'runtime_license_acceptance = "flag"' "$personal/.local/share/taffish/install-receipt.toml"
     else

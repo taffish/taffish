@@ -91,7 +91,7 @@ Supports LF, CRLF and CR. Returns NIL at EOF before reading anything."
                   :line line-number
                   :column column))
 
-(defun %lex-line-content (content line-number base-column)
+(defun %lex-line-content (content line-number base-column &optional (source-string content))
   "Lex CONTENT into :TEXT and :ARG tokens without shell-style word splitting.
 
 TAF escape rule:
@@ -155,7 +155,8 @@ BASE-COLUMN is the original column of CONTENT's first character."
                        "Unclosed arg token."
                        :line line-number
                        :column (+ base-column index)
-                       :source-string content))
+                       :source-string source-string
+                       :hint '("arg-close")))
                     (emit-text raw-chars value-chars text-start)
                     (let* ((raw (subseq content index (+ close-index 2)))
                            (value (subseq content (+ index 2) close-index)))
@@ -202,7 +203,7 @@ BASE-COLUMN is the original column of CONTENT's first character."
                     (eql subkind :subtag))
                (multiple-value-bind (content base-column)
                    (%subtag-content-and-column raw-string line-number)
-                 (%lex-line-content content line-number base-column)))
+                 (%lex-line-content content line-number base-column raw-string)))
               (t
                nil))))
       (make-taf-line :raw-string raw-string

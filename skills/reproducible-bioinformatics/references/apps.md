@@ -1,6 +1,8 @@
 # Inspect an installed App
 
-Use [MCP](mcp.md) for structured lookups. With CLI access alone, use the [installed snapshot and release help](local.md), stating which checks remain unavailable.
+Use available [MCP](mcp.md) tools for structured lookups. [Search](local.md#search-the-index) only for discovery. With CLI access alone, use the [installed snapshot and release help](local.md#shared-installations), stating which checks remain unavailable.
+
+For help-v1, a complete form uses the declared CWL default for an absent key or an explicit `null`. Only the latter is `supplied`. A non-null effective value is `defined`. Check actual binding for `emitted`. Preserve zero, false and empty strings. A native default or an example does not supply a value. For incomplete forms leave unresolved values unknown.
 
 ## Keep evidence with its release
 
@@ -16,7 +18,7 @@ For a combined question, use one line per exact package version and scope. Repor
 
 For both MCP lookups prefer the returned `artifact_name` or `appRef` as `target` and omit `version`. Otherwise pass the package and a selector such as `{"target":"pkg","version":"1.2.3-r1","scope":"user"}`. The selector strips one leading lowercase `v`. For ID `v1.2.3-r1` send `vv1.2.3-r1`. Sending `v1.2.3-r1` selects `1.2.3-r1`. Preserve uppercase `V`.
 
-Check the returned `version_id` or `app.version` against the original ID. On conflict check the machine, scope and selector. Never substitute another version. Do not repeat a completed lookup or invent absent fields such as `ok`.
+Check the returned `version_id`, `appRef` or full `app.version` against the original ID. On conflict check the machine, scope and selector. Never substitute another version. Do not repeat a completed lookup or invent absent fields such as `ok`.
 
 ## Resolve the exact interface
 
@@ -25,15 +27,17 @@ Check the returned `version_id` or `app.version` against the original ID. On con
 3. Pick an actual local `entries[].id`. If `explicitEntryRequired` is true, select an entry explicitly. Query it with `entry`, then use a returned `scenario` key or `parameter` ID for details. Keep the returned `interfaceSha256` and `provenanceSha256` together for follow-up queries and typed previews when supported. Restart on either mismatch. To check a parameter against a use, select `scenarios[].key` from the entry response and send it as `scenario` with `parameter`. Never construct local identifiers, digests or approval state from web pages.
 4. Check `reason`. For `inspection-failed`, report which check is blocked and preserve any independent launcher evidence. Ask for a permitted check on the intended host. Never infer absence or damage from a probe failure. For missing descriptions try `taffish_summarize_app_usage` or pinned public help, checking truncation and version. Stop on unresolved identity. Do not refresh or repair during lookup.
 
-For a usage summary, check `main_analysis.status` even when `ok` is true. Only `complete` confirms successful static analysis. With `unavailable` or `error`, keep the help and verified metadata, describe the gap and leave arguments or Flow details unknown.
+For a usage summary, set `includeHelp=false` if you just need the wrapper analysis, or bound the excerpt with `helpMaxBytes` in UTF-8 bytes. Check `main_analysis.status` even when `ok` is true. Only `complete` confirms successful static analysis. With `unavailable` or `error`, keep the help and verified metadata, describe the gap and leave arguments or Flow details unknown.
 
 When [investigating conflicting reports](reproducibility.md#review-taffish-behavior), separate the Index recommendation, actual launcher or alias, wrapper snapshot, installed project's declared main file and upstream entry. Preserve the full wrapper release, scope, source commit, description revision, `interfaceSha256`, `provenanceSha256` and review evidence when available. A private installation cannot inherit a public source claim from a matching name.
 
 ## Limit and continue
 
-Start with the overview. On follow-ups prefer a focused `query`, entry or parameter over a large listing. The default list limit is 10, maximum 30. For a small list, a fresh query with a larger limit may suffice.
+When supported, use `compact=true` to browse entries and scenario keys or read one parameter. It preserves the definition and `defaultLexemes` but omits evidence, full rules and effects. Never treat an omitted constraint as permission. Read the full scenario for planning. A selected scenario or slot retains full semantics even in compact mode.
 
-For pagination keep the **same live server process**, original selectors and explicitly supplied defaults. Pass `nextOffset` as `offset` and `nextCursor` as `cursor`. Repeat the returned `queryId`, `interfaceSha256` and, when supported, `provenanceSha256`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
+Prefer a focused `query`, entry or parameter. The row `limit` defaults to 10, maximum 30. One row can still be large. If advertised, `pageBytes` limits the encoded JSON body to 2048–16384 bytes (default 4096 compact, 16384 full). The RPC envelope is larger. After truncation restart with a smaller budget or a narrower selection.
+
+For pagination keep the **same live server process**, original selectors, `compact`, `pageBytes` and explicitly supplied defaults. Keep omitted options omitted. Pass `nextOffset` as `offset` and `nextCursor` as `cursor`. Repeat the returned `queryId`, `interfaceSha256` and, when supported, `provenanceSha256`. A changed selector starts a new query. If a page has `fragment`, the cursor can advance while the offset stays fixed. Assemble fragments in order and verify the UTF-8 `frameSha256` before parsing the frame. A fragment is incomplete.
 
 After EOF, an expired cursor or changed evidence, discard `queryId`, `cursor` and `offset`. Start a fresh, narrower query. If the host cannot keep the connection or verify a split response, use matching release help and report the limitation. Never claim full coverage from a partial page.
 

@@ -504,6 +504,35 @@ c"))
       (check-equal value "input-name")
       (check-equal status :input))))
 
+(defun %check-taf-location (source args row column raw fragment)
+  (let ((problem (handler-case (taffish.core:taffish-to-shell source args nil)
+                   (taffish.core:taffish-error (c) c))))
+    (check-equal (taffish.core:taffish-error-line problem) row)
+    (check-equal (taffish.core:taffish-error-column problem) column)
+    (check-equal (taffish.core:taffish-error-source-string problem) raw)
+    (check-equal (%string-contains-p (princ-to-string problem) fragment) t)))
+
+(deftest test-taffish-locations-before-and-after-binding ()
+  (%check-taf-location (format nil "RUN~%  <shel::oops>~%echo ok") nil
+                       2 8 "  <shel::oops>" "Unclosed arg token")
+  (%check-taf-location (format nil "  <shel>~%# comment~%echo ok") nil
+                       1 3 "  <shel>" "No emitter matched")
+  (%check-taf-location (format nil "<shell>~%echo ::::") nil
+                       2 6 "echo ::::" "SPEC-STRING")
+  (let ((line "echo ::$1::; [[taf: wrong ::$1:: ]]"))
+    (%check-taf-location (format nil "# prelude~%~A" line) '("expanded") 2
+                         (1+ (search "[[taf:" line)) line "CMD must start")))
+
+(deftest test-taffish-missing-argument-declaration-order ()
+  ;; Han checks declarations before inline occurrences. Empty input is present.
+  (let ((source (format nil "ARGS~%  <!(--/-a)alpha>~%<!(-b)beta>~%RUN~%<shell>~%echo ::beta:: ::alpha::")))
+    (%check-taf-location source nil 2 3 "  <!(--/-a)alpha>" "alpha is missing")
+    (%check-taf-location source '("--alpha" "") 3 1 "<!(-b)beta>" "beta is missing"))
+  (%check-taf-location (format nil "echo ::$0:: ::$1::") '("x") 1 13
+                       "echo ::$0:: ::$1::" "$1 is missing")
+  (%check-taf-location (format nil "<shell>~%echo ::!(@:)step::") nil 2 6
+                       "echo ::!(@:)step::" "block argument step"))
+
 (deftest test-taffish-bind-required-missing-error ()
   (let ((program (taffish.core:parse-taf
                   (format nil

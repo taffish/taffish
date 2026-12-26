@@ -178,7 +178,7 @@ _installer_case_user_bundle_verification_and_idempotence() {
   printf '# unchanged\n' > "$dir/os-home/.bashrc"
   printf '" unchanged\n' > "$dir/os-home/.vimrc"
   output=$(HOME="$dir/os-home" _installer_run_archive \
-    "$archive" "$dir/output/bin" "$dir/output/home") || exit 1
+    "$archive" "$dir/output/bin" "$dir/output/home" --verbose) || exit 1
   assert_contains "$output" 'candidate smoke passed: taf' 'installer taf smoke' || exit 1
   assert_contains "$output" 'core binaries: installed' 'installer first action' || exit 1
 
@@ -250,9 +250,12 @@ _installer_case_user_bundle_verification_and_idempotence() {
       done
       "$language_root/bin/taf" config language zh >/dev/null || exit 1
       cp "$TAFFISH_USER_HOME/config.toml" "$language_root/config-before.toml"
-      "$script" --user --archive "$archive" --version "$TAFFISH_TEST_VERSION" \
+      reinstall=$("$script" --user --archive "$archive" --version "$TAFFISH_TEST_VERSION" \
         --os "$OS" --arch "$ARCH" --bin-dir "$language_root/bin" \
-        --taffish-home "$TAFFISH_USER_HOME" --no-doctor --no-update >/dev/null || exit 1
+        --taffish-home "$TAFFISH_USER_HOME" --no-doctor --no-update 2>&1) || exit 1
+      assert_contains "$reinstall" 'config=skipped' 'reinstall keeps config' || exit 1
+      assert_not_contains "$reinstall" '[TAF-ERROR]' 'no spurious config error' || exit 1
+      assert_not_contains "$reinstall" 'candidate smoke passed:' 'concise default output' || exit 1
       cmp "$language_root/config-before.toml" "$TAFFISH_USER_HOME/config.toml" || exit 1
       for name in taf taffish taffish-mcp; do
         chinese=$("$language_root/bin/$name" -h) || exit 1
@@ -738,6 +741,8 @@ EOF
   assert_capture_failure 'installer receipt rollback' || exit 1
   assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'failed to commit install receipt' \
     'installer receipt rollback' || exit 1
+  assert_contains "$TAFFISH_CAPTURE_OUTPUT" 'core binary rollback completed' \
+    'installer distinguishes a completed rollback' || exit 1
   for name in taf taffish taffish-mcp; do
     "$dir/receipt-rollback/bin/$name" --version | grep -F '0.10.1' >/dev/null || exit 1
   done
@@ -750,6 +755,50 @@ EOF
   _installer_assert_no_transaction_debris "$dir/receipt-rollback/bin" || exit 1
   _installer_check_staged_commands "$dir/receipt-rollback" "$dir/staging" || exit 1
 }
+
+_installer_case_command_path_priority() (
+  dir=$TAFFISH_TEST_TMP_ROOT/installer-path
+  export TAFFISH_USER_HOME="$dir/home"
+  bin="$dir/new commands"
+  mkdir -p "$dir/other"
+  _installer_make_fake_bundle "$dir/bundle"
+  _installer_archive_bundle "$dir/bundle" "$dir/bundle.tar.gz"
+  for cmd in taf taffish taffish-mcp; do
+    printf '#!/bin/sh\ntouch "%s"\n' "$dir/unexpected-run" > "$dir/other/$cmd"
+    chmod +x "$dir/other/$cmd"
+  done
+  export PATH="$dir/other:$bin:$PATH"
+  log=$(_installer_run_archive "$dir/bundle.tar.gz" "$bin" "$TAFFISH_USER_HOME" 2>&1) || exit 1
+  for cmd in taf taffish taffish-mcp; do
+    assert_contains "$log" "PATH selects $dir/other/$cmd instead of $bin/$cmd " \
+      "installer identifies shadowed $cmd" || exit 1
+  done
+  "$TAF_BIN" doctor --user --json > "$dir/doctor.json" || exit 1
+  python3 -I - "$dir" <<'PY' || exit 1
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+checks = {i["id"]: i for i in json.loads((d/"doctor.json").read_text())["diagnostics"]}
+item = checks["core_command_path"]
+assert "command_path" in checks and item["status"] == "warning", item
+for conflict in item["evidence"]["conflicts"]:
+    conflict["actual"] = str(pathlib.Path(conflict["actual"]))
+assert item["evidence"]["conflicts"] == [
+    dict(name=n, expected=str(d.resolve()/"new commands"/n), actual=str(d/"other"/n))
+    for n in ("taf", "taffish", "taffish-mcp")], item
+PY
+  [ ! -e "$dir/unexpected-run" ] || exit 1
+  mkdir "$dir/alias"
+  ln -s "$bin/taf" "$dir/alias/taf"
+  ln "$bin/taffish" "$dir/alias/taffish"
+  : > "$dir/alias/taffish-mcp"
+  export PATH="$dir/alias:$bin:$PATH"
+  log=$("$TAF_BIN" doctor --user --json) || exit 1
+  assert_not_contains "$log" 'core_command_path' 'same command aliases' || exit 1
+  ln -s "$bin" "$dir/bin-link"
+  export PATH="$dir/bin-link:$PATH"
+  log=$(_installer_run_archive "$dir/bundle.tar.gz" "$bin" "$TAFFISH_USER_HOME" 2>&1) || exit 1
+  assert_not_contains "$log" 'PATH selects' 'same directory alias after reinstall' || exit 1
+)
 
 _installer_case_post_install_warnings() {
   dir=$TAFFISH_TEST_TMP_ROOT/installer-post-install
@@ -766,6 +815,7 @@ _installer_case_post_install_warnings() {
   assert_contains "$output" 'taf doctor --init --user failed' 'installer doctor warning' || exit 1
   assert_contains "$output" 'taf config init --user --github failed' 'installer config warning' || exit 1
   assert_contains "$output" 'taf update --user failed' 'installer update warning' || exit 1
+  assert_contains "$output" 'Retry taf update --user' 'installer retry scope' || exit 1
   assert_contains "$output" 'post-install: doctor=warning config=warning update=warning' \
     'installer post status summary' || exit 1
   [ -x "$dir/output/bin/taf" ] && [ -f "$dir/output/home/install-receipt.toml" ] || exit 1
@@ -834,6 +884,8 @@ run_installer_conformance() {
     _installer_case_raw_and_url_sources
   run_case "installer/collision-lock-rollback" \
     _installer_case_collision_lock_and_rollback
+  run_case "installer/command-path-priority" \
+    _installer_case_command_path_priority
   run_case "installer/post-install-warnings" \
     _installer_case_post_install_warnings
   run_case "installer/system-permissions" \

@@ -7,15 +7,15 @@
 - **查公开资料。** “只查 Hub。FastQC 0.12.1-r1 怎么指定输出目录？请附上该版本的资料来源。”
 - **查本机安装。** “请分别查看我的个人安装和系统共享安装，告诉我哪里装了这个版本，不要运行 FastQC。”
 
-**找到 Skill。** 按标准路径安装 0.13.0 时，安装器默认创建[个人或共享链接](../../../../install/README-CN.md#agent-skill)。在 AI 助手所在的机器上刷新 Skill 列表或重启客户端。若发现多个副本，请核对客户端实际加载的路径。安装器保留客户端原有的 MCP 配置。
+**找到 Skill。** 在 TAFFISH 数据目录下查找 `share/skills/reproducible-bioinformatics/SKILL.md`。个人安装的默认数据目录为 `~/.local/share/taffish`，全局安装为 `/opt/taffish`。标准安装会创建[个人或共享链接](../../../../install/README-CN.md#agent-skill)。在助手所在的机器上刷新 Skill 列表或重启客户端，核对客户端实际加载的副本。安装器保留客户端原有的 MCP 配置。
 
 要单独使用 Skill，请按客户端的导入方式加载[完整的 `reproducible-bioinformatics` 目录](../../../../skills/reproducible-bioinformatics/)，保留 `SKILL.md` 及其配套脚本和参考资料。TAFFISH 安装器不会更新独立副本。
 
 **核对本机记录。** 经授权，助手可以通过已有的 MCP 连接或[本机 CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations) 查询。获准使用 Shell 时，也可以通过 [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) 启动 `taffish-mcp`，经 stdio 通信，无需注册。脚本不接收命令行参数，原样转发消息。
 
-**逐条核对连接。** Skill 启动脚本从自身环境读取 `TAFFISH_MCP_MODE`。客户端另行注册的服务可能使用其他模式。0.13.0 默认使用 `classic`，允许管理写入，关闭执行功能。助手可以在这条连接上只做查询。修改前须获得授权，不得擅自切换模式或代用户批准计划。
+**逐条核对连接。** Skill 启动脚本从自身环境读取 `TAFFISH_MCP_MODE`。客户端另行注册的服务可能使用其他模式。0.13.1 默认使用 `classic`，允许管理写入，关闭执行功能。助手可以在这条连接上只做查询。修改前须获得授权，不得擅自切换模式或代用户批准计划。
 
-使用前和回退版本后，都应通过 `taffish_get_version` 和 `tools/list` [核对服务](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection)。如果要求**连接本身为只读模式**，需确认 `mode=readonly`、`execution_enabled=false`，且工具列表与该模式相符。0.12.0 等旧服务可能不报告模式，仍列出管理工具。无法确认所需模式时，请停用该连接。
+通过 `taffish_get_version` 和 `tools/list` [核对服务](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection)。可复用客户端在当前连接上取得的结果，重连或回退版本后需重新核对。如果要求**连接本身为只读模式**，需确认 `mode=readonly`、`execution_enabled=false`，且工具列表与该模式相符。0.12.0 等旧服务可能不报告模式，仍列出管理工具。无法确认所需模式时，请停用该连接。
 
 启动脚本优先使用 `TAFFISH_MCP_BIN` 指定的可信绝对路径，其次读取 `<TAFFISH_HOME>/share/skills/.taffish-local` 中的安装路径。独立副本会搜索 `PATH` 中的绝对目录。指定路径或绑定无效时，先修复再重试。
 
@@ -80,6 +80,14 @@
 2. 在 `taffish_run` 上调用 `taffish_check_execution`，查看 `status` 和 `issues`。按每项的 `next` 处理缺失条件。`checked` 只表明已完成基础检查，`needs_plan` 表示需结合具体声明核对镜像。两者都要继续检查计划。
 3. 向同一运行连接提交计划、申请审阅并查回执。只支持单服务时沿用单连接配置。缺少管理或执行能力时说明限制，切换后重新核对身份并重新规划。不要借其他入口绕过拒绝。
 
+## 在较小的上下文窗口中查找 App
+
+使用[精简分页](../../../standards/zh-CN/mcp-interface-spec.md#检索本地-index)缩小选择范围。只有在对应工具的输入声明中列出时，才传 `compact: true` 或 `pageBytes` 等可选字段。旧服务可用已有的筛选和帮助功能。如果回复仍被截断，缩小查询范围或经授权改用 CLI，并说明还缺哪些信息。
+
+- 按关键词查找时用 `taffish_search_apps`，未命中时换一个关键词。需要清单时用 `taffish_list_apps`。确认目标后即可停止翻页。
+- 用 `taffish_get_app_info` 比较实际选中的 `version_id` 和 Index 推荐的 `latest`。要核对关键词原值，查看 `meta.keywords`，缺失时查完整结果的 `record.meta.keywords`。另用 `taffish_locate_app` 核实本机安装。
+- 用 `taffish_get_app_interface` 查找已装版本的入口和参数。从 `app.version` 读取安装版本 ID，从 `revision` 读取描述修订号。若缺少身份字段，或要核对约束和风险，请取回完整详情。如果回复被截断且工具支持 `pageBytes`，减小该值后从头查询，例如设为 2048。按需阅读 Skill 里对应的参考页。
+
 ## 三种用法
 
 1. **已安装 App**。可以问“只查我安装的这个版本，说明这个用法需要什么输入、会输出到哪里，先不运行”。根据任务选择工具。
@@ -115,7 +123,7 @@
 
    仅在用户选用后填入示例值。不能直接用空格拼接 `argv` 生成 shell 命令。保留原有检查失败的结论，编译成功不能授予执行权限，也不能证明已经运行。
 
-2. **一次性脚本**。用 `taffish_get_help` 直接查 `language` 的语法、`arguments` 的必填位置参数（如 `::$1::`）或 `flow` 的内联管道。需要章节名时查 `reference`。编译失败先核对相应示例。先验证及编译草稿，再由获准的编辑器保存 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
+2. **一次性脚本**。用 `taffish_get_help` 直接查 `language` 的语法、`arguments` 的必填位置参数（如 `::$1::`）或 `flow` 的内联管道。需要章节名时查 `reference`。[预览草稿](#只读检查-flow)。用户需要保存时，再由获准的编辑器写入 `.taf`。复查文件，使用 `kind=file` 和 `path` 预览。下面的示例假定工作目录已有 `demo.taf` 和 `demo reads.txt`。未声明的输出不会带回。
 3. **可共享 Flow**。经授权后，用 `classic` 模式的 `taffish_create_project`（`kind=flow`）或 `taf new NAME --flow` 创建项目。通过宿主编辑器修改源文件，将 `startDir` 设为项目目录，调用 `taffish_check_project`。调用 `taffish_build_project` 前，确认用户允许写入命令封装、源码快照和 `taffish.toml`。同步依赖可能移除 `[dependencies]` 中的过期条目和注释。构建后重新检查，固定依赖，补齐帮助和 interface。需要运行时使用独立的 `execute` 连接，以 `kind=project` 和 `startDir` 规划已保存的项目。含嵌套 App 的流程目前只支持原有检查和编译，仍须另做复现验收。
 
 ```text
@@ -133,7 +141,7 @@ cat 'demo reads.txt' > summary.txt
 
 先核对已安装的完整版本 ID（含 `-rN`）和范围。若查询返回 `inspection-failed`，检查访问权限后重试。经授权在原安装范围内刷新索引。安装健康时，预演索引推荐的资料更新。仅在 App 本体也需要修复时预演修复。
 
-下表的 `VERSION-ID` 按[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)填写。若已安装的 ID 以小写 `v` 开头，需要再加一个 `v`。例如，选择 `v0.1.0-r1` 时填写 `vv0.1.0-r1`。批准变更前先核对预览中的版本 ID。
+下表的 `VERSION-ID` 按[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)填写。若 App 精简信息中的 `version_id` 与已安装版本一致，可直接使用其 `selector`。例如，选择 `v0.1.0-r1` 时填写 `vv0.1.0-r1`，选择 `-2.4-r12` 时填写 `v-2.4-r12`。批准变更前先核对预览中的版本 ID。
 
 | 安装范围 | 刷新索引 | 预演资料更新 | 预演修复 |
 | --- | --- | --- | --- |
@@ -146,12 +154,30 @@ cat 'demo reads.txt' > summary.txt
 
 ## 只读检查 Flow
 
-用 `taffish_get_help` 查询 `topic=flow`、`section=Quick start` 获取最小示例。
-阅读时先查步骤和局部 `streams`。即使知道最终去向，也要按顺序查看重定向。
-编写时传入有代表性的 `args` 预览 shell，失败后先看原生报错和可选的 `error.hint` 再修正。
+**预览草稿。** 用 `taffish_get_help` 查询 `topic=flow`、`section=Quick start` 获取简短的 Flow 示例。要检查带空格的必填路径，可以把下面的参数交给 `taffish_compile_source`。
 
-可以问“哪一步从管道读数据，哪个文件可能被截断，父流程已经传了哪些参数？”
-先把保存的 `.taf` 路径交给 `taffish_summarize_file`，再带上 `step=1` 查第一个
+```json
+{"source":"<shell>\ncat \"::$1::\"\n","args":["demo reads.txt"]}
+```
+
+未连接 MCP 时，获准使用本机 Shell 的助手可以用 CLI 预览同一份草稿。
+
+```sh
+taffish -- 'demo reads.txt' <<'TAF'
+<shell>
+cat "::$1::"
+TAF
+```
+
+检查生成的 Shell 里是否有 `cat "demo reads.txt"`。两种预览都不会运行该命令。若有内联调用，对照用户要求核实 `summary.flow.steps` 和生成的 Shell 中的版本、参数与重定向。普通文本可能被编译器直接保留。用户要草稿时，交付已核对的 TAF 源码。
+
+**修复预览错误。** 同时核对 MCP 的 `isError` 和 `structuredContent.ok`。即使 `isError=false`，校验也可能失败。阅读报错、可用的位置信息和 `error.hint`。上例若传入 `args: []`，会报缺少 `$1`。保留 `::$1::`，将路径作为一个字符串放进 `args`，不要加命令名或额外引号。修正后再预览。若同样的错误再次出现，说明还未解决的原因。
+
+预览较长时，先确认 `taffish_compile_source` 或 `taffish_compile_file` 支持 [Shell 分页](../../../standards/zh-CN/mcp-interface-spec.md#结构化结果)。从 `limit: 1024` 开始，用返回的 `nextOffset` 作为 `offset`，连同 `shellSha256` 续读。拼接并核验完整预览，禁止运行片段。
+
+**阅读 Flow。** 可以问“哪一步从管道读数据，哪个文件可能被截断，父流程已经传了哪些参数？”
+草稿用 `taffish_summarize_source`，已保存的 `.taf` 则把路径交给 `taffish_summarize_file`。
+检查 `flow.steps` 和各步的 `streams`。遇到 `shell=partial` 或 `streams=null` 时，核对源码和编译后的 Shell 再判断数据去向。带上 `step=1` 查第一个
 内联调用。先核对本地版本。若在 `classic` 下指定了 `userHome` 或 `systemHome`，
 请在使用同一目录的服务上把 `flow.child.help_query` 交给 `taffish_get_app_interface`。
 查声明的槽时，原样提交 `helpQuery`，保留 `trail` 用于下一层槽查询。

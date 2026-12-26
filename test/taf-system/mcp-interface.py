@@ -111,6 +111,23 @@ def check_source(source):
     assert data[3]["nextOffset"] == 1 and data[3]["nextCursor"]
     assert all(r["isError"] for r in rows[4:]), rows[4:]
     assert "cursor" in rows[4]["content"][0]["text"]
+    nav, param, scene, small, large, invalid = query(
+        f, {"compact": True},
+        dict(version=VERSION, entry="#main", parameter="quiet", compact=True),
+        dict(target="taf-" + APP, entry="main", scenario="count", compact=True, pageBytes=16384),
+        {"pageBytes": 2047}, {"pageBytes": 16385}, {"compact": 1})
+    for page, full in ((nav, data[0]), (param, data[2])):
+        summary = page["structuredContent"]
+        assert not page["isError"] and summary["compact"] and "omitted" in summary["notice"]
+        assert all(summary[k] == full[k] for k in ("appRef", "app", "profile", "revision",
+                                                    "scope", "interfaceSha256",
+                                                    "provenanceSha256", "commit", "review"))
+        assert summary["app"]["version"] == VERSION and summary["app"]["command"] == "taf-" + APP
+        assert "rules" not in summary and "entryBasis" not in summary
+    assert nav["structuredContent"]["entries"] == data[0]["entries"]
+    assert param["structuredContent"]["parameter"] == data[2]["parameter"]
+    assert all(scene["structuredContent"][k] == data[1][k] for k in ("scenario", "rules", "results"))
+    assert all(r["isError"] for r in (small, large, invalid))
     # Follow the parameter-only notice using the same pinned installation.
     detail = data[2]
     assert detail["profile"] == "help-v1" and "scenario" not in detail and "scenarios" not in detail
@@ -548,6 +565,8 @@ def check_frozen():
         assert mistaken["isError"] and "omit queryId" in mistaken["content"][0]["text"]
         assert "nextCursor" in mistaken["structuredContent"]["error"]["message"]
         assert page(7, **dict(follow, cursor="unissued"))["isError"]
+        assert page(70, **follow, compact=True)["isError"]
+        assert page(71, **follow, pageBytes=2048)["isError"]
         last = page(8, **follow, queryId=first["queryId"])["structuredContent"]
         assert last["queryId"] == first["queryId"]
         selected_id = last["parameters"][0]["id"]
@@ -575,6 +594,24 @@ def check_frozen():
         detail = json.loads(data)
         assert detail["parameterId"] == detail["parameter"]["id"] == selected_id
         assert detail["parameter"]["doc"] == note
+        # A narrow client must be able to recover even a JSON-escaped definition.
+        for compact in (False, True):
+            parts, continuation = [], {}
+            for n in range(100, 240):
+                reply = page(n, parameter=selected_id, compact=compact, pageBytes=2048, **continuation)
+                text = reply["content"][0]["text"]
+                chunk = reply["structuredContent"]
+                assert not reply["isError"] and json.loads(text) == chunk and len(text.encode()) <= 2048
+                assert chunk["part"] == sum(map(len, parts)) and chunk["fragment"]
+                parts.append(chunk["fragment"])
+                if chunk["nextCursor"] is None:
+                    break
+                continuation = dict(queryId=chunk["queryId"], offset=chunk["nextOffset"],
+                                    cursor=chunk["nextCursor"], interfaceSha256=digest)
+            assert chunk["nextCursor"] is None and len(parts) > 1
+            frame = "".join(parts).encode()
+            assert fixture.catalog.digest(frame) == chunk["frameSha256"]
+            assert json.loads(frame)["parameter"] == detail["parameter"]
         proc.stdin.close()
         assert proc.wait(timeout=20) == 0
     # An identical first page in another session must not revive a foreign cursor.

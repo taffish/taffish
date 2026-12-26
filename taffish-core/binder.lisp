@@ -85,11 +85,37 @@
 (defun %diagnostic-error-p (diagnostic)
   (eql :error (han.args:arg-diagnostic-kind diagnostic)))
 
+(defun %missing-argument-hint (spec)
+  (case (han.args:arg-spec-arity spec)
+    (:position '("position"))
+    (:block (list "block" :entry (han.args:arg-spec-slot-entry spec)))
+    (:single (list "option" :entry (or (han.args:arg-spec-long-entry spec)
+                                        (han.args:arg-spec-short-entry spec))))))
+
+(defun %report-missing-argument (message program result)
+  ;; Han reports missing arguments in declaration order, without source
+  ;; locations. Only on failure, locate its first missing required binding.
+  (let ((lines (taf-program-lines program))
+        (table (han.args:args-spec-args-table (taf-program-args-spec program))))
+    (%map-declarations
+     (lambda (declaration line column)
+       (let ((spec (gethash (han.args:arg-spec-name declaration) table)))
+         (when (and spec (han.args:arg-spec-required spec)
+                    ;; A deferred default (e.g. a cycle) is not a missing value.
+                    (eq :missing (nth-value 1 (ignore-errors (han.args:get-arg spec result)))))
+           (signal-taffish-error message :line (taf-line-line-number line)
+                                         :column column :source-string (taf-line-raw-string line)
+                                         :hint (%missing-argument-hint spec)))))
+     (%split-args-run lines) lines)))
+
 (defun %validate-args-result (args-result taf-program context)
   (dolist (diagnostic (han.args:args-result-diagnostics args-result))
     (when (and (%diagnostic-error-p diagnostic)
                (not (%ignore-diagnostic-p diagnostic taf-program context)))
-      (error "~A" (han.args:arg-diagnostic-message diagnostic))))
+      (let ((message (han.args:arg-diagnostic-message diagnostic)))
+        (when (eq :missing-required (han.args:arg-diagnostic-code diagnostic))
+          (%report-missing-argument message taf-program args-result))
+        (error "~A" message))))
   args-result)
 
 (defun bind-taf (taf-program input-args &optional context)

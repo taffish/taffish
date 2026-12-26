@@ -123,10 +123,10 @@ _taf_complete()
             opts="-u --user -s --system --url -y --yes -h --help"
             ;;
         search)
-            opts="-u --user -s --system -j --json -l --limit -h --help"
+            opts="-u --user -s --system -j --json --compact -l --limit -h --help"
             ;;
         info)
-            opts="-u --user -s --system -j --json -h --help"
+            opts="-u --user -s --system -j --json --compact -h --help"
             ;;
         install)
             opts="-u --user -s --system -n --dry-run -y --yes -f --force --repair --all-installed -a --all -k --kind --tools --flows --prune-old -j --json --from --prompt -h --help"

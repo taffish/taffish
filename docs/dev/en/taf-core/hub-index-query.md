@@ -84,7 +84,7 @@ The resolver normalizes an explicit version ID by removing a leading `v`. An exa
 
 For two CLI arguments, `%hub-index-targets` first checks whether the second word specifies an upstream version or an independent target. It matches the literal `version` field, keeps a leading `v` and selects the greatest integer `release`, including prereleases. When both readings are possible, the user must disambiguate. For a full ID, the [version selector](../../../standards/en/hub-index-spec.md#version-id) consumes one leading lowercase `v`. Pass `vv0.1.0-r1` to select `v0.1.0-r1`. See [query resolution](../../../standards/en/hub-index-spec.md#query-resolution).
 
-`taf info --json` returns a record for one resolved target and an array for a batch. If a record omits `version_id`, the output includes the selected index key as `version_id` without changing the index. A conflicting value is an error.
+`taf info --json` returns a record for one resolved target and an array for a batch. If a record omits `version_id`, the output fills it from the selected index key without changing the index. A conflicting value is an error. Add `--compact` to get `selector`. Keep `version_id` for identity checks and pass `selector` back to the CLI. For example, the ID `-2.4-r12` needs `v-2.4-r12` so the CLI treats it as a version instead of an option. When the requested version or default is missing, the error lists available IDs and shows the argument in parentheses if it differs from the ID.
 
 ## Version Ordering
 
@@ -92,24 +92,13 @@ For two CLI arguments, `%hub-index-targets` first checks whether the second word
 
 ## hub/search
 
-`%hub-search-package` uses the package entry if `latest` is null or cannot resolve to a version record. A search hit can therefore lack a usable default. To inspect a known release, specify its full ID, as in `taf info demo 0.1.0-r1`.
+`%hub-search-package` searches the package recommendation even when the query matches a command. The command can have its own default. Use `taf info taf-demo` to check it. If `latest` is `null`, the record is missing or its identity conflicts with the index key, search uses package fields alone and returns `version_id: null`. It never borrows another release's metadata.
 
-Search:
+Search splits the query on whitespace and matches case-insensitive substrings. Every term must match, possibly in different fields. Only terms containing `/`, `:` or `.` search repository and source URLs. For example, `tree` cannot match a URL alone, but `/tree/` can. Repository slugs remain searchable. For compound terms such as `file-format` or `file_format`, discovery metadata also matches a space, hyphen or underscore between words at lower weight. This does not apply to names, URLs, paths or version selection.
 
-1. Splits query by whitespace into terms.
-2. Collects searchable fields from package, command, kind, version, repo, container image, and related data.
-3. Requires every term to hit some field.
-4. Sorts by score.
-5. Supports limit and JSON output.
+Each term contributes its strongest match. Exact package and command names take priority over partial names and [discovery metadata](../../../standards/en/hub-index-spec.md#meta). Only a whole term can match the recommended artifact name. Use `taf info taf-gget-v0.30.8-r1` for a specific older release. Repeating a keyword in the metadata does not increase the score. Ties favor hits in `meta.category` or `meta.categories`, then sort by package name.
 
-Scoring roughly prefers:
-
-1. package name.
-2. command name.
-3. kind.
-4. version.
-5. repository.
-6. container image.
+Default text results list matching metadata fields. The default search limit is 20. Both queries support [compact output](../../../standards/en/hub-index-spec.md#compact-query-results) without changing selection, ranking or the default JSON fields.
 
 ## Modification Guide
 

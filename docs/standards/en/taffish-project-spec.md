@@ -42,18 +42,18 @@ New app projects keep `target/.gitkeep` in Git and ignore generated files under 
 
 Starting with TAFFISH 0.13.0, `taf new` creates `docs/interface.cwl` for tools and flows. Use the frozen `help-v1` profile of CWL v1.2. The [checked example](../../../test/taf-project/interface-v1.cwl) describes a fictional counter. Its explicit zero overrides a default of one, and its result goes to stdout even though the CWL output array is empty.
 
+To refresh recommendations, run `taf update` first. Keep the original installation scope. For system installations, add `--system` to every command.
+For `VERSION-ID`, use the [selector](hub-index-spec.md#version-id) for the installed release, including `-rN`. When reading compact App info, verify `version_id` and pass `selector`. For IDs `v1.2.3-r2` and `-2.4-r12`, use `vv1.2.3-r2` and `v-2.4-r12`, respectively.
+
+- To update only the description, preview with `taf upgrade --interfaces APP VERSION-ID`. Add `--yes` to apply.
+- If the installation also needs repair, preview with `taf install APP VERSION-ID --repair --dry-run`. Remove `--dry-run` to apply.
+
 | Operation | What the description must provide |
 | --- | --- |
 | `taf new` | The generated `template` identifies the wrapper and sets `taffish:entryCoverage` to `unknown`. As you check the entries, you can record `partial` or `complete` while the document is still a template. Publication requires `ready`. |
 | `taf check` | Checks project identity and CWL offline. A missing file or valid template passes. For every file, `taffish:profile` must be exactly `help-v1`. Any other string is unsupported, including changes in case or whitespace. |
 | `taf publish` | Requires `taffish:profile` set to `help-v1` and `taffish:status` set to `ready`, including for a dry run. The selected commit must contain the matching description. Declared gaps are allowed. |
 | `taf update` and `taf install` | Update refreshes the Index and optional [Catalog v2 manifest](hub-index-spec.md#optional-interface-catalog). Install checks the release binding and verifies the selected bundled file or single archive. Explicit null offers no description. |
-
-To refresh recommendations, run `taf update` first. Keep the original installation scope. For system installations, add `--system` to every command.
-For either operation below, specify the [full installed version ID](hub-index-spec.md#version-id), including the packaging revision (e.g. `1.2.3-r2`). If the ID itself starts with a lowercase `v`, prefix it with another `v` on the command line (e.g. `vv1.2.3-r2`).
-
-- To update only the description, preview with `taf upgrade --interfaces APP VERSION-ID`. Add `--yes` to apply.
-- If the installation also needs repair, preview with `taf install APP VERSION-ID --repair --dry-run`. Remove `--dry-run` to apply.
 
 Use a regular file of 1 to 33,554,432 bytes (32 MiB) in the project's own `docs/` directory. A searchable symlinked `docs/` directory with no description still counts as missing. A dangling link or linked description fails the check.
 
@@ -192,9 +192,9 @@ spaces and tabs. It substitutes all arguments joined by spaces for the block bod
 ## `[meta]`
 
 `[meta]` is optional. Hub and other consumers can use it for discovery,
-search and display. Local project commands do not require it. Local
-`taf search` matches fields such as package and command names and versions.
-It does not search `[meta]` fields.
+search and display. Local project commands do not require it. After the
+[optional metadata](hub-index-spec.md#meta) reaches the local index, `taf search`
+matches it alongside package names, command names and versions.
 
 Recommended fields:
 
@@ -363,6 +363,13 @@ the following Flow requests both a specific release of Samtools and its default 
 taf-fastqc = "0.12.1-r1"
 taf-samtools = ["1.23.1-r1", "latest"]
 ```
+
+If a Flow calls both `taf-samtools` and `taf-samtools-v1.23.1-r1`, rebuilding
+retains both `latest` and `1.23.1-r1` in either call order. A single explicit
+dependency for a bare command is preserved. Dependency declarations guide
+installation. They do not rewrite commands in the generated shell. For a
+repeatable choice, use the complete child name in the TAF source and verify
+the launcher available on `PATH`.
 
 If the version contains `-v`, declare it before building. For example,
 `taf-demo = "1-v2-r1"` identifies `taf-demo-v1-v2-r1` as a release of `taf-demo`.

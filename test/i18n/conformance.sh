@@ -24,8 +24,8 @@ sections = {
     ("taf", "en"): ["Usage:", "Project commands:", "Hub commands:",
                     "System commands:", "Getting started:", "Language:", "More information:"],
     ("taf", "zh"): ["用法：", "项目命令：", "Hub 命令：", "系统命令：", "入门：", "语言：", "更多信息："],
-    ("taffish", "en"): ["Usage:", "Input:", "Container settings:", "Examples:", "Language:", "More information:"],
-    ("taffish", "zh"): ["用法：", "输入：", "容器设置：", "示例：", "语言：", "更多信息："],
+    ("taffish", "en"): ["Usage:", "Input:", "Writing TAF:", "Container settings:", "Examples:", "Language:", "More information:"],
+    ("taffish", "zh"): ["用法：", "输入：", "编写 TAF：", "容器设置：", "示例：", "语言：", "更多信息："],
 }[app, language]
 positions = [lines.index(section) for section in sections]
 assert positions == sorted(positions), (app, language, positions)

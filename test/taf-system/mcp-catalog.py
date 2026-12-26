@@ -22,6 +22,59 @@ def connection(f, mode, *, workspace=None, **options):
     return closing(execution.Client(workspace or f.root, dict(env, TAFFISH_MCP_MODE=mode, **options)))
 
 
+def index_pages():
+    f = m.fixture.Fixture("mcp-index-pages")
+    older, latest = "v1.0-r1", "2.0-r1"
+    for name in ("delta", "alpha", "beta"):
+        records = {v: dict(name=name, kind="tool", version_id=v,
+                           meta={"summary": v}, doc="x" * 5000) for v in (older, latest)}
+        if name == "alpha":
+            records[older]["meta"]["keywords"] = ["old", "two words"]
+            records[latest]["meta"]["keywords"] = []
+        if name == "delta":
+            records[latest]["meta"]["keywords"] = ["first", "中" * 400]
+        f.index["packages"][name] = dict(command={"name": "taf-" + name},
+                                         latest=latest, versions=records)
+    f.save()
+    info, listing = "taffish_get_app_info", "taffish_list_apps"
+    with connection(f, "readonly") as c:
+        args = dict(target="alpha", version="v" + older)
+        full = c.call(info, args)
+        assert full["record"]["version_id"] == older and full["package_entry"]["latest"] == latest
+        row = c.request("tools/call", dict(name=info, arguments=dict(args, compact=True)))
+        brief = row["structuredContent"]
+        assert json.loads(row["content"][0]["text"]) == brief
+        cli = json.loads(f.cli("info", "alpha", args["version"], "--json", "--compact").stdout)
+        assert brief == dict(cli, scope="user", meta={"keywords": ["old", "two words"]})
+        assert len(json.dumps(brief)) < 4096
+        assert brief["selector"] == args["version"] and brief["version_id"] == older
+        assert brief["summary"] == older and brief["latest"] == latest
+        current = c.call(info, dict(target="alpha", compact=True))
+        assert current["version_id"] == latest and current["meta"] == {"keywords": []}
+        for name in ("beta", "delta"):
+            assert "meta" not in c.call(info, dict(target=name, compact=True))
+        assert c.call(info, dict(target="delta"))["record"]["meta"]["keywords"] == ["first", "中" * 400]
+        c.call(info, dict(args, compact="false"), error=True)
+        assert c.call(listing, {})["items"] is False  # Legacy empty list.
+        assert c.call(listing, {"compact": True})["items"] == []
+        complete = c.call(listing, {"mode": "online"})
+        assert "offset" not in complete and len(complete["items"]) == 3
+        for compact in (True, False):
+            opts = dict(mode="index", limit=2, compact=compact, offset=0)
+            first = c.call(listing, opts)
+            assert first["total"] == 3 and first["nextOffset"] == 2 and first["mode"] == "online"
+            last = c.call(listing, dict(opts, offset=first["nextOffset"]))
+            assert last["offset"] == 2 and last["nextOffset"] is None
+            rows = first["items"] + last["items"]
+            assert [r["name"] for r in rows] == ["alpha", "beta", "delta"]
+            assert all(r["latest_version_id"] == latest for r in rows)
+            assert ("versions" in rows[0]) is not compact
+            empty = c.call(listing, dict(opts, offset=4))
+            assert empty["items"] == [] and empty["nextOffset"] is None
+        for invalid in ({"compact": 1}, {"offset": -1}, {"compact": True, "limit": 0}):
+            c.call(listing, invalid, error=True)
+
+
 def preview(c, selector):
     args = {k: selector[k] for k in ("appRef", "scope", "interfaceSha256", "provenanceSha256")}
     args.update(kind="app", entry="#main", scenario="count", values={"sample_count": 1})
@@ -143,6 +196,10 @@ def catalog_checks():
         assert installed["interface"]["status"] == "adopted"
         assert catalog.requests() == [url for url in routes if url.endswith(".zip")]
         f.check(site="github")
+        local = reader.call("taffish_list_apps", {"compact": True})
+        item, = local["items"]
+        assert local["mode"] == "local" and item["version_id"] == VERSION
+        assert item["artifact_name"] == ARTIFACT and "install_root" not in item
         first, original_plan = selected(reader, f, "catalog", 1)
         # Same document, same revision, new provenance. The bundled copy has
         # no public review. An old cursor and pinned plan cannot follow it.
@@ -240,6 +297,7 @@ def frozen_plans():
 
 
 if __name__ == "__main__":
+    index_pages()
     catalog_checks()
     frozen_plans()
     print("MCP catalog selection, sync, evidence and stale queries passed")

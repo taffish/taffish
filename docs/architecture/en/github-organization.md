@@ -54,7 +54,7 @@ flowchart TD
 | `taffish/taffish` | Core source and releases | Maintains the source for `taf`, `taffish` and `taffish-mcp`, the [Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md), installers, shell completions, Vim files, documentation and platform packages. |
 | `taffish/.github` | Organization profile repository | GitHub organization profile and project overview. |
 
-Start with [the core repository](../../../README.md#quick-install) to install the three commands. Both 0.13.0 platform packages include the same Skill files. The [installer](../../../install/README.md#agent-skill) manages local discovery links and leaves the client's MCP configuration unchanged.
+Start with [the core repository](../../../README.md#quick-install) to install the three commands. Both 0.13.1 platform packages include the same Skill files. The [installer](../../../install/README.md#agent-skill) manages local discovery links and leaves the client's MCP configuration unchanged.
 
 ### Documentation And Presentation Repositories
 
@@ -114,7 +114,7 @@ taf-<app-name>-v<version>-r<release>
 
 ## App Repository Responsibilities
 
-For Apps published with TAFFISH 0.13.0, the repository should contain
+For Apps published with TAFFISH 0.13.0 or later, the repository should contain
 `taffish.toml`, the declared main file (normally `src/main.taf`), `docs/help.md`,
 a README and a LICENSE. Both previewing and applying a publication with
 `taf publish` require a matching `help-v1` description with status

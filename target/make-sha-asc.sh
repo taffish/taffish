@@ -184,7 +184,8 @@ done
 # Stage an exact, shared Skill tree before any signing. Never walk the source
 # directory: an independent installation may contain private local files.
 skill_resources=
-if [ "$version" = 0.13.0 ]; then
+# Platform releases from the 0.13 line carry the managed Skill.
+if printf '%s\n' "$version" | awk -F. '{exit !($1 + 0 > 0 || $2 + 0 >= 13)}'; then
     skill=skills/reproducible-bioinformatics
     generator=$repo/install/generate-installers.sh
     [ -f "$generator" ] && [ ! -L "$generator" ] || fail "invalid installer generator"

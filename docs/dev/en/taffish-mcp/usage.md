@@ -7,15 +7,15 @@ The [Reproducible Bioinformatics Skill](../../../../skills/reproducible-bioinfor
 - **Public documentation.** “Use only the Hub. How do I specify the output directory for FastQC 0.12.1-r1? Cite the source for that release.”
 - **Local installation.** “Check my personal and shared installations for that version. Report where you found it without running FastQC.”
 
-**Find the Skill.** Standard 0.13.0 installations create [personal or shared links](../../../../install/README.md#agent-skill) by default. On the machine where your assistant runs, refresh the Skill list or restart the client. Check the path it selects, especially if more than one copy appears. The installer leaves the client's native MCP settings unchanged.
+**Find the Skill.** Check for `share/skills/reproducible-bioinformatics/SKILL.md` under your TAFFISH data directory (by default `~/.local/share/taffish` for personal installs or `/opt/taffish` for system installs). Standard installations create [personal or shared links](../../../../install/README.md#agent-skill). Refresh the Skill list or restart the client on the assistant’s machine. Check which copy the client actually loads. The installer leaves native MCP settings unchanged.
 
 For a standalone copy, use your client's Skill import process with the [complete `reproducible-bioinformatics` directory](../../../../skills/reproducible-bioinformatics/). Keep the scripts and reference files alongside `SKILL.md`. The TAFFISH installer leaves independent copies unchanged.
 
 **Check local evidence.** With permission, the assistant can query an existing MCP connection or the [local CLI](../../../../skills/reproducible-bioinformatics/references/local.md#shared-installations). With shell access it can also use [`scripts/mcp.sh`](../../../../skills/reproducible-bioinformatics/scripts/mcp.sh) to start `taffish-mcp` over stdio without registration. The script takes no arguments and passes messages through unchanged.
 
-**Check each connection.** The Skill launcher inherits `TAFFISH_MCP_MODE` from its environment. A separately registered service may use a different mode. The 0.13.0 default, `classic`, allows management changes and disables execution. An assistant can use that connection for queries alone. It needs permission before making changes and must never switch modes or approve a plan on your behalf.
+**Check each connection.** The Skill launcher inherits `TAFFISH_MCP_MODE` from its environment. A separately registered service may use a different mode. The 0.13.1 default, `classic`, allows management changes and disables execution. An assistant can use that connection for queries alone. It needs permission before making changes and must never switch modes or approve a plan on your behalf.
 
-[Check the server](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection) with `taffish_get_version` and `tools/list` before use and after any rollback. If you require a **read-only connection**, confirm `mode=readonly`, `execution_enabled=false` and a matching tool list. Older servers such as 0.12.0 may omit the mode and still expose management tools. If you cannot confirm the requested mode, stop using that connection.
+[Check the server](../../../../skills/reproducible-bioinformatics/references/mcp.md#check-the-connection) with `taffish_get_version` and `tools/list`. Reuse the client’s results for the current connection. Check again after reconnecting or rolling back. If you require a **read-only connection**, confirm `mode=readonly`, `execution_enabled=false` and a matching tool list. Older servers such as 0.12.0 may omit the mode and still expose management tools. If you cannot confirm the requested mode, stop using that connection.
 
 The launcher uses a trusted absolute `TAFFISH_MCP_BIN` override first, then the installed binding in `<TAFFISH_HOME>/share/skills/.taffish-local`. A standalone copy searches absolute `PATH` entries. If an override or binding is invalid, fix it before retrying.
 
@@ -80,6 +80,14 @@ Clients that support multiple servers can connect two separate processes to the 
 2. Call `taffish_check_execution` on `taffish_run`. Read `status` and the `next` step for each item in `issues`. `checked` covers preliminary checks only. `needs_plan` defers image verification to the specific declaration. Always check the plan itself.
 3. Plan, request review and check receipts on the execution connection. Single-server clients can keep their existing setup. Report unavailable actions. Recheck identity and replan after switching connections. Respect a denial across all entry points.
 
+## Find an App with a small context window
+
+Use [short pages](../../../standards/en/mcp-interface-spec.md#search-the-local-index) to narrow the choice. Send optional fields such as `compact: true` or `pageBytes` only when the tool’s input schema lists them. On older servers, use the available filters and help. If a reply still gets cut off, narrow the query or use the CLI with permission. Report any gaps.
+
+- Search by keyword with `taffish_search_apps`. Try a different keyword after a miss. For an inventory, use `taffish_list_apps`. Stop paging once you identify the App.
+- Check the selected `version_id` against the Index recommendation `latest` with `taffish_get_app_info`. For an exact keyword, check `meta.keywords` or request full `record.meta.keywords` if absent. Confirm the installation separately with `taffish_locate_app`.
+- Use `taffish_get_app_interface` to find entries and parameters for the installed version. Read the installed version ID from `app.version` and the description revision from `revision`. Request full details if identity fields are missing or before checking constraints and risks. If a reply is cut off and the tool supports `pageBytes`, restart with a smaller value such as 2048. Read the relevant Skill reference only when needed.
+
 ## Three workflows
 
 1. **Installed App**. Ask “Check the version I installed and explain the inputs and outputs. Stop before running.” Choose the tool by task.
@@ -119,7 +127,7 @@ Clients that support multiple servers can connect two separate processes to the 
 
    Apply examples only when requested. Never join `argv` with spaces to form shell text. Preserve any failed checks. Compilation cannot approve a call or establish that it ran.
 
-2. **One-off script**. Use `taffish_get_help` with `language` for syntax, `arguments` for required positions such as `::$1::`, or `flow` for inline pipelines. Use `reference` to find section names. Check the matching example before retrying a failed compile. Validate and compile the draft. Have an authorized editor save the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
+2. **One-off script**. Use `taffish_get_help` with `language` for syntax, `arguments` for required positions such as `::$1::`, or `flow` for inline pipelines. Use `reference` to find section names. [Preview the draft](#inspect-a-flow-without-running-it). If the user wants to save it, have an authorized editor write the `.taf` file. Check the saved file again and plan with `kind=file` and `path`. The example below assumes `demo.taf` and `demo reads.txt` exist in the workspace. Undeclared files are discarded.
 3. **Reusable Flow**. With permission, create a project using `taffish_create_project` in `classic` mode with `kind=flow`, or use `taf new NAME --flow`. Edit source through the host. Set `startDir` to the project directory and call `taffish_check_project`. Before calling `taffish_build_project`, confirm permission to write the wrapper, source snapshot and `taffish.toml`. Dependency synchronization can remove stale entries and comments from `[dependencies]`. Check again, pin dependencies and complete the help and interface files. Use a separate `execute` connection to plan the saved project with `kind=project` and `startDir`. Flows with nested App calls retain inspection and compilation support. Test their reproducibility separately.
 
 ```text
@@ -137,7 +145,7 @@ File and project `args` take an array of strings. Set `stdin` to a file in `inpu
 
 Confirm the full installed version ID (including `-rN`) and scope. For `inspection-failed`, check access and retry. With permission, refresh the Index in the original scope. For a healthy installation, preview the recommended description update. Preview a repair only if the App itself needs it.
 
-In the commands below, replace `VERSION-ID` with the [version selector](../../../standards/en/hub-index-spec.md#version-id). If the installed ID starts with a lowercase `v`, prefix it with another `v`. For example, use `vv0.1.0-r1` for `v0.1.0-r1`. Verify the ID in the preview before approving any change.
+In the commands below, replace `VERSION-ID` with the [version selector](../../../standards/en/hub-index-spec.md#version-id). If compact App info matches the installed `version_id`, reuse its `selector`. For example, use `vv0.1.0-r1` for `v0.1.0-r1` and `v-2.4-r12` for `-2.4-r12`. Verify the ID in the preview before approving any change.
 
 | Installation | Refresh the Index | Preview a description update | Preview a repair |
 | --- | --- | --- | --- |
@@ -150,15 +158,30 @@ In `classic` mode, `taffish_update_index` refreshes only the Index by default. S
 
 ## Inspect a Flow without running it
 
-For a minimal example request `taffish_get_help` with `topic=flow` and
-`section=Quick start`. Summarize to read steps and local `streams`. Check
-redirects in order even when the final destination is known. Compile a draft
-with representative `args` and inspect the shell. On failure, read the native
-message and optional `error.hint` before trying a correction.
+**Preview a draft.** For a short Flow example, call `taffish_get_help` with `topic=flow` and `section=Quick start`. To check a required path with spaces, send these arguments to `taffish_compile_source`.
 
-Ask which step reads from a pipe, whether a file may be truncated, and which
-parameters the parent already supplies. Start with `taffish_summarize_file`
-and the saved `.taf` path. Repeat with `step=1` for local help on the first
+```json
+{"source":"<shell>\ncat \"::$1::\"\n","args":["demo reads.txt"]}
+```
+
+With local shell access and permission, the CLI can preview the same draft without MCP.
+
+```sh
+taffish -- 'demo reads.txt' <<'TAF'
+<shell>
+cat "::$1::"
+TAF
+```
+
+Look for `cat "demo reads.txt"` in the generated shell. Neither preview runs the command. For inline calls, compare `summary.flow.steps` and the generated shell with the requested versions, arguments and redirects. Plain text can pass through the compiler unchanged. Give the user the checked TAF source when they ask for a draft.
+
+**Correct a failed preview.** Check both `isError` and `structuredContent.ok`. Validation can fail even with `isError=false`. Read the message, location and `error.hint` when available. Here `args: []` leaves `$1` missing. Keep `::$1::` and supply the path as one string in `args`, without a command name or extra quotes. Preview again. If the same failure recurs, report the unresolved cause.
+
+For a long preview, check that `taffish_compile_source` or `taffish_compile_file` supports [shell paging](../../../standards/en/mcp-interface-spec.md#structured-results). Start with `limit: 1024`. Pass `nextOffset` as `offset` with the returned `shellSha256`. Reassemble and verify the complete preview. Never run a fragment.
+
+**Read a Flow.** Ask which step reads from a pipe, whether a file may be truncated, and which
+parameters the parent already supplies. Use `taffish_summarize_source` for a draft or `taffish_summarize_file`
+for a saved `.taf` path. Check `flow.steps` and local `streams`. If `shell=partial` or `streams=null`, inspect the source and compiled shell before inferring where data goes. Repeat with `step=1` for local help on the first
 inline call. Check the selected version. If you used `userHome` or `systemHome`
 in `classic`, connect to a server using that same directory before following
 `flow.child.help_query` with `taffish_get_app_interface`. For a declared slot, send

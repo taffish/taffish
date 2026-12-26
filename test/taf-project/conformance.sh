@@ -46,6 +46,7 @@ _taf_project_case_flow_dependency_identity() {
     cd "$dir" || exit 1
     "$TAF_BIN" new parent --flow >/dev/null || exit 1
     cd parent || exit 1
+    cp taffish.toml "$dir/base.toml" || exit 1
     printf '%s\n' '<taffish>' '[[taf: taf-demo-v1-v2-r1 ]]' > src/main.taf
     printf '\n[dependencies]\ntaf-demo = "1-v2-r1"\n' >> taffish.toml
     "$TAF_BIN" check >/dev/null || exit 1
@@ -61,6 +62,37 @@ _taf_project_case_flow_dependency_identity() {
       assert_capture_failure "ambiguous flow dependency on $action" || exit 1
       assert_contains "$TAFFISH_CAPTURE_OUTPUT" "taf-demo-v1-v2-r1" "ambiguous command" || exit 1
       cmp taffish.toml "$dir/ambiguous.toml" || exit 1
+    done
+
+    # Rebuilding a bare call alongside a pinned one must keep both dependencies.
+    export PATH="$dir:$PATH" TAF_HISTORY_MODE=off
+    for cmd in taf-demo taf-demo-v1.0-r1; do
+      cat > "$dir/$cmd" <<'SH'
+#!/bin/sh
+[ "$1" = --compile ] || exit 1
+printf '#!/bin/sh\necho %s\n' "${0##*/}"
+SH
+      chmod +x "$dir/$cmd" || exit 1
+    done
+    for first in taf-demo taf-demo-v1.0-r1; do
+      if [ "$first" = taf-demo ]; then
+        second=taf-demo-v1.0-r1
+        expected='taf-demo = ["latest", "1.0-r1"]'
+      else
+        second=taf-demo
+        expected='taf-demo = ["1.0-r1", "latest"]'
+      fi
+      cp "$dir/base.toml" taffish.toml || exit 1
+      printf '%s\n' '<taffish>' "[[taf: $first ]]" "[[taf: $second ]]" > src/main.taf
+      "$TAF_BIN" build >/dev/null || exit 1
+      grep -Fx "$expected" taffish.toml || exit 1
+      cp taffish.toml "$dir/once.toml" || exit 1
+      "$TAF_BIN" build >/dev/null || exit 1
+      cmp "$dir/once.toml" taffish.toml || exit 1
+      cmp taffish.toml target/.taf-parent-v0.1.0-r1/taffish.toml || exit 1
+      "$TAF_BIN" check >/dev/null || exit 1
+      output=$(target/taf-parent-v0.1.0-r1) || exit 1
+      assert_eq "$(printf '%s\n' "$first" "$second")" "$output" "mixed dependency order" || exit 1
     done
   )
 }

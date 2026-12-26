@@ -121,10 +121,16 @@
                                 "<missing>")))
       index)))
 
-(defun %hub-object-keys-string (object)
-  (if (han.json:json-object-p object)
-      (format nil "~{~A~^, ~}" (han.json:json-keys object))
-      ""))
+(defun %hub-version-argument (id)
+  "Encode an exact ID so it cannot be mistaken for an option or a second target."
+  (if (or (%hub-string-prefix-p "-" id)
+          (and (%hub-string-prefix-p "taf-" id) (not (%hub-positional-version-id-p id))))
+      (concatenate 'string "v" id)
+      (%hub-version-selector id)))
+
+(defun %hub-version-display (id)
+  (let ((selector (%hub-version-argument id)))
+    (if (equal selector id) id (format nil "~A (~A)" id selector))))
 
 (defun %hub-record-command-name (package-entry record)
   (let ((record-command (%hub-json-ref record "command"))
@@ -152,6 +158,11 @@
     ;; Tie-breaking is for deterministic display/alias order, not identity.
     (if (zerop order) (string> a b) (> order 0))))
 
+(defun %hub-available-versions (versions)
+  (format nil "~{~A~^, ~}"
+          (mapcar #'%hub-version-display
+                  (sort (han.json:json-keys versions) #'%hub-version-id-newer-p))))
+
 (defun %hub-package-version-ids (package-entry)
   (let ((versions (%hub-json-ref package-entry "versions")))
     (when (han.json:json-object-p versions)
@@ -173,8 +184,8 @@
                                     (string= version-id latest-version-id))))
                  (push "selected" marks))
                (if marks
-                   (format nil "~A [~{~A~^, ~}]" version-id (nreverse marks))
-                   version-id)))
+                   (format nil "~A [~{~A~^, ~}]" (%hub-version-display version-id) (nreverse marks))
+                   (%hub-version-display version-id))))
            version-ids)))
 
 (defun %hub-find-artifact-target (packages query)
@@ -256,18 +267,21 @@
 
 (defun %hub-missing-version (label package version versions)
   (%hub-error "package-version-missing" :command label :package package
-              :version version :available (%hub-object-keys-string versions)))
+              :version version :available (%hub-available-versions versions)))
 
-(defun %hub-check-index-identity (record package id label)
+(defun %hub-index-identity-p (record package id)
   ;; A redundant version_id must never redirect a selected key to another
   ;; installation. Older indexes can omit it or use a decimal release string.
   (let ((version (%hub-json-ref record "version"))
         (release (%hub-json-ref record "release")))
-    (unless (and (equal id (%hub-json-ref record "version_id" id))
-                 (equal package (%hub-json-ref record "name" package))
-                 (or (null version) (null release)
-                     (equal id (format nil "~A-r~A" version release))))
-      (%hub-error "index-identity" :command label :package package :version id))))
+    (and (equal id (%hub-json-ref record "version_id" id))
+         (equal package (%hub-json-ref record "name" package))
+         (or (null version) (null release)
+             (equal id (format nil "~A-r~A" version release))))))
+
+(defun %hub-check-index-identity (record package id label)
+  (unless (%hub-index-identity-p record package id)
+    (%hub-error "index-identity" :command label :package package :version id)))
 
 (defun %hub-resolve-info-target
     (index query requested-version-id &optional (label "info"))
@@ -279,7 +293,8 @@
         (%hub-error "exact-version-conflict" :command label :query query
                     :exact default :requested id))
       (unless (%hub-non-empty-string-p id)
-        (%hub-error "package-no-latest" :command label :package package))
+        (%hub-error "package-no-latest" :command label :package package
+                    :available (%hub-available-versions versions)))
       (multiple-value-bind (record present-p) (han.json:get-json versions id)
         (unless present-p
           (%hub-missing-version label package id versions))
@@ -360,7 +375,22 @@
     ((or (vectorp value) (listp value)) (length value))
     (t 1)))
 
-(defun %print-hub-info-result (result)
+(defun %hub-short-summary (record)
+  "One line of optional discovery text. Never shorten identity fields."
+  (let ((meta (%hub-json-ref record "meta")))
+    (when (han.json:json-object-p meta)
+      (loop for key in '("summary" "description")
+            for value = (%hub-json-ref meta key)
+            when (stringp value) do
+              (let ((line (string-trim '(#\Space #\Tab #\Return #\Newline) value)))
+                (when (plusp (length line))
+                  (return (substitute-if
+                           #\Space (lambda (c) (< (char-code c) 32))
+                           (if (> (length line) 160)
+                               (concatenate 'string (subseq line 0 159) "…")
+                               line)))))))))
+
+(defun %print-hub-info-result (result &optional compact-p)
   (let* ((record (getf result :record))
          (package-entry (getf result :package-entry))
          (latest-version-id (%hub-json-string package-entry "latest"))
@@ -372,14 +402,16 @@
          (smoke (%hub-json-ref record "smoke"))
          (source (%hub-json-ref record "source")))
     (%hub-print-message "info.header" :name (getf result :package-name))
-    (%print-hub-info-field "scope"
-                           (string-downcase (string (getf result :scope))))
-    (%print-hub-info-field "query"
-                           (format nil "~A (~A)"
-                                   (getf result :query)
-                                   (string-downcase
-                                    (string (getf result :query-kind)))))
-    (%print-hub-info-field "index" (getf result :index-file))
+    (%print-hub-info-field "summary" (%hub-short-summary record))
+    (unless compact-p
+      (%print-hub-info-field "scope"
+                             (string-downcase (string (getf result :scope))))
+      (%print-hub-info-field "query"
+                             (format nil "~A (~A)"
+                                     (getf result :query)
+                                     (string-downcase
+                                      (string (getf result :query-kind)))))
+      (%print-hub-info-field "index" (getf result :index-file)))
     (%print-hub-info-field "latest" latest-version-id)
     (%print-hub-info-field
      "versions"
@@ -388,6 +420,12 @@
            version-ids
            latest-version-id
            (getf result :version-id))))
+    (when compact-p
+      (%print-hub-info-field "command" (%hub-record-command-name package-entry record))
+      (%print-hub-info-field "kind" (%hub-json-string record "kind"))
+      (%print-hub-info-field "version id" (getf result :version-id))
+      (%print-hub-info-field "selector" (%hub-version-argument (getf result :version-id)))
+      (return-from %print-hub-info-result nil))
     (%print-hub-info-field "name" (%hub-json-string record "name"))
     (%print-hub-info-field "kind" (%hub-json-string record "kind"))
     (%print-hub-info-field "version" (%hub-json-string record "version"))
@@ -459,6 +497,21 @@
           (maphash (lambda (key value) (setf (gethash key copy) value)) record)
           copy))))
 
+(defun %hub-info-output (result compact-p)
+  (unless compact-p (return-from %hub-info-output (%hub-info-json-record result)))
+  (let ((record (getf result :record))
+        (entry (getf result :package-entry))
+        (id (getf result :version-id)))
+    (han.json:json-object
+     (cons "name" (getf result :package-name))
+     (cons "version_id" id)
+     (cons "selector" (%hub-version-argument id))
+     (cons "latest" (or (%hub-json-string entry "latest") :null))
+     (cons "versions" (%hub-json-array-from-list (%hub-package-version-ids entry)))
+     (cons "command" (or (%hub-record-command-name entry record) :null))
+     (cons "kind" (or (%hub-json-string record "kind") :null))
+     (cons "summary" (or (%hub-short-summary record) :null)))))
+
 (defun hub-info (&key
                    query
                    version-id
@@ -466,6 +519,7 @@
                    user-home
                    system-home
                    json-p
+                   compact-p
                    (verbose t))
   (let* ((normalized-scope (%normalize-taffish-scope scope))
          (user-home-path (%taffish-user-home user-home))
@@ -477,9 +531,9 @@
                                    home query version-id)))
     (when verbose
       (if json-p
-          (format t "~A" (han.json:encode-json (%hub-info-json-record result)
-                                               :indent 2))
-          (%print-hub-info-result result)))
+          (format t "~A" (han.json:encode-json (%hub-info-output result compact-p)
+                                               :indent (unless compact-p 2)))
+          (%print-hub-info-result result compact-p)))
     result))
 
 (defun hub-info-many (&key
@@ -489,6 +543,7 @@
                         user-home
                         system-home
                         json-p
+                        compact-p
                         (verbose t))
   (let* ((normalized (%hub-normalize-targets targets "info" positionals-p))
          (normalized-scope (%normalize-taffish-scope scope))
@@ -511,12 +566,12 @@
           (format t "~A"
                   (han.json:encode-json
                    (if (and positionals-p (null (rest results)))
-                       (%hub-info-json-record (first results))
-                       (%hub-json-array-from-list (mapcar #'%hub-info-json-record results)))
-                   :indent 2))
+                       (%hub-info-output (first results) compact-p)
+                       (map 'vector (lambda (r) (%hub-info-output r compact-p)) results))
+                   :indent (unless compact-p 2)))
           (loop for result in results
                 for first-p = t then nil do
                   (unless first-p
                     (format t "~%"))
-                  (%print-hub-info-result result))))
+                  (%print-hub-info-result result compact-p))))
     summary))

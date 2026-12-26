@@ -9,11 +9,11 @@
 它不应该包含 TAF 语言语义。语言语义属于 `taffish-core`。
 
 `main.lisp` 在 dispatch 前通过 `taffish.i18n` 建立人类语言上下文。`i18n.lisp` 负责内置
-中英文 help 和顶层缺失命令诊断。编译器诊断与生成 shell 不进入本地化层。
+中英文 help、顶层缺失命令诊断和修复提示。原生编译错误消息和生成的 shell 不随 CLI 语言变化。
 
 ## 帮助与输入
 
-`taffish --help` 依次说明用法、输入、容器设置、示例、语言和联系入口。内置中英文
+`taffish --help` 依次说明用法、输入、TAF 写法、容器设置、示例、语言和联系入口。内置中英文
 暴露相同选项；`--version` 保持单行命令名和版本号。
 
 除帮助/版本选项和开头的 `--` 外，首参数为已存在的普通文件时选择文件输入，否则
@@ -37,6 +37,21 @@ TAFFISH_CONTAINER_BACKEND=podman taffish example.taf > example.sh
 错误使用 `[TAFFISH-ERROR]` 前缀写入 stderr，并以状态码 1 退出；编译器的行号、列号及
 定位符诊断保留。stderr 或错误呈现失败时仍以失败退出，不把用于生成 shell 的 stdout
 当作备用错误输出通道。
+
+能定位的错误会摘录 TAF 原文，行列从 1 开始。缺少必填参数时，若能确定来源，
+会指向声明或首次内联引用。命名选项的值应在编译时传入。例如将下面内容保存为
+`greet.taf`，再执行 `taffish greet.taf --name Ada`。
+
+```taf
+ARGS
+<!(--/-n)name>
+RUN
+<shell>
+echo "::name::"
+```
+
+示例使用可信文本。双引号可保留普通空格，标量仍按 shell 文本插入。运行前先查看生成的脚本。
+子命令与参数块的写法见[参数传递](../../../standards/zh-CN/argument-passing.md)。
 
 这不会全局屏蔽库函数 condition 或 warning。实现相关的中断行为和错误边界限制见
 [han.host](../han/host.md)。

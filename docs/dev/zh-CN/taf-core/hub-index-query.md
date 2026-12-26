@@ -80,7 +80,7 @@ schema_version = "taffish.index/v1"
 
 CLI 传入两个位置参数时，`%hub-index-targets` 会检查第二个参数是上游版本还是独立目标。按 `version` 原文匹配时保留前导 `v`，选择整数 `release` 最大的包装，包括预发布。两种解释都成立时需用户消歧。传入完整 ID 时，[版本选择规则](../../../standards/zh-CN/hub-index-spec.md#version-id)会去掉一个前导小写 `v`。要选中 `v0.1.0-r1`，请传 `vv0.1.0-r1`。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
 
-`taf info --json` 对一个解析后的目标返回记录对象，对批量目标返回数组。若记录省略 `version_id`，输出会用选定的索引键补上此字段，索引本身保持不变。字段值与索引键冲突时报错。
+`taf info --json` 对一个解析后的目标返回记录对象，对批量目标返回数组。若记录省略 `version_id`，输出会用选定的索引键补上此字段，索引本身保持不变。字段值与索引键冲突时报错。加上 `--compact` 可获取 `selector`。用 `version_id` 核对身份，用 `selector` 作为 CLI 版本参数。例如，ID 为 `-2.4-r12` 时要传 `v-2.4-r12`，以免 CLI 将它当成选项。缺少指定版本或默认版本时，错误提示也会列出可用 ID。若版本参数与 ID 不同，括号内给出应输入的值。
 
 ## version 排序
 
@@ -88,24 +88,13 @@ CLI 传入两个位置参数时，`%hub-index-targets` 会检查第二个参数�
 
 ## hub/search
 
-`latest` 为 `null` 或无法解析到版本记录时，`%hub-search-package` 回退到包条目。搜索命中的包可能没有可用的默认版本。已知版本时，可用 `taf info demo 0.1.0-r1` 这样的完整版本查询。
+即使按命令名搜索，`%hub-search-package` 仍按包的推荐版本检索。命令可以有自己的默认版本，用 `taf info taf-demo` 核对。当 `latest` 为 `null`、记录缺失或记录身份与索引键冲突时，搜索只使用包级字段，返回 `version_id: null`，不借用其他版本的元数据。
 
-search 会：
+搜索按空白分词，不区分大小写地匹配子串。每个词都须命中，可以分属不同字段。只有含 `/`、`:` 或 `.` 的词才匹配仓库和源码网址。例如 `tree` 不会仅凭网址命中，`/tree/` 则可以。仓库短名仍可搜索。对于 `file-format` 或 `file_format` 这类复合词，发现元数据还允许词间使用空格、连字符或下划线，按较低权重计分。名称、网址、路径和版本选择不使用这条规则。
 
-1. 把 query 按空白切成多个 term。
-2. 从 package、command、kind、version、repo、container image 等字段收集搜索域。
-3. 要求所有 term 都能在某些字段中命中。
-4. 按评分排序。
-5. 支持 limit 和 JSON 输出。
+每个词只计最强匹配。精确包名和命令名优先于部分名称和[发现元数据](../../../standards/zh-CN/hub-index-spec.md#meta)。推荐版本的产物名只接受整词匹配。查询指定旧版可用 `taf info taf-gget-v0.30.8-r1`。元数据中重复列出的关键词不会增加分数。同分时优先展示命中 `meta.category` 或 `meta.categories` 的包，再按包名排序。
 
-评分大致偏好：
-
-1. package name。
-2. command name。
-3. kind。
-4. version。
-5. repository。
-6. container image。
+默认文本结果列出命中的元数据字段，搜索默认最多返回 20 条。两种查询都支持[精简输出](../../../standards/zh-CN/hub-index-spec.md#精简查询结果)，选版、排序和默认 JSON 字段保持不变。
 
 ## 修改指南
 

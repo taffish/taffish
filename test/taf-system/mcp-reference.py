@@ -165,12 +165,46 @@ def positional_examples(root):
             assert "$1" not in problem["hint"], problem
 
 
+def shell_pages(root):
+    source = "<shell>\necho " + "字😀" * 400 + " END\n"
+    file = root / "unicode.taf"
+    file.write_text(source, encoding="utf-8")
+    for tool, payload in (("compile_source", {"source": source}), ("compile_file", {"path": str(file)})):
+        def call(i, **args):
+            return request(i, "tools/call", _meta=META, name="taffish_" + tool,
+                           arguments={**payload, **args})
+        rows = exchange(root, [call(0), call(1, limit=401), call(2, offset=401),
+                               call(3, limit=0), call(4, limit=None)], "readonly")
+        shell = rows[0]["result"]["structuredContent"]["shell"]
+        assert "字😀" in shell and " END" in shell
+        pin = hashlib.sha256(shell.encode()).hexdigest()
+        assert all(rows[i]["result"]["isError"] for i in (2, 3, 4))
+        rest = exchange(root, [call(0, offset=401, shellSha256=pin, limit=8192),
+                               call(1, offset=401, shellSha256="0" * 64),
+                               call(2, offset=len(shell), shellSha256=pin)], "readonly")
+        assert all(rest[i]["result"]["isError"] for i in (1, 2))
+        parts = []
+        for row, start, following in ((rows[1], 0, 401), (rest[0], 401, None)):
+            result = row["result"]
+            data = result["structuredContent"]
+            assert not result["isError"] and json.loads(result["content"][0]["text"]) == data
+            assert "shell" not in data and data["shellSha256"] == pin and data["total"] == len(shell)
+            assert data["bytes"] == len(shell.encode()) and data["offset"] == start
+            assert data["nextOffset"] == following
+            if tool == "compile_file":
+                assert Path(data["path"]).samefile(file)
+            parts.append(data["shellPart"])
+        assert "".join(parts) == shell
+
+
 def native_feedback(root):
     def call(key, tool, **params):
         return request(key, "tools/call", _meta=META, name="taffish_" + tool, arguments=params)
 
     skill = STANDARDS.parents[2] / "skills/reproducible-bioinformatics/references/workflows.md"
-    example = re.search(r"```taf\n(.*?)```", skill.read_text(encoding="utf-8"), re.S)[1]
+    examples = re.findall(r"```taf\n(.*?)```", skill.read_text(encoding="utf-8"), re.S)
+    example = next(s for s in examples if "<(--/-n)name>" in s)
+    block = next(s for s in examples if "<(@:)step>" in s)
     broken = "RUN\n<shell>\necho ::$1\n"
     file = root / "draft.taf"
     file.write_text(broken, encoding="utf-8")
@@ -178,7 +212,11 @@ def native_feedback(root):
                      "readonly")[0]["result"]["structuredContent"]["text"]
     declaration = re.search(r"`(<[^`]*!\(--/-n\)name>)`", quick)[1]
     required = example.replace("<(--/-n)name>\nWorld", declaration)
-    messages = [call("no_name", "validate_source", source=required),
+    long_command = "bad" + "x" * 6000
+    messages = [call("block", "compile_source", source=block, args=["@step:", "two words", ""]),
+                call("no_name", "validate_source", source=required),
+                call("missing_option", "compile_source", source=required),
+                call("long", "compile_source", source=f"<taffish>\n[[taf: {long_command} ]]"),
                 call("short_name", "compile_source", source=required, args=["-n", "Blue Sky"]),
                 call("default", "compile_source", source=example),
                 call("named", "compile_source", source=example, args=["--name", "Blue Sky"]),
@@ -188,9 +226,16 @@ def native_feedback(root):
     for name in ("validate", "compile", "summarize"):
         messages.append(call(name, name + "_source", source=broken))
         messages.append(call(name + "_file", name + "_file", path=str(file)))
+    topics = {"hub": "taf info PACKAGE UPSTREAM --compact --json", "app": "explicit null",
+              "project": "--release N", "compiler": "::(@:)step::"}
+    messages.extend(call(topic, "get_help", topic=topic) for topic in topics)
     replies = exchange(root, messages, "readonly")
     def data(key):
         return replies[key]["result"]["structuredContent"]
+    assert "taf-child-v1.0-r1 --compile @flags: 'two words' ''" in data("block")["shell"]
+    for topic, rule in topics.items():
+        assert rule in data(topic)["text"], topic
+    assert "taf install PACKAGE SELECTOR --dry-run" in data("hub")["text"]
     for key in ("validate", "compile", "summarize", "validate_file", "compile_file", "summarize_file"):
         result = replies[key]["result"]
         assert bool(result.get("isError")) == (not key.startswith("validate")), result
@@ -199,6 +244,15 @@ def native_feedback(root):
         assert "Unclosed arg token." in problem["message"] and "::" in problem["hint"]
         assert problem["hint"] in result["content"][0]["text"]
     assert not data("no_name")["ok"] and "Required argument name" in data("no_name")["error"]["message"]
+    for key in ("no_name", "missing_option"):
+        problem = data(key)["error"]
+        assert problem["line"] == required.splitlines().index(declaration) + 1
+        assert problem["column"] == 1 and "--name" in problem["hint"] and "args" in problem["hint"]
+        assert replies[key]["result"]["isError"] == (key == "missing_option")
+    text = replies["long"]["result"]["content"][0]["text"]
+    assert len(text) < 600 and "line 2, column 1" in text and "taf-NAME" in text
+    assert long_command in data("long")["error"]["message"]
+    assert data("required")["error"]["line"] == 3 and data("required")["error"]["column"] == 6
     assert '"Blue Sky"' in data("short_name")["shell"]
     assert "hint" not in data("absent")["error"]
     assert not data("required")["ok"] and "args" in data("required")["error"]["hint"]
@@ -293,11 +347,25 @@ def project_entry(project, original):
     assert [arg["name"] for arg in summary["args"]] == [1]
 
     custom.write_text("<shell>\necho ::$1\n", encoding="utf-8")
-    broken = exchange(project, [inspect, usage], "readonly")
+    commands = {"check_project": {}, "compile_project": {},
+                "compile_file": {"path": str(custom)}, "summarize_file": {"path": str(custom)},
+                "plan_invocation": {"kind": "file", "path": "src/custom.taf"}}
+    calls = [request(k, "tools/call", _meta=META, name="taffish_" + k, arguments=args)
+             for k, args in commands.items()]
+    broken = exchange(project, [inspect, usage, *calls], "readonly")
     fallback = broken[0]["result"]["structuredContent"]
     assert fallback["ok"] and fallback["project"]["ok"] is False and fallback["project"]["error"]
     assert Path(fallback["paths"]["main_file"]).samefile(main) and fallback["main"]["summary"]
     assert broken[1]["result"]["structuredContent"]["ok"] is False
+    for key in (0, 1, *commands):
+        result = broken[key]["result"]
+        assert result["isError"] == (key in commands)
+        component = result["structuredContent"]
+        problem = (component["project"] if key == 0 else component)["error"]
+        assert problem["kind"] == ("project-check-failed" if key in (0, 1) else "business-error")
+        assert problem["line"] == 2 and problem["column"] == 6 and "::" in problem["hint"]
+        assert "line 2, column 6" in result["content"][0]["text"]
+        assert "source_string" not in problem
     for guide in (rows[3]["result"]["messages"][0]["content"]["text"],
                   rows[4]["result"]["structuredContent"]["text"]):
         assert all(key in guide for key in ("project.ok", "paths.main_file", "main_analysis.status", uri))
@@ -366,6 +434,7 @@ def permissions(root):
                 for uri in ("hub/install-model", "mcp/help", "mcp/tool-groups")]:
             assert "this connection" in guide.lower()
             assert ("taffish_request_run_review" in guide) == runner
+        assert "taf install PACKAGE SELECTOR --dry-run" in replies["hub/install-model"]["result"]["contents"][0]["text"]
         assert "Repair is CLI-only" in safety
         assert len(tools) == len(replies[2]["result"]["tools"])
         for name, tool in tools.items():
@@ -427,6 +496,59 @@ def permissions(root):
                                                     "taffish_plan_invocation", "taffish_compile_app_invocation"))
         assert "Validate candidate" not in tools["taffish_compile_app_invocation"]["description"]
     assert not any((root / name).exists() for name in ("user", "system", "unused"))
+
+
+
+def search_pages(root):
+    """Check projection, exact version identity, continuation and full compatibility."""
+    index = root / "user/index/current.json"
+    index.parent.mkdir(parents=True)
+    packages = {}
+    for i in range(6):
+        name, version = f"demo-{i}", "v1.0-r1"
+        record = dict(name=name, kind="tool", version_id=version, command={"name": "taf-" + name},
+                      meta=dict(summary="中文" * 200, keywords=["illustration"]),
+                      source={"html_url": "https://example.invalid/tree/here"})
+        packages[name] = dict(name=name, latest=version, versions={version: record})
+    index.write_text(json.dumps(dict(schema_version="taffish.index/v1", packages=packages, commands={})))
+    before = index.read_bytes()
+    name = "taffish_search_apps"
+
+    def call(key, **args):
+        return request(key, "tools/call", name=name, _meta=META, arguments=args)
+
+    rows = exchange(root, [
+        call(0, query="demo"), call(1, query="demo", compact=True),
+        call(2, query="demo", compact=True, offset=5),
+        call(3, query="demo", compact=True, offset=7),
+        call(4, query="illustration", compact=True, limit=1),
+        call(5, query="tree", compact=True),
+        call(6, query="demo", offset=1, limit=2, compact=False),
+        call(7, query="demo", compact=True, offset=-1),
+        call(8, query="demo", compact="false"),
+        call(9, query="demo", compact=True, limit=0),
+        call(10, query="demo", compact=True, offset="2"),
+    ], "readonly")
+    assert before == index.read_bytes()
+    full, first, last, empty, keyword, missing, page = [
+        rows[i]["result"]["structuredContent"] for i in range(7)]
+    assert full["total"] == 6 and full["limit"] == 20 and "nextOffset" not in full
+    assert full["matches"][0]["record"]["meta"]["summary"] == "中文" * 200
+    assert page["matches"] == full["matches"][1:3]
+    assert (first["total"], first["offset"], first["nextOffset"]) == (6, 0, 5)
+    assert last["offset"] == 5 and last["nextOffset"] is None
+    assert empty["total"] == 6 and missing["total"] == 0
+    for data in [empty, missing]:
+        assert data["matches"] == [] and data["nextOffset"] is None
+    assert len(keyword["matches"]) == keyword["nextOffset"] == 1
+    assert "meta.keywords" in keyword["matches"][0]["matched_fields"]
+    joined = first["matches"] + last["matches"]
+    keys = ("name", "version_id", "kind", "command")
+    assert [tuple(row[k] for k in keys) for row in joined] == [
+        tuple(row[k] for k in keys) for row in full["matches"]]
+    assert all("record" not in row and len(row["summary"]) <= 160 for row in joined)
+    for i in (7, 8, 9, 10):
+        assert rows[i]["result"]["isError"], rows[i]
 
 
 def package_previews(root):
@@ -558,7 +680,9 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TAFFISH_TEST_TMP_ROOT")) as
     references(Path(work))
     positional_examples(Path(work))
     native_feedback(Path(work))
+    shell_pages(Path(work))
     examples(Path(work))
     permissions(Path(work))
     identity(Path(work))
     package_previews(Path(work))
+    search_pages(Path(work) / "search")

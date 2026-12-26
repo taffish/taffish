@@ -4,6 +4,8 @@
 
 This directory contains the POSIX `sh` installers for TAFFISH binary releases.
 
+For the commands, see [Quick Install](../README.md#quick-install). For an [upgrade](#upgrade-and-removal), check your scope and paths first. This guide covers the scripts in this checkout. For a pinned release, check the installer’s own `--help`.
+
 ## Files
 
 - `install-taffish.template.sh`: canonical POSIX `sh` implementation.
@@ -54,7 +56,7 @@ Copy all parts for one release into an empty directory with the parts manifest, 
 
 ```sh
 export LC_ALL=C
-archive=taffish-0.13.0-darwin-arm64.tar.xz
+archive=taffish-0.13.1-darwin-arm64.tar.xz
 shasum -a 256 -c "$archive.parts" &&
 cat "$archive".part-?? > "$archive" &&
 sh install-taffish.sh --local --verify gpg
@@ -74,6 +76,8 @@ User scope is the default. For a system install, use `sudo sh install/install-ta
 `--local` looks for the standard filename beside the installer first, then in
 `../target/packages-<version>/` relative to the installer. It skips the post-install
 `taf update` and rejects remote download options.
+
+To run a containerized app offline, also prepare the app, its dependencies and its image in advance.
 
 For a portable offline copy, put the installer from the same version beside the
 platform package. Keep `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and
@@ -100,10 +104,10 @@ against the package's `target/SHA256SUMS` before installation. `--verify gpg`
 requires both manifests to have a valid signature from the pinned release key.
 `--checksum-*` and `--signature-*` override the inner program verification
 materials. For the outer manifest, its signature and the public key, see
-`target/packages-0.13.0/` in the 0.13.0 release checkout. Maintainers can follow the
+`target/packages-0.13.1/` in the 0.13.1 release checkout. Maintainers can follow the
 [source build guide](../docs/dev/en/build-from-source.md).
 
-The 0.13.0 platform archives have the following layout. Each contains the runtime notice for its own platform.
+The 0.13.1 platform archives have the following layout. Each contains the runtime notice for its own platform.
 
 ```text
 target/
@@ -217,7 +221,7 @@ for online Index updates and on-demand Catalog downloads. In default `auto` mode
 `gpgv` are optional and enable signed-manifest verification. Both are required
 for strict `--verify gpg`.
 
-The 0.13.0 build includes Han Lisp 0.5.1 in all three commands. The Apple Silicon build uses
+The 0.13.1 build includes Han Lisp 0.5.1 in all three commands. The Apple Silicon build uses
 SBCL 2.4.9 with core compression disabled and links only to macOS system libraries;
 it does not require Homebrew or `zstd`. The Linux build
 uses LispWorks. Neither platform requires users to install a Lisp implementation.
@@ -259,7 +263,17 @@ sudo taf install --system fastqc
 taf list --system
 ```
 
-When installing both the core commands and apps in user scope, add both command directories to `PATH`.
+### PATH
+
+For a standard personal install in an interactive terminal, the installer checks whether `PATH` includes the core and personal app directories. If either is missing, it uses `$SHELL` to choose startup files and appends a PATH block once. Open a new terminal to pick up the change or use the commands below for the current session.
+
+- Zsh uses `~/.zshrc`. If `ZDOTDIR` points elsewhere, set up PATH manually.
+- Bash uses `~/.bashrc` and the first existing login file in this order — `~/.bash_profile`, `~/.bash_login`, `~/.profile`. If none exists, it uses `~/.bash_profile` on macOS or `~/.profile` on Linux.
+- For a system installation, custom directories, an unrecognized shell or a symlinked startup file, set PATH manually as the account that runs the commands. The installer skips edits by default when standard output is not a terminal or `CI` is nonempty.
+
+`--no-modify-path` leaves existing settings in place and skips automatic edits now and on future installs using the same TAFFISH home. The preference lives in `<TAFFISH_HOME>/.path-disabled`. Use `--modify-path` to re-enable setup, including for non-interactive installs. To undo a change, review the startup files and remove only the complete installer block from `# >>> TAFFISH PATH >>>` through `# <<< TAFFISH PATH <<<`. Preserve your own changes and use `--no-modify-path` when reinstalling.
+
+**Manual setup in the current Bash or Zsh session.** Use this line for personal core commands and apps in the default directories.
 
 ```sh
 export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
@@ -283,12 +297,7 @@ common images with `sudo`, keep per-user caches, or explicitly request a sticky
 shared cache during installation:
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sudo sh "$installer" --system --shared-sif-cache
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh && sudo sh "$f" --system --shared-sif-cache)
 ```
 
 `--shared-sif-cache` changes only `<TAFFISH_HOME>/images/sif` to exact mode
@@ -310,11 +319,19 @@ The installer accepts `--prefix DIR` for `DIR/bin` (core commands) and `DIR/shar
 - For personal apps, set `TAFFISH_USER_HOME` to the selected user home and add `$TAFFISH_USER_HOME/bin` to `PATH`. Changing the core command directory alone leaves the personal app directory unchanged.
 - For system apps, set `TAFFISH_SYSTEM_HOME` and `TAFFISH_SYSTEM_BIN_DIR` to the selected system paths for both administrators and users.
 
+For example, after a personal install with `--prefix "$HOME/tools/taffish"`, set and check the paths in Bash or Zsh. To keep these settings for new sessions, add both `export` lines to your startup file.
+
+```sh
+export TAFFISH_USER_HOME="$HOME/tools/taffish/share/taffish"
+export PATH="$HOME/tools/taffish/bin:$TAFFISH_USER_HOME/bin:$PATH"
+taf config path --user
+```
+
 Use a UTF-8 locale if a path contains non-ASCII characters. On Linux, the LispWorks build can miss a non-ASCII home override under the plain `C` locale and use the default directory. Before writing to a custom home, run `taf config path --user` or `taf config path --system` in the same environment and check that the selected `config.toml` path is under the intended directory. [Home paths](../docs/standards/en/system-home-spec.md#home-paths)
 
 ## Agent Skill
 
-By default, the installer places one copy of [Reproducible Bioinformatics](../skills/reproducible-bioinformatics/SKILL.md) in `<TAFFISH_HOME>/share/skills/reproducible-bioinformatics/` from the verified 0.13.0 platform package, online or offline. For standard paths it creates a symlink named `reproducible-bioinformatics` in each directory for the selected scope, even before a client is installed. Use `--dry-run` to preview the paths.
+Starting with the 0.13 release line, the installer copies [Reproducible Bioinformatics](../skills/reproducible-bioinformatics/SKILL.md) from the verified platform package into `<TAFFISH_HOME>/share/skills/reproducible-bioinformatics/` by default, online or offline. For standard paths it creates a symlink named `reproducible-bioinformatics` in each directory for the selected scope, even before a client is installed. Use `--dry-run` to preview the paths.
 
 | Scope | General directory | Client directories |
 | --- | --- | --- |
@@ -324,9 +341,9 @@ By default, the installer places one copy of [Reproducible Bioinformatics](../sk
 
 Clients choose which locations to scan. A system installation leaves personal directories alone. The installer preserves any older Skill entry named `taffish`.
 
-**After installation.** The installer shows a reminder when it confirms at least one selected link. If your AI client is already open and scans that location, refresh its Skill list or restart the client. Check which path it loads, especially if both names or both scopes appear. The link count alone cannot confirm discovery, loading or a successful MCP query.
+**After installation.** If your AI client is already open and scans that location, refresh its Skill list or restart the client. Check which path it loads, especially if both names or both scopes appear. The link count alone cannot confirm discovery, loading or a successful MCP query.
 
-The installer leaves native MCP settings unchanged. After upgrading, reconnect each server and call `taffish_get_version` with `includeIdentity=true`. For a system installation, also set `scope=system`. Compare `identity.disk_sha256` with `identity.receipt_mcp_sha256`. The separate `receipt_sha256` hashes the receipt file. The [two-connection setup](../docs/dev/en/taffish-mcp/usage.md#prepare-and-run-in-one-conversation) is optional. Check `taffish_check_execution` before planning a run. A missing runner or image does not require reinstalling TAFFISH. With shell permission, the Skill can start `taffish-mcp` as the calling user, even on a system installation. It inherits `TAFFISH_MCP_MODE` from the launch environment. The 0.13.0 default, `classic`, permits management writes and disables execution. Check [the actual server mode](../docs/dev/en/taffish-mcp/usage.md) separately for the Skill and any registered client. Get permission before making changes.
+The installer leaves native MCP settings unchanged. After upgrading, reconnect each server and call `taffish_get_version` with `includeIdentity=true`. For a system installation, also set `scope=system`. Compare `identity.disk_sha256` with `identity.receipt_mcp_sha256`. The separate `receipt_sha256` hashes the receipt file. The [two-connection setup](../docs/dev/en/taffish-mcp/usage.md#prepare-and-run-in-one-conversation) is optional. Check `taffish_check_execution` before planning a run. A missing runner or image does not require reinstalling TAFFISH. With shell permission, the Skill can start `taffish-mcp` as the calling user, even on a system installation. It inherits `TAFFISH_MCP_MODE` from the launch environment. The 0.13.1 default, `classic`, permits management writes and disables execution. Check [the actual server mode](../docs/dev/en/taffish-mcp/usage.md) separately for the Skill and any registered client. Get permission before making changes.
 
 | Option | Effect on this installation |
 | --- | --- |
@@ -340,7 +357,7 @@ Any explicit `--skill-links` mode, including `none`, re-enables deployment after
 
 **The installer preserves existing links.** With `--skill-links none`, links to the managed copy pick up its updates. With `--no-skill`, clients can still find the previous copy.
 
-**Compatibility.** Older packages, individual executable downloads, nonstandard bundles, `--verify none` and personal installations as root skip Skill deployment. Explicitly requesting deployment in these cases fails. Even when you skip deployment, a verified 0.13.0 platform package must contain the complete Skill.
+**Compatibility.** Packages before 0.13, individual executable downloads, nonstandard bundles, `--verify none` and personal installations as root skip Skill deployment. Explicitly requesting deployment in these cases fails. The installer checks the full Skill file list in verified platform packages from 0.13 onward, even with `--no-skill`. Use the installer for the target release when upgrading. The original v0.13.0 script recognizes the Skill only in 0.13.0.
 
 If you download the three executables individually, a successful installation still records an explicit `--no-skill` choice. A later standard package installation in the same TAFFISH home honors it. Use `--with-skill` with that package to opt back in. A dry run or a failed verification leaves the preference unchanged.
 
@@ -356,52 +373,32 @@ If you download the three executables individually, a successful installation st
 
 ## Install From Raw Installer
 
-For automation, run one complete block and stop on a nonzero exit status. Each block downloads the installer to a temporary file, runs it only after `curl` succeeds and removes the file on exit. A pipeline such as `curl | sh` can hide a failed download or execute a partial script.
+Run one command in Bash or Zsh. Each command downloads the installer to a temporary file, runs it only after `curl` succeeds and removes the file on exit. In automation, stop on a nonzero exit status. A pipeline such as `curl | sh` can hide a failed download or execute a partial script.
 
 **On Linux**, read the [runtime terms](#runtime-licenses) in the selected package first. Under revision 2, installing or using TAFFISH means you accept the terms. Proceed only if you agree and have authority to accept them. Older packages may require explicit acceptance.
 
 Default GitHub install:
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sh "$installer" --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh && sh "$f" --user)
 ```
 
 China/Gitee install:
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sh "$installer" --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh && sh "$f" --user)
 ```
 
-To pin both the installer and the package, use the script from the same release tag as the package. These examples work once the selected provider has the `v0.13.0` tag and its platform packages.
+To pin both the installer and the package, use the script from the same release tag as the package. These examples work once the selected provider has the `v0.13.1` tag and its platform packages.
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/v0.13.0/install/install-taffish.sh &&
-    sh "$installer" --version 0.13.0 --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/v0.13.1/install/install-taffish.sh && sh "$f" --version 0.13.1 --user)
 ```
 
 The corresponding pinned Gitee command uses the same tag.
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/v0.13.0/install/install-taffish.gitee.sh &&
-    sh "$installer" --version 0.13.0 --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/v0.13.1/install/install-taffish.gitee.sh && sh "$f" --version 0.13.1 --user)
 ```
 
 For an offline 0.11.0 install, use the original source tarball and installer from the same tag. On macOS, if Gitee requests a login for the large individual 0.11.0 binaries, use its tag archive. [0.11.0 offline instructions](https://github.com/taffish/taffish/blob/v0.11.0/README.md#local-or-offline-install)
@@ -479,6 +476,9 @@ For a shared installation, arrange for users to read and accept the terms or acc
 ```text
 --user
 --system
+--no-modify-path
+--modify-path
+--verbose
 --no-skill
 --with-skill
 --skill-links all|detected|none
@@ -511,22 +511,25 @@ For a shared installation, arrange for users to read and accept the terms or acc
 --no-doctor
 ```
 
-Use `--dry-run` to resolve scope, paths, provider, version, verification mode,
-and SIF policy without network access or filesystem writes.
+Use `--dry-run` to preview scope, paths, the version in the receipt, download source, verification, SIF policy, Skill, PATH, configuration, directory initialization and the index update. The preview needs no network access and writes no files. The actual installation still checks the files. Use `--verbose` to see verification details, paths and post-install command output. The preview’s `action` uses the matching scope’s receipt in the selected home to distinguish installation, reinstallation and a version change. It never switches scope automatically.
 
-By default, the GitHub installer skips `taf config init` and the Gitee installer runs it with the `china` profile. Use `--config-profile github` or `--config-profile china` to choose a profile explicitly, or `--config-profile none` to skip initialization. Reinstalling preserves an existing `config.toml` unless you use `--force-config` during initialization. That option replaces the file with the selected profile and has no effect when initialization is skipped.
+**Configuration and download source.** The GitHub installer uses built-in defaults or existing settings. The Gitee installer creates a missing `config.toml` with the `china` profile. Switching download sites preserves existing configuration. Run `taf config` to inspect the merged settings. Also check whether `TAFFISH_INDEX_URL` overrides the index URL for `taf update`.
+
+- `--config-profile github` or `--config-profile china` selects a profile for initialization. The installer preserves a usable regular file and skips initialization (`config=skipped`). If the configuration check fails or the path is a symlink or another non-regular file, it leaves the path untouched and reports `config=warning`. Check the file path and run `taf config` in the same scope.
+- `--config-profile none` skips initialization. In that case `--force-config` has no effect.
+- To reset your configuration, back it up first and specify both the profile and `--force-config`. For example, `--config-profile china --force-config` replaces the whole file, including any custom settings.
+- `--force` allows replacement of an unrecognized command file. It cannot reset your configuration.
 
 The installer checks archive paths and entry types before extraction, locks the selected home and tests the candidate programs with `--version`. It recognizes an existing command by matching its contents with the new program or its digest with the installation receipt for this scope. For legacy installations without a receipt it can run `--version` to check the command name and version format. Unrecognized commands are preserved unless you explicitly pass `--force`. Check the conflicting path and back up the file before deciding to replace it.
 
-If a staged command fails its `--version` check, the installer removes the files staged for this attempt and leaves the existing commands and receipt untouched. If a later replacement fails, the installer tries to restore the previous commands and receipt. If rollback fails, preserve the recovery directory shown in the warning.
+If a staged command fails its `--version` check, the installer removes the files staged for this attempt and leaves the existing commands and receipt untouched. If a later replacement fails, the installer tries to restore the previous commands and receipt. After a successful rollback, correct the reported error and retry with the same scope and paths. If rollback is incomplete, preserve the recovery directory and check the commands and receipt before retrying.
 
 Reinstalling checks the installed program type, permissions, version and contents. Reinstall with the same scope and paths to restore missing execute permissions on recognized binaries. An unchanged, usable set can still receive a new receipt and post-install checks. Verify `taf --version`, `taffish --version` and `taffish-mcp --version` from the account that will use them.
 
 After a successful core commit, the installer writes
 `<TAFFISH_HOME>/install-receipt.toml` with the installed version, scope, source
 kind, actual verification level, SIF policy, selected asset names, and SHA256
-values. It intentionally does not record download URLs, credentials, tokens, or
-passwords.
+values. The optional `bin_dir` records the physical directory of the core commands. Older receipts remain valid without it. The installer omits download URLs, credentials, tokens and passwords.
 
 A versioned platform package also records `archive_asset`, `archive_sha256`,
 and `archive_verification`. The overall `verification` field reports the
@@ -539,15 +542,13 @@ The installer attempts `taf update` by default and skips it with `--local` or `-
 In automation, check both the exit code and the `post-install: doctor=… config=… update=…`
 summary. Each step reports `ok`, `skipped` or `warning`. Initialization or an Index update
 can fail with a warning even when the core installation succeeds and exits with code 0.
+If only the Index update failed, check connectivity and retry `taf update --user` or `taf update --system` with the original TAFFISH home.
 
 For system installs, post-install initialization uses system scope explicitly:
 `taf doctor --init --system`, optional `taf config init --system`, and
 `taf update --system`.
 
-The installer does not edit shell rc files or vim configuration files. It
-prints the installed completion and vim paths so users can enable them
-explicitly. See [the completion guide](../completion/README.md) and
-[the Vim guide](../vim-highlight/README.md).
+The installer leaves shell completion activation and Vim settings to you. See [shell completion](../completion/README.md) and [Vim setup](../vim-highlight/README.md).
 
 ## Check command paths and the installation receipt
 
@@ -560,6 +561,8 @@ command -v taffish-mcp
 ```
 
 All three paths should point into the core command directory you intend to upgrade. If a path is unexpected, check for aliases and the order of directories in `PATH` before replacing any files.
+
+This installer warns when `PATH` selects another executable. For a later check, run the intended `taf` by its full path with `doctor --user --json` or `doctor --system --json`. When supported, `core_command_path` reports confirmed conflicts against `bin_dir` in the matching receipt. The original 0.13.0 client lacks this diagnostic. Check the active shell even if you see no warning.
 
 If you have set `TAFFISH`, check `printenv TAFFISH` as well. App launchers look up
 `taffish` on `PATH` only when this variable is unset or empty. If it points to an old
@@ -579,7 +582,7 @@ Check the first character on each line. The three commands and the receipt shoul
 If all four files are present and regular, continue in the same shell.
 
 ```sh
-grep -E '^(scope|version|taf_sha256|taffish_sha256|taffish_mcp_sha256) = ' "$receipt"
+grep -E '^(scope|version|bin_dir|taf_sha256|taffish_sha256|taffish_mcp_sha256) = ' "$receipt"
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum "$bin_dir/taf" "$bin_dir/taffish" "$bin_dir/taffish-mcp"
 else
@@ -597,7 +600,7 @@ Confirm the receipt's `scope` (`user` or `system`) before comparing the three fi
 
 After editing the installer, follow the **Check installer scripts** step in the [CI workflow](../.github/workflows/ci.yml). Run `install/generate-installers.sh --check`, then `sh -n` and `shellcheck -s sh` on the generator, template and both generated installers. Run `bash -n` on both generated installers as well.
 
-With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux, read the [runtime terms](#runtime-licenses) first. Run the script only if you agree and are authorized to accept them. For 0.13.0 it tests the default acceptance method in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
+With signed platform packages in the checkout, run the following as a **non-root user**. The [preparation script](../test/ci-release-payloads.sh) verifies the archives and macOS parts, then checks both a custom prefix and the default personal Skill links in temporary directories. A personal installation as root skips the Skill. On Linux, read the [runtime terms](#runtime-licenses) first. Run the script only if you agree and are authorized to accept them. For 0.13.1 it tests the default acceptance method in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
 
 ```sh
 scratch=$(mktemp -d) &&
@@ -605,11 +608,13 @@ scratch=$(mktemp -d) &&
   ./test/run-tests.sh --target-dir "$scratch/release/target" --filter installer/
 ```
 
-The ten cases cover test-fixture contracts, template drift and dry-run behavior,
+The installer tests cover fixture contracts, template drift and dry-run behavior,
 checksum and GPG verification, checksum failure modes, unsafe archive rejection,
 raw/custom URL sources, collision and lock handling, transactional rollback,
-post-install warning boundaries, idempotent binary replacement, and SIF cache
-policy. They use isolated temporary directories and local fixtures; they do not
+configuration preservation, command path conflicts, post-install warnings,
+idempotent binary replacement and SIF cache policy. Run
+`python3 -IB test/installer/platform-packages.py` to check platform packages, the
+Skill and interactive PATH setup. These tests use isolated directories and local fixtures. They do not
 install into the real user/system TAFFISH home or contact GitHub/Gitee.
 
 The separate GPG case uses the complete official manifest and signature
@@ -655,19 +660,21 @@ Before release, also run the full delivered-binary suite without a filter.
 
 ## Upgrade and removal
 
-**Pause history writes before upgrading to 0.13.0 or rolling back.** Stop all processes and background jobs that write to the same history file, even across different TAFFISH homes.
+**Upgrading from 0.13.0 to 0.13.1.** Use the [0.13.1 installer](#install-from-raw-installer) so the bundled Skill can update with the commands. It preserves existing settings by default and sets up [PATH](#path) as needed for standard personal installs. Add `--no-modify-path` if you manage your own shell startup files.
+
+**Pause history writes before upgrading or rolling back.** Stop all processes and background jobs that write to the same history file, even across different TAFFISH homes.
 
 - `taf history --path` shows the default file, `logs/history.jsonl` under the user TAFFISH home. Check each app wrapper’s environment separately. If `TAF_HISTORY_FILE` is nonempty, the wrapper writes to that path while `taf history` continues to use the default file.
 - For each file, check the full path and the adjacent lock file formed by appending `.lock` (for example, `history.jsonl.lock`). Han Lisp 0.5.0 fixes how SBCL handles literal filenames when appending and locking. If any directory or filename contains brackets or backslashes, look for extra copies with escaped names. Keep and back up both copies and confirm which paths to use before restarting writers. Do not delete locks or merge directories to clear a timeout. [History files](../docs/standards/en/history-spec.md#file-location) · [Migration notes](../vendor/han/docs/upgrade-0.5.md)
 
-**Check personal app launchers when upgrading from 0.12.0.** If `bin` under the user TAFFISH home is a symlink to a directory outside that home, migrate the launchers before managing apps with 0.13.0. Create a dedicated directory inside the same home, outside managed data directories. Use the existing `install.json` records to identify this installation’s versioned and alias launchers. Copy only those regular files, preserving executable permissions. Repoint the link and check both a versioned command and its alias through it. Keep the original files until verification is complete. [Launcher paths and existing receipts](../docs/standards/en/install-metadata-spec.md#command-alias-refresh)
+**Check personal app launchers when upgrading from 0.12.0.** If `bin` under the user TAFFISH home is a symlink to a directory outside that home, migrate the launchers before managing apps with 0.13.1. Create a dedicated directory inside the same home, outside managed data directories. Use the existing `install.json` records to identify this installation’s versioned and alias launchers. Copy only those regular files, preserving executable permissions. Repoint the link and check both a versioned command and its alias through it. Keep the original files until verification is complete. [Launcher paths and existing receipts](../docs/standards/en/install-metadata-spec.md#command-alias-refresh)
 
 **Upgrade the core commands.** Run the new installer with the original scope and paths. Add `--dry-run` first to check the plan, then omit it to install. For an offline upgrade, use `--local` with the matching platform package. If the installer refuses to replace a command, [check the paths and receipt](#check-command-paths-and-the-installation-receipt).
 
 When upgrading the macOS 0.11.0 SBCL build, keep Homebrew's `zstd` in place
 until the installer has identified the old commands and completed the upgrade.
 Check that `taf --version`, `taffish --version`, and `taffish-mcp --version`
-all report `0.13.0`.
+all report `0.13.1`.
 
 **Update the [bundled Skill](#agent-skill)** with the same installer. Repeat your preferred `--skill-links` mode on each upgrade. To keep a previous `--no-skill` choice, omit all Skill options. Neither `taf update` nor `taf upgrade` updates the Skill.
 
@@ -681,9 +688,11 @@ all report `0.13.0`.
 | Repair all installed versions, including older ones | `taf install --all-installed --repair` | `taf install --all-installed --repair --yes` |
 | Upgrade eligible Hub apps | `taf upgrade` | `taf upgrade --yes` |
 
-For `VERSION`, use the [full version selector](../docs/standards/en/hub-index-spec.md#version-id), for example `0.12.1-r1`. With a full ID, one leading lowercase `v` is read as a tag prefix. To select the installed ID `v0.1.0-r1`, pass `vv0.1.0-r1`. Passing `v0.1.0-r1` selects `0.1.0-r1`. Check the selected ID in the preview before applying changes.
+For `VERSION`, use the [full version selector](../docs/standards/en/hub-index-spec.md#version-id), for example `0.12.1-r1`. With a full ID, one leading lowercase `v` is read as a tag prefix. To select the installed ID `v0.1.0-r1`, pass `vv0.1.0-r1`. Passing `v0.1.0-r1` selects `0.1.0-r1`. For an installed ID starting with a hyphen, such as `-2.4-r1`, pass `v-2.4-r1`. Check the selected ID in the preview before applying changes.
 
 A repair can refresh missing or outdated descriptions without rebuilding a healthy app. Review blocked targets before applying a batch. [App maintenance](../docs/dev/en/taf-core/hub-maintenance.md)
+
+When uninstalling, you can [undo the PATH change](#path).
 
 Remove the [Skill links](#agent-skill) before deleting their target.
 There is currently no dedicated core uninstaller. Uninstall unwanted apps

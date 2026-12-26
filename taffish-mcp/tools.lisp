@@ -21,11 +21,11 @@
 (defun %schema-app-version (&optional (prefix ""))
   (%schema-string
    (concatenate 'string prefix
-                "Omit if unknown or targeting an exact artifact. Include -rN. One leading lowercase v is stripped, so use vv1.2.3-r1 for ID v1.2.3-r1.")))
+                "Omit for exact artifact. Include -rN. Prefix literal v twice (vv1.2.3-r1).")))
 
 (defun %schema-container-backend ()
   (%schema-string
-   "Force container backend: apptainer, podman, or docker. If omitted, TAFFISH_CONTAINER_BACKEND is used when set."))
+   "apptainer, podman or docker. Default from TAFFISH_CONTAINER_BACKEND."))
 
 (defun %schema-integer (&optional description)
   (if description
@@ -38,7 +38,7 @@
    (cons "minimum" 0)
    (cons "default" +default-document-bytes+)
    (cons "description"
-         (format nil "Maximum UTF-8 bytes of ~A to return. Use 0 for empty text with the full byte count." file))))
+         (format nil "~A UTF-8 limit. 0 returns byte count with empty text." file))))
 
 (defun %schema-boolean (&optional description)
   (if description
@@ -55,7 +55,7 @@
 
 (defun %tool-schema (&key properties required)
   (let* ((schema (%schema-object
-                  (cons "scope" (%schema-string "TAFFISH scope: user or system."))))
+                  (cons "scope" (%schema-string "user or system"))))
          (fields (%json-get schema "properties")))
     ;; Match the mode check in call-tool. Keep the classic schema intact.
     (when (%mcp-management-p)
@@ -105,9 +105,9 @@
           (%tool-schema
            :properties
            (append
-            (list (cons "target" (%schema-string "One app or command. Omit targets."))
-                  (cons "targets" (%schema-string-array "One or more apps or commands. Omit target."))
-                  (cons "version" (%schema-app-version "For one target only. Omit for batches. "))
+            (list (cons "target" (%schema-string "One name instead of targets."))
+                  (cons "targets" (%schema-string-array "Names instead of target."))
+                  (cons "version" (%schema-app-version "Single target only. "))
                   (cons "force" (%schema-boolean
                                  (if install-p "Allow replacement of existing install paths."
                                      "Allow missing targets. Multiple matches still require an exact choice."))))
@@ -124,77 +124,83 @@
          (%json-array
           (%tool "taffish_get_version"
                  "Get TAFFISH Version"
-                 "Report this connection's mode, workspace, homes and embedded versions. Set includeIdentity=true to compare startup and disk evidence. Inspect execution readiness separately."
+                 "Connection mode, workspace, homes and versions. Check execution readiness separately."
                  (%tool-schema :properties
                                (list (cons "includeIdentity"
                                            (%schema-boolean "Read local MCP file and scope-specific installer receipt digests. Default false.")))))
           (%tool "taffish_get_help"
                  "Get TAFFISH MCP Help"
-                 "Write or fix .taf scripts and Flows with topic=flow, section=Quick start. For details use arguments, language or project-spec. Use reference for headings. No installation needed for syntax."
+                 "TAF syntax: topic=flow, section=Quick start. Forward blocks: Parent And Child Flows. Containers: containers. For help-v1 defaults use app. CLI lookup: hub. Headings: reference."
                  (%tool-schema
                   :properties (list (cons "topic" (%schema-string "Topic: reference, language, arguments, flow, project-spec, shell, containers, mcp, tools, compiler, hub, app, project or safety."))
                                     (cons "section" (%schema-string "Reference heading substring."))
                                     (cons "offset" (%schema-integer "Character offset."))
-                                    (cons "limit" (%schema-integer "Reference page length, 1..8192.")))))
+                                    (cons "limit" (%schema-integer "1..8192 characters, default 3456. Continue at nextOffset.")))))
           (%tool "taffish_validate_source"
                  "Validate TAF Source"
-                 "Check draft TAF with sample args. Inspect structuredContent.ok and error even when isError is false. No execution."
+                 "Check TAF without running. Read structuredContent.ok and error even if isError=false."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
-                                    (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
+                  :properties (list (cons "source" (%schema-string "TAF lines: optional ARGS, RUN, then <shell> or <taffish>."))
+                                    (cons "args" (%schema-string-array "Sample argv without command. Omit for none."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("source")))
           (%tool "taffish_compile_source"
                  "Compile TAF Source"
-                 "Check a draft before returning TAF. Pass source and sample args, inspect shell or error.hint, correct the cause and recheck. No execution or App installation required for inline calls."
+                 "Preview TAF without running. Check shell and summary.flow.steps against the request. Return the TAF source for drafts. On error read error.hint and recheck."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
-                                    (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
+                  :properties (list (cons "source" (%schema-string "TAF lines: optional ARGS, RUN, then <shell> or <taffish>."))
+                                    (cons "args" (%schema-string-array "Sample argv without command. Omit for none."))
+                                    (cons "offset" (%schema-integer "Character offset for shellPart. Copy nextOffset."))
+                                    (cons "limit" (%schema-integer "1..8192 chars. For paged preview only, omit for full shell and summary."))
+                                    (cons "shellSha256" (%schema-string "Required after page one. Never execute a fragment."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("source")))
           (%tool "taffish_summarize_source"
                  "Summarize TAF Source"
-                 "Read TAF text for inline steps, arguments, final static streams and ordered redirects. Select step only for child help. No execution."
+                 "Trace inline steps, args, streams and redirects in TAF text. step selects child help only. No execution."
                  (%tool-schema
-                  :properties (list (cons "source" (%schema-string "Exact TAF text including tags and newlines."))
-                                    (cons "step" (%schema-integer "One-based source occurrence. Optional."))
-                                    (cons "scope" (%schema-string "Child installation scope for step: user or system."))
-                                    (cons "entry" (%schema-string "Exact child #entry for this step."))
-                                    (cons "scenario" (%schema-string "Optional child use for this step.")))
+                  :properties (list (cons "source" (%schema-string "TAF lines: optional ARGS, RUN, then <shell> or <taffish>."))
+                                    (cons "step" (%schema-integer "One-based occurrence."))
+                                    (cons "scope" (%schema-string "Child scope: user or system."))
+                                    (cons "entry" (%schema-string "Child #entry."))
+                                    (cons "scenario" (%schema-string "Child scenario.")))
                   :required '("source")))
           (%tool "taffish_validate_file"
                  "Validate TAF File"
-                 "Check a .taf file with sample args. Inspect structuredContent.ok and error even when isError is false. No execution."
+                 "Check a .taf file without running. Read structuredContent.ok and error even if isError=false."
                  (%tool-schema
-                  :properties (list (cons "path" (%schema-string "Path to a local .taf file."))
-                                    (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
+                  :properties (list (cons "path" (%schema-string "Local .taf file."))
+                                    (cons "args" (%schema-string-array "Sample argv without command. Omit for none."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("path")))
           (%tool "taffish_compile_file"
                  "Compile TAF File"
-                 "Compile a local .taf file into shell code. Read-only; does not execute shell code."
+                 "Preview shell for a local .taf file without running it."
                  (%tool-schema
-                  :properties (list (cons "path" (%schema-string "Path to a local .taf file."))
-                                    (cons "args" (%schema-string-array "Runtime arguments without the command name. Omit or pass [] for none."))
+                  :properties (list (cons "path" (%schema-string "Local .taf file."))
+                                    (cons "args" (%schema-string-array "Sample argv without command. Omit for none."))
+                                    (cons "offset" (%schema-integer "Character offset for shellPart. Copy nextOffset."))
+                                    (cons "limit" (%schema-integer "1..8192 chars. For paged preview only, omit for full shell and summary."))
+                                    (cons "shellSha256" (%schema-string "Required after page one. Never execute a fragment."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("path")))
           (%tool "taffish_summarize_file"
                  "Summarize TAF File"
-                 "Read a .taf file for static steps, argument sources, streams and redirects. Omit step unless looking up an installed child. No execution."
+                 "Trace static steps, arguments, streams and redirects in a .taf file. step for child help only. No execution."
                  (%tool-schema
                   :properties (list (cons "path" (%schema-string "TAF file."))
-                                    (cons "step" (%schema-integer "One-based source occurrence. Optional."))
-                                    (cons "scope" (%schema-string "Child installation scope for step: user or system."))
-                                    (cons "entry" (%schema-string "Exact child #entry for this step."))
-                                    (cons "scenario" (%schema-string "Optional child use for this step.")))
+                                    (cons "step" (%schema-integer "One-based occurrence."))
+                                    (cons "scope" (%schema-string "Child scope: user or system."))
+                                    (cons "entry" (%schema-string "Child #entry."))
+                                    (cons "scenario" (%schema-string "Child scenario.")))
                   :required '("path")))
           (%tool "taffish_check_environment"
                  "Check TAFFISH Environment"
-                 "Return structured, read-only diagnostics. Default environment checks homes, config, index, PATH, completion, Vim/Neovim, SIF cache and backend readiness. Select index or hub for offline index/installed-file checks with evidence and remediation. Missing evidence establishes neither damage nor authenticity. Command shortcut warnings are separate from artifact integrity. Never repairs or runs apps."
+                 "Local read-only diagnostics. Choose environment (default), index or hub (installed files). Distinguish missing evidence and shortcut warnings from damage. Never repairs or runs Apps."
                  (%tool-schema :properties
                                (list (cons "check" (%json-object (cons "type" "string")
                                                                  (cons "enum" #("environment" "index" "hub"))))
-                                     (cons "targets" (%schema-string-array "Installed app names or versioned commands; hub mode only. Omit to check all installed apps.")))))
+                                     (cons "targets" (%schema-string-array "hub only. Installed names or commands. Omit for all.")))))
           (%tool "taffish_get_config"
                  "Get TAFFISH Config"
                  "Return effective TAFFISH runtime configuration. Read-only."
@@ -211,59 +217,68 @@
                                     (cons "syncInterfaceCatalog" (%schema-boolean "Also verify and cache the small Catalog v2 manifest. Default false. Both modes record the Index origin. No App archives are fetched or activated.")))))
           (%tool "taffish_search_apps"
                  "Search TAFFISH Apps"
-                 "Search apps from the local TAFFISH index."
+                 "Discover Apps in the local Index. Start with compact=true. Pick a match or change keywords after a miss. Index hits do not prove installation."
                  (%tool-schema
-                  :properties (list (cons "query" (%schema-string "Search keyword(s)."))
-                                    (cons "limit" (%schema-integer "Maximum result count.")))
+                  :properties (list (cons "query" (%schema-string "Name or keywords (all terms)."))
+                                    (cons "compact" (%schema-boolean "Summaries. Omit for full records."))
+                                    (cons "offset" (%json-object (cons "type" "integer")
+                                                                 (cons "minimum" 0)
+                                                                 (cons "description" "Repeat nextOffset with the same query.")))
+                                    (cons "limit" (%schema-integer "Page size. Default 5 compact, 20 full.")))
                   :required '("query")))
           (%tool "taffish_get_app_info"
                  "Get TAFFISH App Info"
-                 "Read one local Index record. record.interface is the recommendation for this release. For the installed generation use taffish_locate_app or taffish_get_app_interface."
+                 "Index only. Compare version_id with latest. For an upstream version use taf info PACKAGE UPSTREAM or pick the largest numeric -rN among exact upstream matches in versions."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
-                                    (cons "version" (%schema-app-version)))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
+                                    (cons "version" (%schema-app-version))
+                                    (cons "compact" (%schema-boolean "Start here for versions and meta.keywords. If absent or for the image, omit compact for the full record.")))
                   :required '("target")))
           (%tool "taffish_resolve_app"
                  "Resolve TAFFISH App"
-                 "Resolve a package, local command alias, or exact artifact. Match the installed version in the local index. Specify a version for ambiguous names. Uninstalled versions return index information only."
+                 "Resolve name, alias or artifact. Specify a version if ambiguous. Uninstalled releases give Index evidence only."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version)))
                   :required '("target")))
           (%tool "taffish_inspect_app"
                  "Inspect TAFFISH App"
                  "Inspect the local Index and installed manifest, declared main file, help and trust metadata. Check trust.source_commit_verified before attributing a commit to this installation. Read-only."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version))
-                                    (cons "includeHelp" (%schema-boolean "Include docs/help.md text. Default true."))
-                                    (cons "includeSource" (%schema-boolean "Include declared main file text. Default false."))
+                                    (cons "includeHelp" (%schema-boolean "docs/help.md, default true."))
+                                    (cons "includeSource" (%schema-boolean "Main source, default false."))
                                     (cons "helpMaxBytes" (%schema-document-bytes "docs/help.md")))
                   :required '("target")))
           (%tool "taffish_summarize_app_usage"
                  "Summarize TAFFISH App Usage"
-                 "Read wrapper arguments, local help and dependencies even without an interface. Check main_analysis.status before using arguments. Use taffish_get_app_interface for version-specific option rules."
+                 "Read wrapper args and help even without Interface. Check main_analysis.status. For option rules use taffish_get_app_interface."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version))
-                                    (cons "includeHelp" (%schema-boolean "Include docs/help.md text. Default true."))
+                                    (cons "includeHelp" (%schema-boolean "docs/help.md, default true."))
                                     (cons "helpMaxBytes" (%schema-document-bytes "docs/help.md")))
                   :required '("target")))
           (%tool "taffish_compile_app_invocation"
                  "Compile TAFFISH App Invocation"
-                 "Preview an installed App's declared main file as shell from exact raw argv, even without an interface. Needs local index and source. Checks TAF binding only. No App option validation or execution."
+                 "Preview installed wrapper from raw argv even without Interface. Needs Index and source. TAF binding only, no option validation or execution."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version))
-                                    (cons "args" (%schema-string-array "Exact argument strings, excluding the command name and --compile. Preserve argument boundaries."))
+                                    (cons "args" (%schema-string-array "Raw argv excluding command and --compile. Keep boundaries."))
                                     (cons "containerBackend" (%schema-container-backend)))
                   :required '("target")))
           (%tool "taffish_list_apps"
                  "List TAFFISH Apps"
-                 "List installed apps or indexed online apps."
+                 "Inventory installed versions or local Index entries. Start with compact=true. Use taffish_search_apps for keywords."
                  (%tool-schema
-                  :properties (list (cons "mode" (%schema-string "Accepted: local/installed or online/index. Returned mode is canonicalized to local or online."))
-                                    (cons "limit" (%schema-integer "Maximum result count.")))))
+                  :properties (list (cons "mode" (%schema-string "local/installed (default) or online/index."))
+                                    (cons "compact" (%schema-boolean "Short rows. Omit for full items."))
+                                    (cons "offset" (%json-object (cons "type" "integer")
+                                                                 (cons "minimum" 0)
+                                                                 (cons "description" "Start at 0. Repeat nextOffset with the same mode and scope.")))
+                                    (cons "limit" (%schema-integer "Page size. Default 5 compact, all full.")))))
           (%tool "taffish_check_outdated"
                  "Check Outdated TAFFISH Apps"
                  "Compare software in items and each installed release in interfaces. Check active, recommended, cached and requires_fetch separately. Read-only."
@@ -294,14 +309,14 @@
                                     (cons "kind" (%schema-string "Filter: tool, flow, or all. Default all.")))))
           (%tool "taffish_locate_app"
                  "Locate TAFFISH App"
-                 "Show installed paths and the active interface, including provenance_sha256. Works offline without an Index or download cache. Specify an exact installed release."
+                 "Verify local paths and active interface without an Index. Select an exact installed release."
                  (%tool-schema
-                  :properties (list (cons "target" (%schema-string "App name, command name, or artifact command."))
+                  :properties (list (cons "target" (%schema-string "Name, command or artifact."))
                                     (cons "version" (%schema-app-version)))
                   :required '("target")))
           (%tool "taffish_list_history"
                  "List TAFFISH History"
-                 "Read the user's private history, including runs of system-installed Apps. There is no system log or installation-scope filter. Does not clear history."
+                 "User's private history including system Apps. No system log, scope filter or clearing."
                  (%history-schema))
           (%tool "taffish_plan_install"
                  "Preview TAFFISH App Installation"
@@ -337,36 +352,36 @@
                  "Check TAFFISH Project"
                  "Check the current TAFFISH app project, including smoke metadata validation for containerized projects. Read-only."
                  (%tool-schema
-                  :properties (list (cons "startDir" (%schema-string "Directory inside the project.")))))
+                  :properties (list (cons "startDir" (%schema-string "Project directory.")))))
           (%tool "taffish_inspect_project"
                  "Inspect TAFFISH Project"
                  "Inspect the manifest, entry summary, docs/help.md, release.md, artifacts, smoke and trust metadata. Check project.ok before treating paths.main_file as the declared entry. Read-only."
                  (%tool-schema
-                  :properties (list (cons "startDir" (%schema-string "Directory inside the project."))
-                                    (cons "includeHelp" (%schema-boolean "Include docs/help.md text. Default true."))
-                                    (cons "includeSource" (%schema-boolean "Include declared main file text. Default false."))
-                                    (cons "includeRelease" (%schema-boolean "Include release.md text. Default true."))
+                  :properties (list (cons "startDir" (%schema-string "Project directory."))
+                                    (cons "includeHelp" (%schema-boolean "docs/help.md, default true."))
+                                    (cons "includeSource" (%schema-boolean "Main source, default false."))
+                                    (cons "includeRelease" (%schema-boolean "release.md, default true."))
                                     (cons "helpMaxBytes" (%schema-document-bytes "docs/help.md"))
                                     (cons "releaseMaxBytes" (%schema-document-bytes "release.md")))))
           (%tool "taffish_summarize_project_usage"
                  "Summarize TAFFISH Project Usage"
                  "Read project command, args, help, containers, smoke, trust and dependencies. Check main_analysis.status before using arguments. Read-only."
                  (%tool-schema
-                  :properties (list (cons "startDir" (%schema-string "Directory inside the project."))
-                                    (cons "includeHelp" (%schema-boolean "Include docs/help.md text. Default true."))
+                  :properties (list (cons "startDir" (%schema-string "Project directory."))
+                                    (cons "includeHelp" (%schema-boolean "docs/help.md, default true."))
                                     (cons "helpMaxBytes" (%schema-document-bytes "docs/help.md")))))
           (%tool "taffish_compile_project"
                  "Compile TAFFISH Project"
-                 "Compile the current project and return generated shell. Does not execute it."
+                 "Preview project shell without running."
                  (%tool-schema
-                  :properties (list (cons "startDir" (%schema-string "Directory inside the project."))
+                  :properties (list (cons "startDir" (%schema-string "Project directory."))
                                     (cons "args" (%schema-string-array "Runtime arguments passed to the taf script."))
                                     (cons "containerBackend" (%schema-container-backend)))))
           (%tool "taffish_build_project"
                  "Build TAFFISH Project Wrapper"
                  "Ask before writing the wrapper and snapshot to target/. For a Flow, stop unless the user also permits editing taffish.toml. The build may rewrite [dependencies] and remove stale entries even on a cache hit. No project execution or image build."
                  (%tool-schema
-                  :properties (list (cons "startDir" (%schema-string "Directory inside the project.")))))))))
+                  :properties (list (cons "startDir" (%schema-string "Project directory.")))))))))
 
 (defun tools-list ()
   (let ((available (concatenate 'vector
@@ -600,38 +615,135 @@
                            (getf result :source))
                    result))))
 
+(defun %package-boolean (arguments key default)
+  (let ((value (%json-get arguments key default)))
+    (unless (typep value 'boolean)
+      (error "~A must be a JSON boolean." key))
+    value))
+
+(defun %compact-search-match (match)
+  ;; Project only the selected release. Never shorten identity fields.
+  (let* ((meta (%json-get (getf match :record) "meta"))
+         (summary (and (han.json:json-object-p meta) (%json-get meta "summary"))))
+    (list :name (getf match :name)
+          :version-id (or (getf match :version-id) :null)
+          :kind (or (getf match :kind) :null)
+          :command (or (getf match :command) :null)
+          :matched-fields (coerce (getf match :matched-fields) 'vector)
+          :summary (cond ((not (stringp summary)) :null)
+                         ((> (length summary) 160)
+                          (concatenate 'string (subseq summary 0 159) "…"))
+                         (t summary)))))
+
+(defun %compact-search-page (result offset)
+  (let* ((rows (map 'vector #'%compact-search-match (getf result :matches)))
+         (end (+ offset (length rows)))
+         (total (getf result :total)))
+    (%json-object
+     (cons "query" (getf result :query))
+     (cons "scope" (%keyword-json-string (getf result :scope)))
+     (cons "total" total)
+     (cons "limit" (getf result :limit))
+     (cons "offset" offset)
+     (cons "nextOffset" (if (< end total) end :null))
+     (cons "matches" (%mcp-json-value rows)))))
+
 (defun %call-search-apps (arguments)
-  (let ((result (taf.core:hub-search :query (%json-string arguments "query")
+  (let* ((compact (%package-boolean arguments "compact" nil))
+         (offset (%json-get arguments "offset" 0))
+         (limit (if compact (%json-get arguments "limit" 5)
+                    (%json-int arguments "limit" 20))))
+    (unless (typep offset '(integer 0 *))
+      (error "offset must be a non-negative integer."))
+    (when (and compact (not (typep limit '(integer 1 *))))
+      (error "Compact search limit must be a positive integer."))
+    (let* ((result (taf.core:hub-search :query (%json-string arguments "query")
+                                       :scope (%mcp-scope arguments)
+                                       :user-home (%json-string arguments "userHome")
+                                       :system-home (%json-string arguments "systemHome")
+                                       :limit limit :offset offset :verbose nil))
+           (total (getf result :total)))
+      (if compact
+          (let ((page (%compact-search-page result offset)))
+            (%tool-success (%compact-json page) page))
+          (%tool-success (format nil "Found ~A matching TAFFISH app(s)." total)
+                         result)))))
+
+(defun %compact-info-keywords (record)
+  ;; Return the entire list or leave membership unknown. A prefix cannot prove absence.
+  (let ((words (%json-get (%json-get record "meta") "keywords")))
+    (when (and (han.json:json-array-p words) (every #'stringp words)
+               (<= (%utf8-byte-length (%compact-json words)) 1024))
+      words)))
+
+(defun %call-get-app-info (arguments)
+  (let* ((compact (%package-boolean arguments "compact" nil))
+         (result (taf.core:hub-info :query (%json-string arguments "target")
+                                    :version-id (%json-string arguments "version")
+                                    :scope (%mcp-scope arguments)
+                                    :user-home (%json-string arguments "userHome")
+                                    :system-home (%json-string arguments "systemHome")
+                                    :verbose nil)))
+    (if compact
+        (let ((data (taf.core::%hub-info-output result t))
+              (words (%compact-info-keywords (getf result :record))))
+          (setf (gethash "scope" data) (%keyword-json-string (getf result :scope)))
+          (when words
+            (setf (gethash "meta" data) (%json-object (cons "keywords" words))))
+          (%tool-success (%compact-json data) data))
+        (%tool-success (format nil "Resolved TAFFISH target ~A." (getf result :query))
+                       result))))
+
+(defun %compact-list-item (item mode)
+  (append (list :name (getf item :name)
+                :command-name (or (getf item :command-name) :null)
+                :kind (or (getf item :kind) :null))
+          (if (eq mode :online)
+              (list :latest-version-id (or (getf item :latest-version-id) :null))
+              (list :version-id (getf item :version-id)
+                    :artifact-name (getf item :artifact-name)
+                    :launcher-exists-p (getf item :launcher-exists-p)))))
+
+(defun %list-apps-page (result offset limit compact)
+  ;; HUB-LIST already orders all rows before limiting them. Page that order.
+  (let* ((total (getf result :total))
+         (mode (getf result :mode))
+         (end (if limit (min total (+ offset limit)) total))
+         (items (subseq (getf result :items) (min offset total) end))
+         (rows (if compact
+                   (map 'vector (lambda (row) (%compact-list-item row mode)) items)
+                   (coerce items 'vector)))
+         (page (%mcp-json-value
+                (list :mode mode :scope (getf result :scope) :total total
+                      :offset offset :limit (or limit :null) :items rows))))
+    (unless compact
+      (setf (gethash "home" page) (getf result :home)
+            (gethash "index_file" page) (getf result :index-file)))
+    (setf (gethash "nextOffset" page) (if (< end total) end :null))
+    page))
+
+(defun %call-list-apps (arguments)
+  (let* ((compact (%package-boolean arguments "compact" nil))
+         (paged (or compact (nth-value 1 (gethash "offset" arguments))))
+         (offset (%json-get arguments "offset" 0))
+         (limit (if paged (%json-get arguments "limit" (and compact 5))
+                    (%json-int arguments "limit" nil))))
+    (unless (typep offset '(integer 0 *))
+      (error "offset must be a non-negative integer."))
+    (when (and paged (or compact (nth-value 1 (gethash "limit" arguments)))
+               (not (typep limit '(integer 1 *))))
+      (error "Page limit must be a positive integer."))
+    (let ((result (taf.core:hub-list :mode (or (%json-string arguments "mode") "local")
                                      :scope (%mcp-scope arguments)
                                      :user-home (%json-string arguments "userHome")
                                      :system-home (%json-string arguments "systemHome")
-                                     :limit (%json-int arguments "limit" 20)
+                                     :limit (unless paged limit)
                                      :verbose nil)))
-    (%tool-success (format nil "Found ~A matching TAFFISH app(s)."
-                           (getf result :total))
-                   result)))
-
-(defun %call-get-app-info (arguments)
-  (let ((result (taf.core:hub-info :query (%json-string arguments "target")
-                                   :version-id (%json-string arguments "version")
-                                   :scope (%mcp-scope arguments)
-                                   :user-home (%json-string arguments "userHome")
-                                   :system-home (%json-string arguments "systemHome")
-                                   :verbose nil)))
-    (%tool-success (format nil "Resolved TAFFISH target ~A."
-                           (getf result :query))
-                   result)))
-
-(defun %call-list-apps (arguments)
-  (let ((result (taf.core:hub-list :mode (or (%json-string arguments "mode") "local")
-                                   :scope (%mcp-scope arguments)
-                                   :user-home (%json-string arguments "userHome")
-                                   :system-home (%json-string arguments "systemHome")
-                                   :limit (%json-int arguments "limit" nil)
-                                   :verbose nil)))
-    (%tool-success (format nil "Listed ~A TAFFISH app(s)."
-                           (length (getf result :items)))
-                   result)))
+      (if paged
+          (let ((page (%list-apps-page result offset limit compact)))
+            (%tool-success (%compact-json page) page))
+          (%tool-success (format nil "Listed ~A TAFFISH app(s)." (length (getf result :items)))
+                         result)))))
 
 (defun %call-check-outdated (arguments)
   (let ((result (taf.core:hub-outdated
@@ -721,12 +833,6 @@
     (%tool-success (format nil "Read ~A TAFFISH history event(s)."
                            (or (getf result :count) 0))
                    result)))
-
-(defun %package-boolean (arguments key default)
-  (let ((value (%json-get arguments key default)))
-    (unless (typep value 'boolean)
-      (error "~A must be a JSON boolean." key))
-    value))
 
 (defun %package-dry-run-p (arguments install-p preview-p)
   (if preview-p
@@ -928,8 +1034,9 @@
           ((string= name "taffish_build_project") (%call-build-project args))
           (t (%tool-error (format nil "Unknown TAFFISH MCP tool: ~A" name))))
       (error (c)
-        (if (member name '("taffish_compile_source" "taffish_compile_file"
-                           "taffish_summarize_source" "taffish_summarize_file")
-                    :test #'equal)
+        (if (or (typep c 'taffish.core:taffish-error)
+                (member name '("taffish_compile_source" "taffish_compile_file"
+                               "taffish_summarize_source" "taffish_summarize_file")
+                        :test #'equal))
             (%compiler-business-error c)
             (%business-error-result c))))))

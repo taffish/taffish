@@ -5,7 +5,7 @@
 ;;;; ============================================================
 
 (defparameter *taffish-mcp-version*
-  "taffish-mcp 0.13.0")
+  "taffish-mcp 0.13.1")
 
 (defparameter *mcp-default-protocol-version* "2025-11-25")
 (defparameter *mcp-legacy-protocol-versions*
@@ -14,7 +14,7 @@
 
 (defun help (&optional (stream *standard-output*))
   (let ((text
-          "taffish-mcp 0.13.0
+          "taffish-mcp 0.13.1
 
 Purpose:
   MCP stdio server for TAFFISH. It exposes conservative TAFFISH tools,

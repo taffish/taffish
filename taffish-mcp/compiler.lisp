@@ -169,56 +169,63 @@
           (cons :cmd command-name)
           (cons :container (nreverse container-config)))))
 
-(defun %compiler-condition-plist (condition)
-  (if (typep condition 'taffish.core:taffish-error)
-      (list :message (taffish.core:taffish-error-message condition)
-            :line (taffish.core:taffish-error-line condition)
-            :column (taffish.core:taffish-error-column condition)
-            :source-string (taffish.core:taffish-error-source-string condition))
-      (list :message (format nil "~A" condition))))
+;; Use the native repair key, not a substring of a user-controlled message.
+;; Render the shared syntax hints in built-in English, regardless of CLI locale.
+(defun %compiler-hint (condition)
+  (when (typep condition 'taffish.core:taffish-error)
+    (let* ((hint (taffish.core::taffish-error-hint condition))
+           (key (first hint))
+           (line (taffish.core:taffish-error-source-string condition)))
+      (cond
+        ((equal key "position")
+         "Pass sample values in args, one string per position, without a command name. Keep the positional placeholders in the source.")
+        ((member key '("option" "block") :test #'equal)
+         (format nil "In args, pass ~A followed by ~A."
+                 (getf (rest hint) :entry)
+                 (if (equal key "block") "the block tokens as separate strings" "its value as a separate string")))
+        ((equal key "arg-close")
+         "Close the substitution with :: on the same line, for example ::$1:: or ::name::.")
+        ((and (equal key "empty-tag") (stringp line) (search "</" line))
+         "Remove the closing tag. A TAF block ends at the next block or end of source.")
+        ((equal key "tag")
+         "Use RUN then <shell> or <taffish> on its own line before the command. See topic=flow, section=Quick start.")
+        ((member key '("call-close" "call" "spec" "entry" "empty-tag" "duplicate-run"
+                       "duplicate-args" "args-first" "args-head") :test #'equal)
+         (taffish.i18n:with-language ("en")
+           (taffish.i18n:message (concatenate 'string "taffish.cli.hint." key))))))))
 
-;; Only offer a repair for a recognized native diagnostic. The native message
-;; remains authoritative, including when a future compiler changes its wording.
-(defun %compiler-hint (problem)
-  (let ((message (getf problem :message))
-        (line (getf problem :source-string)))
-    (cond ((%compiler-string-prefix-p "Required positional argument $" message)
-           "Pass sample values in args, one string per position, without a command name. Keep the positional placeholders in the source.")
-          ((equal message "Unclosed arg token.")
-           "Close the substitution with :: on the same line, for example ::$1:: or ::name::.")
-          ((equal message "'[[taf: ...]]' Missing right match ']]'")
-           "Close the call with ]] before any outer pipe or redirect.")
-          ((and (stringp line) (search "</" line)
-                (%compiler-string-prefix-p "There is no content under your SUB-TAG" message))
-           "Remove the closing tag. A TAF block ends at the next block or end of source.")
-          ((or (equal message "Code appears before any SUB-TAG.")
-               (%compiler-string-prefix-p "No emitter matched tag:" message))
-           "Use RUN then <shell> or <taffish> on its own line before the command. See topic=flow, section=Quick start."))))
+(defun %compiler-condition-plist (condition &optional kind)
+  ;; Only the existing validation and main-file views include source excerpts.
+  (let* ((native (typep condition 'taffish.core:taffish-error))
+         (line (and native (taffish.core:taffish-error-line condition)))
+         (column (and native (taffish.core:taffish-error-column condition)))
+         (hint (%compiler-hint condition)))
+    (append (when kind (list :kind kind))
+            (list :message (%mcp-error-message condition))
+            (when hint (list :hint hint))
+            (if (and native (not kind))
+                (list :line line :column column
+                      :source-string (taffish.core:taffish-error-source-string condition))
+                (append (when line (list :line line)) (when column (list :column column)))))))
+
+(defun %compiler-error-text (problem)
+  ;; Keep long diagnostics in structuredContent. Put the location first for
+  ;; clients that can see only the beginning of the text.
+  (flet ((short (s) (if (> (length s) 320) (concatenate 'string (subseq s 0 320) "...") s)))
+    (format nil "~@[line ~D~]~@[, column ~D~]~:[~;: ~]~A~@[ ~A~]"
+            (getf problem :line) (getf problem :column) (getf problem :line)
+            (short (getf problem :message)) (short (getf problem :hint)))))
 
 (defun %compiler-business-error (condition)
-  (let* ((problem (%compiler-condition-plist condition))
-         (hint (%compiler-hint problem)))
-    (if hint
-        (%tool-error
-         (format nil "~A ~A" (%mcp-error-message condition) hint)
-         (list :ok nil
-               :error (append (%mcp-error-object condition "business-error")
-                              (list :hint hint)
-                              (when (getf problem :line) (list :line (getf problem :line)))
-                              (when (getf problem :column) (list :column (getf problem :column))))))
-        (%business-error-result condition))))
+  (let ((problem (%compiler-condition-plist
+                  condition (%mcp-error-kind (%mcp-error-message condition) "business-error"))))
+    (%tool-error (%compiler-error-text problem) (list :ok nil :error problem))))
 
 (defun %compiler-failure (condition &rest details)
-  ;; Preserve the full structured error. Keep the text-only diagnostic short.
-  (let* ((problem (%compiler-condition-plist condition))
-         (message (getf problem :message))
-         (hint (%compiler-hint problem))
-         (limit 320))
+  (let ((problem (%compiler-condition-plist condition)))
     (%tool-success
-     (format nil "TAF compilation failed. No shell generated. ~A~A~@[ ~A~]"
-             (subseq message 0 (min limit (length message)))
-             (if (> (length message) limit) "..." "") hint)
-     (list* :ok nil :error (if hint (list* :hint hint problem) problem) details))))
+     (format nil "TAF compilation failed. No shell generated. ~A" (%compiler-error-text problem))
+     (list* :ok nil :error problem details))))
 
 (defun %line-kind-keyword (kind)
   (cond
@@ -398,17 +405,45 @@
       (error (c)
         (%compiler-failure c)))))
 
+(defun %shell-page (shell arguments)
+  ;; Recompile the same inputs on each read. Never expose a slice as 'shell'.
+  (let* ((offset (%json-get arguments "offset" 0))
+         (limit (%json-get arguments "limit" 2048))
+         (pin (%json-get arguments "shellSha256" :absent))
+         (total (length shell)))
+    (unless (and (typep offset '(integer 0 *)) (< offset total)
+                 (typep limit '(integer 1 8192)))
+      (error "Expected a character offset within the preview and limit 1..8192."))
+    (let ((digest (han.digest:sha256-string shell))
+          (end (min total (+ offset limit))))
+      (unless (or (and (zerop offset) (eq pin :absent)) (equal pin digest))
+        (error "Repeat the shellSha256 of the same preview, or restart without offset or shellSha256."))
+      (%json-object (cons "ok" t) (cons "offset" offset) (cons "total" total)
+                    (cons "nextOffset" (if (< end total) end :null))
+                    (cons "bytes" (%utf8-byte-length shell))
+                    (cons "shellSha256" digest) (cons "shellPart" (subseq shell offset end))))))
+
+(defun %compile-preview (shell source program arguments &optional file)
+  (let ((path (when file (han.path:->namestring file))))
+    (if (some (lambda (key) (nth-value 1 (gethash key arguments)))
+              '("offset" "limit" "shellSha256"))
+        (let ((page (%shell-page shell arguments)))
+          (when path (setf (gethash "path" page) path))
+          (%tool-success (%compact-json page) page))
+        (%tool-success
+         (format nil "TAF ~A compiled. See structuredContent.shell for the preview. Nothing ran.~A"
+                 (if file "file" "source")
+                 (if (> (length shell) 3000) " For short pages repeat with limit=2048." ""))
+         (append (list :ok t) (when path (list :path path))
+                 (list :shell shell :bytes (%utf8-byte-length shell)
+                       :summary (%taffish-source-summary source program)))))))
+
 (defun %call-taffish-compile-source (arguments)
   (let ((source (%ensure-taf-source-size
                  (%required-json-string arguments "source"))))
     (multiple-value-bind (shell program)
         (%compile-taffish-source source arguments)
-      (%tool-success
-       "TAF source compiled. See structuredContent.shell for the preview. Nothing ran."
-       (list :ok t
-             :shell shell
-             :bytes (%utf8-byte-length shell)
-             :summary (%taffish-source-summary source program))))))
+      (%compile-preview shell source program arguments))))
 
 (defun %call-taffish-summarize-source (arguments)
   (let* ((source (%ensure-taf-source-size
@@ -436,13 +471,7 @@
       (%read-taf-source-file (%required-json-string arguments "path"))
     (multiple-value-bind (shell program)
         (%compile-taffish-source source arguments file)
-      (%tool-success
-       "TAF file compiled. See structuredContent.shell for the preview. Nothing ran."
-       (list :ok t
-             :path (han.path:->namestring file)
-             :shell shell
-             :bytes (%utf8-byte-length shell)
-             :summary (%taffish-source-summary source program))))))
+      (%compile-preview shell source program arguments file))))
 
 (defun %call-taffish-summarize-file (arguments)
   (multiple-value-bind (source file)

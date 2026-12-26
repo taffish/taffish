@@ -105,9 +105,9 @@
 (deftest test-taf-cli-version-string-basic ()
   (check-equal (stringp taf.cli:*taf-version*) t)
   (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "taf") t)
-  (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "0.13.0") t)
+  (check-equal (%taf-cli-string-contains-p taf.cli:*taf-version* "0.13.1") t)
   (check-equal taf.cli:*taf-version*
-               "taf         0.13.0"))
+               "taf         0.13.1"))
 
 (deftest test-taf-cli-help-string-basic ()
   (let ((help-string (taf.cli::%get-taf-help-string)))
@@ -676,6 +676,8 @@
   (let ((help-string (taf.cli::%get-taf-search-help-string)))
     (check-equal (%taf-cli-string-contains-p help-string "taf search [-h | --help]") t)
     (check-equal (%taf-cli-string-contains-p help-string "<KEYWORD...>") t)
+    (check-equal (%taf-cli-string-contains-p help-string "--compact") t)
+    (check-equal (%taf-cli-string-contains-p help-string "taf info") t)
     (check-equal (%taf-cli-string-contains-p help-string "-u, --user") t)
     (check-equal (%taf-cli-string-contains-p help-string "-s, --system") t)
     (check-equal (%taf-cli-string-contains-p help-string "-j, --json") t)
@@ -687,13 +689,23 @@
     (check-equal (%taf-cli-string-contains-p help-string "taf update") t)))
 
 (deftest test-taf-cli-parse-taf-search-args-default ()
-  (multiple-value-bind (mode scope query limit json-p)
+  (multiple-value-bind (mode scope query limit json-p compact-p)
       (taf.cli::%parse-taf-search-args '("bwa"))
     (check-equal mode :search)
     (check-equal scope :user)
     (check-equal query "bwa")
     (check-equal limit 20)
+    (check-equal compact-p nil)
     (check-equal json-p nil)))
+
+(deftest test-taf-cli-parse-taf-search-args-compact ()
+  (check-equal '(:search :user "tree plot" 20 nil t)
+               (multiple-value-list
+                (taf.cli::%parse-taf-search-args '("tree" "--compact" "plot"))))
+  (check-equal '(:search :system "taf-demo-vv1-r1" 2 t t)
+               (multiple-value-list
+                (taf.cli::%parse-taf-search-args
+                 '("--compact" "-s" "-l" "2" "taf-demo-vv1-r1" "--json")))))
 
 (deftest test-taf-cli-parse-taf-search-args-system-json-limit-terms ()
   (multiple-value-bind (mode scope query limit json-p)
@@ -739,6 +751,8 @@
 (deftest test-taf-cli-info-help-string-basic ()
   (let ((help-string (taf.cli::%get-taf-info-help-string)))
     (check-equal (%taf-cli-string-contains-p help-string "taf info [-h | --help]") t)
+    (check-equal (%taf-cli-string-contains-p help-string "--compact") t)
+    (check-equal (%taf-cli-string-contains-p help-string "vv0.1.0-r1") t)
     (check-equal (%taf-cli-string-contains-p help-string "<APP-NAME|TAF-COMMAND>") t)
     (check-equal (%taf-cli-string-contains-p help-string "VERSION-ID") t)
     (check-equal (%taf-cli-string-contains-p help-string "-u, --user") t)
@@ -749,13 +763,23 @@
     (check-equal (%taf-cli-string-contains-p help-string "taf update") t)))
 
 (deftest test-taf-cli-parse-taf-info-args-default ()
-  (multiple-value-bind (mode scope query version-id json-p)
+  (multiple-value-bind (mode scope query version-id json-p targets compact-p)
       (taf.cli::%parse-taf-info-args '("my-new-test"))
     (check-equal mode :info)
     (check-equal scope :user)
     (check-equal query "my-new-test")
     (check-equal version-id nil)
+    (check-equal (length targets) 1)
+    (check-equal compact-p nil)
     (check-equal json-p nil)))
+
+(deftest test-taf-cli-parse-taf-info-args-compact ()
+  (dolist (args '(("demo" "vv1-r1") ("--json" "demo" "taf-other-v1-r2")))
+    (let ((original (multiple-value-list (taf.cli::%parse-taf-info-args args)))
+          (compact (multiple-value-list
+                    (taf.cli::%parse-taf-info-args (append args '("--compact"))))))
+      (check-equal (subseq original 0 6) (subseq compact 0 6))
+      (check-equal (seventh compact) t))))
 
 (deftest test-taf-cli-parse-taf-info-args-system-json-version ()
   (multiple-value-bind (mode scope query version-id json-p targets)

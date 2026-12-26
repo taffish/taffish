@@ -2,11 +2,11 @@
 
 [English](../en/help-v1-examples.md) · [项目规范](taffish-project-spec.md#app-参数描述) · [参数转发](argument-passing.md)
 
-TAFFISH 0.13.0 的 `taf new` 会创建 `docs/interface.cwl`。先核实该包装版本实际提供的命令、输入和结果，再把模板改为英文的 `help-v1` 描述。以下虚构项目只演示写法，仓库地址用于匹配身份。无需下载、安装或运行示例 App。
+从 TAFFISH 0.13.0 起，`taf new` 会创建 `docs/interface.cwl`。先核实该包装版本实际提供的命令、输入和结果，再把模板改为英文的 `help-v1` 描述。以下虚构项目只演示写法，仓库地址用于匹配身份。无需下载、安装或运行示例 App。
 
 ## 准备练习目录
 
-在 TAFFISH 源码仓库根目录用同一个 shell 依次操作。先确认 `taf` 和 `taffish` 都是 0.13.0。命令只在新建的临时目录中写入练习项目。
+在 TAFFISH 源码仓库根目录用同一个 shell 依次操作。先确认 `taf` 和 `taffish` 都是 0.13.1。命令只在新建的临时目录中写入练习项目。
 
 ```sh
 repo=$PWD

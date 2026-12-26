@@ -57,7 +57,7 @@ This means:
 
 ## Role Of han.host
 
-`han.host` isolates Common Lisp implementation differences. The vendored library has backends for SBCL, LispWorks, Unicode ECL on macOS/Linux, and 64-bit Clozure CL on macOS/Linux. TAFFISH 0.13.0 uses SBCL built without core compression for the macOS arm64 release and LispWorks for Linux x86_64. CCL and ECL remain available for development and compatibility testing. The component selection is defined in [han.asd](../../../../vendor/han/han.asd).
+`han.host` isolates Common Lisp implementation differences. The vendored library has backends for SBCL, LispWorks, Unicode ECL on macOS/Linux, and 64-bit Clozure CL on macOS/Linux. TAFFISH 0.13.1 uses SBCL built without core compression for the macOS arm64 release and LispWorks for Linux x86_64. CCL and ECL remain available for development and compatibility testing. The component selection is defined in [han.asd](../../../../vendor/han/han.asd).
 
 If an upper module needs to branch on Lisp implementation, first consider whether that branch should move down into `han.host`.
 

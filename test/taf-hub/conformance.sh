@@ -321,7 +321,7 @@ run_taf_hub_conformance() {
     run_case "taf-hub/diagnostics-$diagnostic_case" \
       python3 "$TAFFISH_TEST_REPO_ROOT/test/taf-hub/diagnostics.py" "$diagnostic_case"
   done
-  for version_case in mixed prefixed authoritative protections failure-scope mcp kind-tools kind-flows \
+  for version_case in search-metadata mixed prefixed authoritative protections failure-scope mcp kind-tools kind-flows \
       selector selector-literals install-preflight uninstall-preflight dependency-preflight case-fold \
       dependency-identity command-ownership package-identity; do
     run_case "taf-hub/version-order-$version_case" \

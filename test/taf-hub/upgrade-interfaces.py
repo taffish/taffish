@@ -39,6 +39,16 @@ class Pair(install.Installation):
         self.git_command("tag", "v" + LATEST, cwd=self.new_repo)
         self.new_commit = self.git_command("rev-parse", "HEAD", cwd=self.new_repo).stdout.strip()
         assert self.new_commit != self.commit
+        self.old_fixture = catalog.CWL
+        if case == "queries":
+            # Rechecking this installed example needs the decimal token for emitted.
+            doc = json.loads(catalog.CWL.read_bytes())
+            doc["inputs"][0].update(type="double", default=1.0)
+            form = doc["taffish:form"]
+            form["scenarios"][0]["examples"][0]["values"][0]["value"] = 0.0
+            form["rules"][0]["when"] = {"op": "emitted", "ref": {"input": "sample_count"}}
+            self.old_fixture = self.root / "decimal.cwl"
+            self.old_fixture.write_bytes(catalog.encode(doc))
         self.publish(1, 1, 1)
         self.install(APP, OLD)
         if case == "queries":
@@ -54,7 +64,7 @@ class Pair(install.Installation):
         forbid_build(self)
 
     def publish(self, generation, old_revision, latest_revision):
-        self.index, assets = self.release(old_revision, number=generation)
+        self.index, assets = self.release(old_revision, number=generation, fixture=self.old_fixture)
         doc = json.loads(catalog.CWL.read_bytes())
         doc["taffish:revision"] = latest_revision
         doc["taffish:app"]["version"] = LATEST
@@ -287,6 +297,7 @@ def scope():
 def queries():
     f = Pair("queries")
     info, digest = active(f, OLD, 1)
+    upgrade(f, EXACT, {OLD: "current"})
     f.publish(2, 2, 1)
     old = f.record(APP, OLD)["interface"]
     recommended = old["members"]["interface.cwl"]["sha256"]

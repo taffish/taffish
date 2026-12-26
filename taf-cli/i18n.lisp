@@ -144,7 +144,9 @@ Hub 命令：
 生成的命令：
   target/<command-name>-v<version>-r<release>
 
-生成的命令使用冻结快照，而不是实时 src 文件。")
+生成的命令使用冻结快照，而不是实时 src 文件。
+构建 Flow 命令会同步 taffish.toml 的 [dependencies]，命中缓存时也会同步。
+要固定子命令版本，在源码里写完整名称，例如 [[taf: taf-demo-v1.0-r1 ]]。")
    (cons "run"
          "用法：
   taf run [-h | --help]
@@ -252,14 +254,16 @@ Hub 命令：
    (cons "search"
          "用法：
   taf search [-h | --help]
-  taf search [-u | --user | -s | --system] [-j | --json]
+  taf search [-u | --user | -s | --system] [-j | --json] [--compact]
              [-l | --limit <N>] <KEYWORD...>
 
 从本地 index 搜索 TAFFISH app。
 
 细节：
   - 读取选定 scope 的 index/current.json
-  - 匹配 package 名、命令名、kind、version、repository 和 image
+  - 匹配包名、命令名、类型、版本、仓库、镜像，以及索引中的关键词、分类、领域、摘要和描述
+  - 搜索推荐版本，也可用其完整命令名（如 taf-my-tool-v0.1.0-r1）。历史版本请用 `taf info` 查询
+  - 查找源码链接时请使用网址或路径
   - 多个关键词按 AND 处理
   - 默认显示 20 个结果
   - 本地 index 缺失时请先运行 `taf update`
@@ -268,14 +272,15 @@ Hub 命令：
   -u, --user                读取用户级 index [默认]
   -s, --system              读取系统级 index
   -j, --json                以 JSON 输出搜索结果
+      --compact             精简显示匹配项和摘要，可与 --json 合用
   -l, --limit <N>           限制结果数量，默认 20
   -h, --help                显示此帮助")
    (cons "info"
          "用法：
   taf info [-h | --help]
-  taf info [-u | --user | -s | --system] [-j | --json]
+  taf info [-u | --user | -s | --system] [-j | --json] [--compact]
            <APP-NAME|TAF-COMMAND>...
-  taf info [-u | --user | -s | --system] [-j | --json]
+  taf info [-u | --user | -s | --system] [-j | --json] [--compact]
            <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
 
 显示本地 index 中的 TAFFISH app 信息。
@@ -290,7 +295,7 @@ Hub 命令：
   - 省略版本时使用命令默认版本或 package 的 latest
   - 上游 VERSION 按原文匹配，选取索引中 release 数值最大的包装，包括预发布版
   - 如需固定包装，请指定完整的 VERSION-ID
-  - VERSION-ID 可带或不带前导 v，例如 0.1.0-r1
+  - VERSION-ID 可加前缀 v。若 ID 本身以小写 v 开头，如 v0.1.0-r1，请输入 vv0.1.0-r1
   - 批量指定精确版本时，优先使用精确版本命令名
   - --json 对单个目标输出 object，对多个目标输出 array
   - 本地 index 缺失时请先运行 `taf update`
@@ -299,6 +304,7 @@ Hub 命令：
   -u, --user                读取用户级 index [默认]
   -s, --system              读取系统级 index
   -j, --json                以 JSON 输出解析后的版本记录
+      --compact             精简显示摘要和可选版本，可与 --json 合用
   -h, --help                显示此帮助")
    (cons "install"
          "用法：

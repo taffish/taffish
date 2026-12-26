@@ -9,7 +9,7 @@
 ;;;; ------------------------------------------------------------
 
 (defparameter *taf-version*
-  "taf         0.13.0")
+  "taf         0.13.1")
 
 (defun run-taf-version ()
   (format t "~A~%" *taf-version*))
@@ -299,7 +299,9 @@ Options:
 Generated command:
   target/<command-name>-v<version>-r<release>
 
-The generated command uses that frozen snapshot instead of live src files.")
+The generated command uses that frozen snapshot instead of live src files.
+Building a Flow wrapper syncs [dependencies] in taffish.toml, even on a cache hit.
+To pin a child, call its full name in the source, e.g. [[taf: taf-demo-v1.0-r1 ]].")
 
 (defun %parse-taf-build-args (raw-args)
   (let ((command-p t)
@@ -713,14 +715,18 @@ Options:
 (defun %get-taf-search-help-string-english ()
   "Usage:
   taf search [-h | --help]
-  taf search [-u | --user | -s | --system] [-j | --json]
+  taf search [-u | --user | -s | --system] [-j | --json] [--compact]
              [-l | --limit <N>] <KEYWORD...>
 
 Search TAFFISH apps from the local index.
 
 Details:
   - reads index/current.json for the selected scope
-  - matches package names, command names, kind, version, repository and image
+  - matches package and command names, kind, version, repository, image
+    and indexed keywords, categories, domain, summary and description
+  - searches the recommended release, including its full command name
+    (e.g. taf-my-tool-v0.1.0-r1). Use `taf info` for older releases
+  - use a URL or path for a source link
   - treats multiple keywords as AND terms
   - defaults to showing 20 results
   - run `taf update` first if the local index is missing
@@ -729,6 +735,7 @@ Options:
   -u, --user                Read user index [default]
   -s, --system              Read system index
   -j, --json                Print search results as JSON
+      --compact             Show short matches with summaries, also with --json
   -l, --limit <N>           Limit result count, default 20
   -h, --help                Show this help")
 
@@ -746,6 +753,7 @@ Options:
 (defun %parse-taf-search-args (raw-args)
   (let ((scope :user)
         (json-p nil)
+        (compact-p nil)
         (limit taf.core::*hub-search-default-limit*)
         (positionals nil)
         (user-seen-p nil)
@@ -773,11 +781,12 @@ Options:
                           scope
                           (format nil "~{~A~^ ~}" (nreverse positionals))
                           limit
-                          json-p))
+                          json-p
+                          compact-p))
                  ((and (null (cdr args))
                        (member (car args) '("-h" "--help") :test #'string-equal)
                        (null positionals))
-                  (values :help nil nil nil nil))
+                  (values :help nil nil nil nil nil))
                  ((%taf-option-p (car args) "-u" "--user")
                   (setf scope :user
                         user-seen-p t)
@@ -788,6 +797,9 @@ Options:
                   (parse (cdr args)))
                  ((%taf-option-p (car args) "-j" "--json")
                   (setf json-p t)
+                  (parse (cdr args)))
+                 ((%taf-option-p (car args) "--compact")
+                  (setf compact-p t)
                   (parse (cdr args)))
                  ((%taf-option-p (car args) "-l" "--limit")
                   (setf limit
@@ -810,7 +822,7 @@ Options:
       (parse raw-args))))
 
 (defun run-taf-search (raw-args)
-  (multiple-value-bind (mode scope query limit json-p)
+  (multiple-value-bind (mode scope query limit json-p compact-p)
       (%parse-taf-search-args raw-args)
     (case mode
       (:help
@@ -819,6 +831,7 @@ Options:
        (taf.core:hub-search :scope scope
                             :query query
                             :limit limit
+                            :compact-p compact-p
                             :json-p json-p))
       (t
        (%taf-cli-error "unknown-mode"
@@ -861,9 +874,9 @@ Options:
 (defun %get-taf-info-help-string-english ()
   "Usage:
   taf info [-h | --help]
-  taf info [-u | --user | -s | --system] [-j | --json]
+  taf info [-u | --user | -s | --system] [-j | --json] [--compact]
            <APP-NAME|TAF-COMMAND>...
-  taf info [-u | --user | -s | --system] [-j | --json]
+  taf info [-u | --user | -s | --system] [-j | --json] [--compact]
            <APP-NAME|TAF-COMMAND> <VERSION|VERSION-ID>
 
 Show TAFFISH app information from the local index.
@@ -878,7 +891,8 @@ Details:
   - uses the command default or package latest when no version is given
   - matches an upstream VERSION literally and selects its highest indexed
     release by number, including prereleases. Use VERSION-ID to pin a release
-  - accepts VERSION-ID with or without leading v, for example 0.1.0-r1
+  - an optional v marks a VERSION-ID. For an ID starting with lowercase v
+    (e.g. v0.1.0-r1), use vv0.1.0-r1
   - for batch exact versions, prefer exact versioned command names
   - --json prints one object for one target and an array for multiple targets
   - run `taf update` first if the local index is missing
@@ -887,11 +901,13 @@ Options:
   -u, --user                Read user index [default]
   -s, --system              Read system index
   -j, --json                Print resolved version record as JSON
+      --compact             Show a summary and version choices, also with --json
   -h, --help                Show this help")
 
 (defun %parse-taf-info-args (raw-args)
   (let ((scope :user)
         (json-p nil)
+        (compact-p nil)
         (positionals nil)
         (user-seen-p nil)
         (system-seen-p nil))
@@ -916,11 +932,12 @@ Options:
                             (getf first-target :query)
                             (getf first-target :version-id)
                             json-p
-                            targets)))
+                            targets
+                            compact-p)))
                  ((and (null (cdr args))
                        (member (car args) '("-h" "--help") :test #'string-equal)
                        (null positionals))
-                  (values :help nil nil nil nil nil))
+                  (values :help nil nil nil nil nil nil))
                  ((%taf-option-p (car args) "-u" "--user")
                   (setf scope :user
                         user-seen-p t)
@@ -931,6 +948,9 @@ Options:
                   (parse (cdr args)))
                  ((%taf-option-p (car args) "-j" "--json")
                   (setf json-p t)
+                  (parse (cdr args)))
+                 ((%taf-option-p (car args) "--compact")
+                  (setf compact-p t)
                   (parse (cdr args)))
                  ((and (member (car args) '("-h" "--help") :test #'string-equal)
                        positionals)
@@ -947,7 +967,7 @@ Options:
       (parse raw-args))))
 
 (defun run-taf-info (raw-args)
-  (multiple-value-bind (mode scope query version-id json-p targets)
+  (multiple-value-bind (mode scope query version-id json-p targets compact-p)
       (%parse-taf-info-args raw-args)
     (case mode
       (:help
@@ -958,10 +978,12 @@ Options:
            (taf.core:hub-info-many :scope scope
                                    :targets targets
                                    :positionals-p t
+                                   :compact-p compact-p
                                    :json-p json-p)
            (taf.core:hub-info :scope scope
                               :query query
                               :version-id version-id
+                              :compact-p compact-p
                               :json-p json-p)))
       (t
        (%taf-cli-error "unknown-mode"

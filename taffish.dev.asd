@@ -2,7 +2,7 @@
   :description "TAFFISH project (core + cli)"
   :author "Kaiyuan Han"
   :license "Apache-2.0"
-  :version "0.13.0"
+  :version "0.13.1"
   :depends-on ((:version "han" "0.5.1"))
   :serial t
   :components

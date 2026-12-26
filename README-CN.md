@@ -31,168 +31,82 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 2. **找到并安装指定版本。** 你可以浏览 Hub，也可以用 `taf` 搜索索引。`taf install` 安装所选 app 的源码和 shell 启动脚本。带版本的命令对应一个确定的发行版。像 `taf-fastqc` 这样的简短别名则指向同一安装范围内已装的最新版本。[在 Hub 查看示例所用的 FastQC 0.12.1-r1](https://taffish.github.io/?lang=zh&pkg=fastqc&ver=0.12.1-r1)
 3. **在 shell 中运行。** 对于容器化 app，启动脚本会调用 Docker、Podman 或 Apptainer。首次运行时，后端会按需获取缺少的镜像，之后复用缓存。同一条命令也可以放进更大的脚本或工作流。
 
-**想让 AI 助手帮忙？** [Reproducible Bioinformatics Skill](skills/reproducible-bioinformatics/SKILL.md) 可以帮你选择工具、比对结果，整理供他人复现分析的记录。例如，可以把上面的命令交给助手，问它“这条命令指定了哪个 FastQC 版本？封装修订号是多少？要复现报告还缺什么信息？”兼容的助手加载 Skill 后，就能根据你提供的材料或 Hub 公开资料回答，无需在本机安装 TAFFISH 或注册 MCP。
+**想让 AI 助手帮忙？** 助手加载 [Reproducible Bioinformatics Skill](skills/reproducible-bioinformatics/SKILL.md) 后，可以根据你提供的材料或 Hub 公开资料回答，无需在本机安装 TAFFISH 或注册 MCP。你可以问“这条命令指定了哪个 FastQC 版本？封装修订号是多少？要复现报告还缺什么信息？”需要[用 MCP 或 CLI 预览 Flow](docs/dev/zh-CN/taffish-mcp/usage.md#只读检查-flow) 时，可以说“把这条命令写成 TAF 草稿，用含空格的输入路径检查。给我看源码，先不运行。”
 
 使用 `taffish-mcp` 可离线查询已安装 App 的参数、检查 TAF 脚本和 Flow 并预览调用。只需检查时可[以只读模式连接](docs/dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)。日常使用时，可在支持多服务的客户端中[配对管理和运行连接](docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。默认的 `classic` 模式允许管理写入，关闭执行功能。在配置好的 `execute` 连接上，先检查运行条件，核对输入、输出、镜像和资源限额。每份符合条件的计划须经你独立批准后才能启动。[系统架构](docs/architecture/README.zh-CN.md)
 
 ## 快速安装
 
-按网络条件选择 [GitHub](#github)、[Gitee](#gitee) 或[本地离线安装](#本地或离线安装)。0.13.0 平台包中的 `taf`、`taffish` 和 `taffish-mcp` 均内置 Han Lisp 0.5.1。安装和验证这三个命令无需另装编译器、Lisp 或容器后端。[0.13.0 发布说明（英文）](docs/releases/v0.13.0.md)
+0.13.1 提供 `taf`、`taffish` 和 `taffish-mcp`，内置 Han Lisp 0.5.1。安装和验证命令无需另装 Lisp、编译器或容器后端。[发布说明（英文）](docs/releases/v0.13.1.md)
 
-| <a name="支持平台"></a><a name="系统需求"></a>平台 | 安装包 | 需额外准备 | 构建实现 |
-| --- | --- | --- | --- |
-| <a name="macos-依赖"></a>Apple Silicon Mac，macOS 15 及以上 | `taffish-0.13.0-darwin-arm64.tar.xz` | 无 | [SBCL](https://www.sbcl.org/) 2.4.9 |
-| <a name="linux-依赖"></a>Linux x86-64，glibc 2.17 及以上 | `taffish-0.13.0-linux-amd64.tar.gz` | `tar`、`gzip`，并满足[进程启动所需的内核条件](install/README-CN.md#linux-运行条件) | [LispWorks](https://www.lispworks.com/) |
+| <a name="支持平台"></a><a name="系统需求"></a>平台 | 需额外准备 | 构建实现 |
+| --- | --- | --- |
+| <a name="macos-依赖"></a>Apple Silicon Mac，macOS 15 及以上 | 无 | [SBCL](https://www.sbcl.org/) 2.4.9 |
+| <a name="linux-依赖"></a>Linux x86-64，glibc 2.17 及以上 | `tar`、`gzip`，并满足[进程启动所需的内核条件](install/README-CN.md#linux-运行条件) | [LispWorks](https://www.lispworks.com/) |
 
-<a name="macos-提示缺少-libzstd1dylib"></a><a name="项目状态"></a>
+**Linux 安装前请阅读 [LispWorks 运行时条款](licenses/LISPWORKS-RUNTIME.txt)。** 对于随附第 2 版条款的包，安装或使用即表示接受，无需输入 `yes`。如不同意，请勿安装或使用。[查看所选包的条款](install/README-CN.md#运行时许可)
 
-**在 macOS 上从 TAFFISH 0.11.0 升级时，请将 Homebrew 的 `zstd` 保留到升级完成。** 旧安装缺少收据时，安装器可能需要运行旧版命令的 `--version` 来确认其身份。
+<a name="标准安装"></a><a name="选择用户级或系统级-scope"></a><a name="安装路径"></a><a name="安装器选项"></a>
 
-<a name="标准安装"></a>
+在 Bash 或 Zsh 中**任选一行**。下载成功后，将安装 `main` 脚本指定的版本。[升级已有安装](install/README-CN.md#升级和移除)时沿用原范围和路径。全局安装需要管理员权限。
 
-**Linux 安装前请先阅读 [LispWorks 运行时条款](licenses/LISPWORKS-RUNTIME.txt)。** 对于随附第 2 版条款的包，安装或使用 TAFFISH 即表示接受条款。安装器会先提示，无需输入 `yes`。如不同意，请勿安装或使用。加 `--show-runtime-license` 可查看所选包的条款全文，不会安装。[旧包确认与自动化安装](install/README-CN.md#运行时许可)
-
-按需要选择个人或全局安装，执行其中一种即可。全局安装需要管理员权限，`sudo` 仍可能要求输入密码。
-
-**随包 Skill。** 按标准路径进行个人安装时，安装器会将 Skill 链接到 `~/.agents/skills/` 和 `~/.claude/skills/`，全局安装则使用共享目录。若客户端已打开，请[刷新 Skill 列表或重启客户端](docs/dev/zh-CN/taffish-mcp/usage.md#直接使用随包-skill)，核对实际加载的副本。获准使用 Shell 的助手可以通过 Skill 启动 `taffish-mcp`，无需注册 MCP。启动脚本从自身环境读取 `TAFFISH_MCP_MODE`，请分别核对每条连接的模式。
-
-用 `--dry-run` 预览路径。加 `--no-skill` 可跳过本次 Skill 部署，后续使用同一 TAFFISH 数据目录升级时也会跳过。加 `--skill-links none` 可安装或更新 Skill，本次不创建新链接，同时取消此前的 `--no-skill` 选择。两种选项都保留已有链接。[安装、恢复与移除说明](install/README-CN.md#agent-skill)
-
-请选择下方一整段命令执行。只有下载成功才会启动安装器，下载或安装失败都会返回非零状态。
+标准个人安装会在交互终端按需[设置 PATH](install/README-CN.md#path)，并默认[链接随包 Skill](install/README-CN.md#agent-skill)。在末尾的 `)` 前加 `--no-modify-path` 或 `--no-skill` 可分别跳过这两项，升级时会记住选择。加 `--dry-run` 可预览。
 
 ### GitHub
 
-**个人安装：**
+**个人安装（推荐）**
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sh "$installer" --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh && sh "$f" --user)
 ```
 
-**全局安装：**
+**全局安装**
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh &&
-    sudo sh "$installer" --system
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://raw.githubusercontent.com/taffish/taffish/main/install/install-taffish.sh && sudo sh "$f" --system)
 ```
 
 <a name="中国地区用户"></a>
 
 ### Gitee
 
-中国地区可使用 Gitee 下载同一平台包。首次安装时，该入口会为新配置选用国内索引。
+中国地区可使用此镜像。新配置默认使用国内索引，升级保留原配置。
 
-macOS 安装时会自动下载并合并压缩包分片；GitHub 和 Linux 下载仍使用完整压缩包。
-
-**个人安装：**
+**个人安装（推荐）**
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sh "$installer" --user
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh && sh "$f" --user)
 ```
 
-**全局安装：**
+**全局安装**
 
 ```sh
-(
-  installer=$(mktemp "${TMPDIR:-/tmp}/taffish-install.XXXXXXXX") || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL -o "$installer" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh &&
-    sudo sh "$installer" --system
-)
+(f=$(mktemp) && trap 'rm -f "$f"' EXIT && curl -fsSL -o "$f" https://gitee.com/taffish-org/taffish/raw/main/install/install-taffish.gitee.sh && sudo sh "$f" --system)
 ```
-
-<a name="选择用户级或系统级-scope"></a><a name="安装路径"></a><a name="安装器选项"></a>
-
-上面的命令使用 `main` 分支安装脚本中的默认版本。要固定安装器和平台包的版本，请从对应的发行标签下载安装脚本。[固定版本安装](install/README-CN.md#安装入口) · [共享服务器与安装路径](install/README-CN.md#默认路径和-scope)
-
-### 本地或离线安装
-
-在 **macOS** 上，通过浏览器下载的压缩包即使通过校验，系统仍可能在安装或升级时阻止程序启动。Mac 能联网时，建议按 [GitHub](#github) 或 [Gitee](#gitee) 的步骤在终端安装。离线安装请参阅[如何准备安装文件](install/README-CN.md#0120-起的本地安装)。
-
-如果已有带签名平台包的 0.13.0 仓库副本，在仓库根目录选择以下一种方式安装。
-
-**个人安装：**
-
-```sh
-sh install/install-taffish.sh --local --user
-```
-
-**全局安装：**
-
-```sh
-sudo sh install/install-taffish.sh --local --system
-```
-
-<a name="release-接口"></a>
-
-只给离线机器拷贝安装材料时，从同一版本取 **五个文件**，放进同一个目录。需要[安装脚本](install/install-taffish.sh)、本机平台的完整压缩包、`ARCHIVE-SHA256SUMS`、`ARCHIVE-SHA256SUMS.asc` 和 `TAFFISH-RELEASE-KEY.asc`。压缩包和后三个文件都在该版本仓库副本的 `target/packages-0.13.0/` 中。如果拿到的只有 macOS 下载分片，请先[合并成完整压缩包](install/README-CN.md#0120-起的本地安装)。进入复制好的目录后，选择以下一种方式安装。
-
-**个人安装：**
-
-```sh
-sh install-taffish.sh --local --user
-```
-
-**全局安装：**
-
-```sh
-sudo sh install-taffish.sh --local --system
-```
-
-`--local` 先在安装脚本旁找包，再查找相对于脚本的 `../target/packages-0.13.0/`，并跳过联网更新索引。如果压缩包已移动或改名，加 `--archive /实际路径/包文件`，三个验签文件留在包旁。要在离线环境运行容器化 app，还需提前准备好相应的 app、依赖和容器镜像。[离线安装选项](install/README-CN.md#0120-起的本地安装)
 
 ### 验证安装
 
-下面的 FastQC 示例会把 app 装到个人目录。按默认路径安装时，请根据核心命令的安装方式选择一行设置 `PATH`，并把它加入 shell 配置文件，方便新终端使用。
-
-**个人安装。** 同时加入核心命令和个人 app 的命令目录。
-
-```sh
-export PATH="$HOME/.local/bin:$HOME/.local/share/taffish/bin:$PATH"
-```
-
-**全局安装。** 将个人 app 和全局核心命令的目录都放在旧版个人安装目录之前。
-
-```sh
-export PATH="$HOME/.local/share/taffish/bin:/usr/local/bin:$PATH"
-```
-
-先检查 shell 实际选中的三个命令。按默认路径安装时，个人安装的三个命令都应位于 `$HOME/.local/bin`，全局安装的三个命令都应位于 `/usr/local/bin`。
-
-```sh
-command -v taf
-command -v taffish
-command -v taffish-mcp
-```
-
-如果路径与预期不符，或曾使用同一版本的不同构建，请先[对照安装收据核对程序文件](install/README-CN.md#核对命令路径和安装收据)。确认路径后，再检查三个命令是否都报告 `0.13.0`。离线也可以验证。
+打开新终端，或按安装器提示设置当前终端的 `PATH`。运行以下命令应显示 `0.13.1`。若找不到命令或版本不符，请[检查命令路径和安装收据](install/README-CN.md#核对命令路径和安装收据)。
 
 ```sh
 taf --version
-taffish --version
-taffish-mcp --version
 ```
 
-<a name="release-校验"></a>
+<a name="release-校验"></a><a name="macos-提示缺少-libzstd1dylib"></a><a name="项目状态"></a>
 
-官方安装器用包外的 `ARCHIVE-SHA256SUMS` 校验平台包，再用包内的 `SHA256SUMS` 逐个校验三个程序。如需强制验证两份清单上的 TAFFISH 发布签名，请确保本机有 `gpg` 和 `gpgv`，并在安装命令后加 `--verify gpg`。[核对平台包与发布公钥](install/README-CN.md#发布验签)
+[固定版本](install/README-CN.md#安装入口) · [全局与个人 App 的 PATH](install/README-CN.md#默认路径和-scope) · [强制验签 `--verify gpg`](install/README-CN.md#发布验签) · [macOS 旧版升级](install/README-CN.md#升级和移除)
+
+### 本地或离线安装
+
+<a name="release-接口"></a>
+
+[准备同版安装器、完整平台包和三个验签文件](install/README-CN.md#0120-起的本地安装)，放入同一目录。在该目录执行 `sh install-taffish.sh --local --user`，全局安装用 `sudo sh install-taffish.sh --local --system`。离线安装跳过索引更新。
 
 <a name="基础使用"></a>
 
 ## 首次使用
+
+本例使用个人 App。若核心命令为全局安装，请先将[个人 App 目录加入 PATH](install/README-CN.md#path)。
 
 核心命令安装完成、容器后端就绪后，可以先用 FastQC 做一个无需输入数据的示例。前两条命令需要联网访问索引和 app 仓库，安装 app 还需要 Git。最后一条会启动 FastQC，首次运行可能需要下载镜像。
 
@@ -212,19 +126,19 @@ FastQC 应输出 `FastQC v0.12.1`。第一个 `--` 将后面的选项交给 Fast
 
 | 想更新什么 | 怎么做 |
 | --- | --- |
-| TAFFISH 本体（`taf`、`taffish`、`taffish-mcp`） | 先按[升级指南](install/README-CN.md#升级和移除)暂停历史记录写入并检查个人 app 启动器，再运行新版安装器，沿用原来的安装范围（`--user` 或 `--system`）和路径。离线升级时，使用新版的签名平台包并加 `--local`。 |
+| TAFFISH 本体（`taf`、`taffish`、`taffish-mcp`） | 按[升级指南](install/README-CN.md#升级和移除)暂停历史记录写入。沿用原范围（`--user` 或 `--system`）和路径运行新版安装器，默认保留已有配置。离线升级时，加 `--local` 并使用新版签名平台包。 |
 | 随包 Skill | 使用核心安装器，沿用原安装范围和路径。使用标准路径时，如需更新 Skill 但不新增链接，每次升级都加 `--skill-links none`。自定义路径下默认为 `none`。[Skill 选项](install/README-CN.md#agent-skill) |
 | 本地 Hub 索引 | 运行 `taf update` 刷新可用 app 及其版本。索引声明参数库时，还会尝试核验清单。已安装的 app 保持不变。 |
-| App 参数资料 | 新装时按索引对该版本的推荐选用资料，可能按版本下载单件并核验 `help-v1`。没有资料的 App 仍可运行。执行 `taf update` 后，用 `taf upgrade --interfaces APP VERSION-ID` 或 `taf upgrade --interfaces --all-installed` 预览[资料更新](docs/dev/zh-CN/taf-core/hub-maintenance.md#单独更新已安装版本的说明)，加 `--yes` 仅更新资料，无需重建 App。 |
+| App 参数资料 | 新装时按索引对该版本的推荐选用资料，可能按版本下载单件并核验 `help-v1`。没有资料的 App 仍可运行。执行 `taf update` 后，用 `taf upgrade --interfaces APP SELECTOR` 或 `taf upgrade --interfaces --all-installed` 预览[资料更新](docs/dev/zh-CN/taf-core/hub-maintenance.md#单独更新已安装版本的说明)，加 `--yes` 仅更新资料，无需重建 App。 |
 | 已安装的 Hub app | 刷新索引后，运行 `taf upgrade` 预览可升级项目，确认后运行 `taf upgrade --yes` 应用升级计划。 |
 
 若软件本身需要修复，可运行 `taf install --all-installed --repair` 预览所有已安装版本的修复计划。确认后加 `--yes` 执行，可能会重建 App。
 
-这些 Hub 命令默认使用用户范围。维护系统安装的 app 时，请在 `taf update`、`taf install … --repair` 和 `taf upgrade` 的预览及执行命令中都加上 `--system`。
+请按[版本选择规则](docs/standards/zh-CN/hub-index-spec.md#version-id)填写 `SELECTOR`。这些 Hub 命令默认使用用户范围。维护系统安装的 app 时，请在 `taf update`、`taf install … --repair` 和 `taf upgrade` 的预览及执行命令中都加上 `--system`。
 
 ## 按需查阅
 
-阅读[快速开始](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)等外部教程时，请先核对适用版本。使用 0.13.0 时，请以本仓库的[安装指南](install/README-CN.md)和 [Skill 与 MCP 使用指南](docs/dev/zh-CN/taffish-mcp/usage.md)为准。
+阅读[快速开始](https://github.com/taffish/taffish-docs/blob/main/zh/quick-start.cn.md)等外部教程时，请先核对适用版本。使用 0.13.1 时，请以本仓库的[安装指南](install/README-CN.md)和 [Skill 与 MCP 使用指南](docs/dev/zh-CN/taffish-mcp/usage.md)为准。
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |

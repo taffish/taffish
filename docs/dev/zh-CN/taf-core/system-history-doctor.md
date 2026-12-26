@@ -100,6 +100,19 @@ diagnostic plist 和 `--json` payload 刻意保留规范英文 id、status value
 `unknown` 不等于成功。例如 completion 源文件存在，并不能证明当前 shell
 已经加载它们。
 
+### PATH 上的核心命令
+
+如果旧版 `taf` 优先命中，请用新安装的 `taf` 的完整路径运行
+`doctor --user --json` 或 `doctor --system --json`。原有的 `command_path`
+检查 app 命令目录。只有当 `PATH` 为 `taf`、`taffish` 或 `taffish-mcp`
+选中了另一个可执行文件时，才会单独报告 `core_command_path` 警告。
+指向同一文件的链接不会触发警告。可直接使用所需命令的完整路径，或调整 `PATH` 顺序。
+
+`evidence.version` 和 `evidence.bin_dir` 来自所选作用域的安装收据
+`install-receipt.toml`。`evidence.conflicts` 中每项列出命令名 `name`、
+预期路径 `expected` 和实际路径 `actual`。旧收据缺少 `bin_dir` 或文件证据不足时，
+不会出现这项警告。此项检查不运行这些命令，不验证程序版本，也不改变退出码。
+
 ## 离线索引与安装检查
 
 ```sh

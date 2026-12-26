@@ -300,7 +300,7 @@ build；匹配的发布 commit/tag 身份建立后会跳过重建。
 
 作用：搜索本地 index。
 
-返回：包含 `:query`、`:terms`、`:total`、`:matches` 的 plist。
+`:offset` 是非负整数，默认为 0。先按排序跳过相应条目，再应用 `:limit`。返回的 plist 包含 `:query`、`:terms`、分页前总数 `:total` 和当前页 `:matches`。命中发现元数据时，匹配项通过 `:matched-fields` 列出对应字段名。
 
 ### `taf.core:hub-install` / `hub-install-many`
 

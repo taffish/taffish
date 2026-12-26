@@ -94,9 +94,9 @@
 (deftest test-taffish-cli-version-string-basic ()
   (check-equal (stringp taffish.cli:*taffish-version*) t)
   (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "taffish") t)
-  (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "0.13.0") t)
+  (check-equal (%taffish-cli-string-contains-p taffish.cli:*taffish-version* "0.13.1") t)
   (check-equal taffish.cli:*taffish-version*
-               "taffish     0.13.0"))
+               "taffish     0.13.1"))
 
 (deftest test-taffish-cli-help-string-basic ()
   (let ((help-string (taffish.cli::%get-taffish-help-string)))
@@ -123,7 +123,8 @@
   (dolist (language '("en" "zh"))
     (taffish.i18n:with-language (language)
       (let ((help (taffish.cli::%get-taffish-help-string)))
-        (dolist (text '("TAFFISH_CONTAINER_BACKEND" "apptainer" "podman" "docker"
+        (dolist (text '("::$1::" "::(--)name=World::" "[[taf: taf-demo-v1.0-r1 ]]"
+                        "TAFFISH_CONTAINER_BACKEND" "apptainer" "podman" "docker"
                         "<container:...>" "TAFFISH_DOCKER_RUN_ARGS"
                         "TAFFISH_PODMAN_RUN_ARGS" "TAFFISH_APPTAINER_RUN_ARGS"
                         "taffish -- < example.taf > example.sh"
@@ -144,6 +145,18 @@
                         ("host locale [default]" "跟随系统 [默认]")))
           (check-true (search (if (string= language "en") (first pair) (second pair))
                               help)))))))
+
+(deftest test-taffish-cli-missing-option-hint ()
+  (dolist (lang '("en" "zh"))
+    (let ((text
+            (taffish.i18n:with-language (lang)
+              (han.host:with-character-output-to-string (*error-output*)
+                (handler-case
+                    (taffish.core:taffish-to-shell "echo ::!(--/-n)name::" nil nil)
+                  (taffish.core:taffish-error (c) (taffish.cli::%print-taffish-error c)))))))
+      (check-true (search "[TAFFISH-ERROR] Required argument name" text))
+      (check-true (search "line 1, column 6" text))
+      (check-true (search (if (equal lang "en") "Hint: Pass --name" "提示： 传入 --name") text)))))
 
 (deftest test-taffish-cli-command-missing-is-localized ()
   (let ((english (taffish.i18n:with-language ("en")

@@ -206,7 +206,7 @@
 (defun %hub-uninstall-candidate-string (entry)
   (format nil "~A ~A (~A)"
           (getf entry :package-name)
-          (getf entry :version-id)
+          (%hub-version-argument (getf entry :version-id))
           (getf entry :artifact-name)))
 
 (defun %hub-uninstall-find-installed (home query version-id force-p)

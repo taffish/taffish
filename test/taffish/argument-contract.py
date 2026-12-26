@@ -225,6 +225,14 @@ cat result
 
 
 def inline_error_message():
+    # Diagnostics use the original source, never an expanded call fragment.
+    line = "\t[[taf: wrong ::$1:: ]]"
+    result = invoke([TAFFISH, "--", "secret-value"],
+                    input=("# preface\r\n<taffish>\r\n" + line + "\r\n").encode(), success=False)
+    assert result.returncode == 1 and result.stdout == b"", result
+    assert b"line 3, column 2" in result.stderr and line.encode() in result.stderr, result
+    assert b"secret-value" not in result.stderr and b"\n    \t^" in result.stderr, result
+    assert b"Hint:" in result.stderr and b"taf-NAME" in result.stderr, result
     write(BIN / "taf-contract-fail", "#!/bin/sh\nexit 23\n", executable=True)
     # Actual command arguments are safe block tokens; the failure diagnostic must
     # not expand them again or turn them into a second command.
@@ -335,6 +343,24 @@ def inline_projects():
     os.symlink(taf, BIN / "taf")
     invoke([taf, "new", "inline-regression", "--flow"])
     project = ROOT / "inline-regression"
+    main = project / "src/main.taf"
+    before = (project / "taffish.toml").read_bytes()
+    for bad, col in [("  [[taf: wrong ]]", 3), ("  [[taf: ]]", 3),
+                     ("echo ok; [[taf: taf-x", 10), ("echo ::bad", 6), ("echo ::::", 6)]:
+        write(main, "# demo\n<taffish>\n" + bad + "\n")
+        for command in ("check", "compile"):
+            result = invoke([taf, command], cwd=project, success=False)
+            assert result.returncode == 1 and not result.stdout, result
+            assert b"[TAF-ERROR]" in result.stderr and bad.encode() in result.stderr, result
+            assert f"line 3, column {col}".encode() in result.stderr, result
+    assert (project / "taffish.toml").read_bytes() == before
+    write(main, "ARGS\n<!(--/-n)name>\nRUN\n<shell>\necho ::name::\n")
+    invoke([taf, "check"], cwd=project)  # Static checks have no argv.
+    failure = invoke([taf, "compile"], cwd=project, success=False)
+    assert failure.returncode == 1 and not failure.stdout, failure
+    assert b"line 2, column 1" in failure.stderr and b"--name" in failure.stderr, failure
+    repaired = invoke([taf, "compile", "--", "--name", "restored"], cwd=project)
+    assert invoke(["sh"], input=repaired.stdout).stdout == b"restored\n"
     source = "<taffish>\n" + "\n".join(comment_lines(child))
     source += "\n[[taf: " + child + "\t@step: alpha 'two words' '' ]]\n"
     write(project / "src/main.taf", source)

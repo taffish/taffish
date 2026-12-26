@@ -180,18 +180,21 @@
 ;;;; main
 ;;;; -----------------------------------------------------------
 
-(defun %print-caret-line (column)
-  (when (and (integerp column)
-             (> column 0))
-    (format *error-output* "~A^~%"
-            (make-string (+ column 3) :initial-element #\Space))))
+(defun %print-caret-line (column source)
+  (when (and (integerp column) (<= 1 column (1+ (length source))))
+    (write-string "    " *error-output*)
+    (loop for i below (1- column)
+          do (write-char (if (char= #\Tab (char source i)) #\Tab #\Space)
+                         *error-output*))
+    (write-line "^" *error-output*)))
 
-(defun %print-taffish-error (condition)
+(defun %print-taffish-error (condition &optional (prefix "[TAFFISH-ERROR]"))
   (let ((line (taffish.core:taffish-error-line condition))
         (column (taffish.core:taffish-error-column condition))
         (source-string (taffish.core:taffish-error-source-string condition))
+        (hint (taffish.core::taffish-error-hint condition))
         (message (taffish.core:taffish-error-message condition)))
-    (format *error-output* "[TAFFISH-ERROR] ~A~%" message)
+    (format *error-output* "~A ~A~%" prefix message)
     (when line
       (format *error-output* "  --> line ~A" line)
       (when column
@@ -199,7 +202,13 @@
       (format *error-output* "~%"))
     (when source-string
       (format *error-output* "    ~A~%" source-string)
-      (%print-caret-line column))))
+      (%print-caret-line column source-string))
+    (when hint
+      (format *error-output* "  ~A ~A~%"
+              (taffish.i18n:message "taffish.cli.hint")
+              (apply #'taffish.i18n:message-with
+                     (concatenate 'string "taffish.cli.hint." (first hint))
+                     (rest hint))))))
 
 (defun %print-general-error (condition)
   (format *error-output* "[TAFFISH-ERROR] ~A~%" condition))

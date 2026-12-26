@@ -6,23 +6,27 @@
 (defun %interface-tool ()
   (let* ((schema
            (%schema-object
-            (cons "target" (%schema-string "Required on each lookup. Installed name, command or exact artifact."))
+            (cons "target" (%schema-string "Installed name, command or exact artifact."))
             (cons "version" (%schema-app-version))
             (cons "scope" (%schema-string "user (default) or system."))
-            (cons "entry" (%schema-string "Copy entries[].id, with or without #."))
-            (cons "scenario" (%schema-string "Copy scenarios[].key for rules, examples and results."))
-            (cons "slot" (%schema-string "Look up one slot of the selected Flow scenario. Help only."))
-            (cons "trail" (%schema-string-array "For the next slot lookup, repeat the returned ancestor trail."))
-            (cons "parameter" (%schema-string "Copy parameters[].id for full help and omission behavior."))
-            (cons "query" (%schema-string "Optional substring filter on entries or selected inputs. Omit on first lookup."))
-            (cons "offset" (%schema-integer "Zero-based. Repeat nextOffset with the pinned digest."))
-            (cons "cursor" (%schema-string "Repeat nextCursor and the same query within this session."))
-            (cons "queryId" (%schema-string "Optional on continuation. Still repeat the query and digest with the next cursor and offset. Omit queryId, cursor and offset on a new selection."))
+            (cons "entry" (%schema-string "entries[].id, optional #."))
+            (cons "scenario" (%schema-string "scenarios[].key for rules and examples."))
+            (cons "slot" (%schema-string "Flow scenario slot, help only."))
+            (cons "trail" (%schema-string-array "Repeat ancestor trail for next slot."))
+            (cons "parameter" (%schema-string "parameters[].id for help and omission rules."))
+            (cons "query" (%schema-string "Substring filter for entries or inputs."))
+            (cons "compact" (%schema-boolean "Short navigation or one parameter. Scenario and slot always return full details."))
+            (cons "pageBytes" (%json-object (cons "type" "integer") (cons "minimum" 2048)
+                                           (cons "maximum" 16384)
+                                           (cons "description" "JSON page budget. Default 4096 compact, 16384 full.")))
+            (cons "offset" (%schema-integer "nextOffset with pinned digest."))
+            (cons "cursor" (%schema-string "nextCursor for same query and session."))
+            (cons "queryId" (%schema-string "Optional on continuation. Drop queryId, cursor and offset for new selections."))
             (cons "limit" (%schema-integer "1 to 30, default 10."))
             (cons "interfaceSha256" (%schema-string "Require this installed description digest."))
-            (cons "provenanceSha256" (%schema-string "Pin the installed source and review evidence, even if the text is unchanged."))))
+            (cons "provenanceSha256" (%schema-string "Pin installed source and review."))))
          (tool (%tool "taffish_get_app_interface" "Read Installed App Interface"
-                      "Installed App options, defaults and rules. For TAF syntax use taffish_get_help topic=flow. List entries by target, then send target and entry to list scenarios. Keep both digests. Never guess IDs. Offline and read-only."
+                      "Installed App options. Start with target and compact=true. Check app.version, app.command and description revision. Copy IDs and both digests. Read the full scenario before planning."
                       schema)))
     ;; These IDs come from the verified document. Any ASCII ID that fits in
     ;; the original must also fit when the client copies it back verbatim.
@@ -48,6 +52,8 @@
                                         (every (lambda (s) (and (stringp s) (plusp (length s)))) value)
                                         (<= (loop for s across value sum (length s))
                                             taf.core::+interface-document-limit+)))
+                                  ((equal key "compact") (typep value 'boolean))
+                                  ((equal key "pageBytes") (typep value '(integer 2048 16384)))
                                   ((equal key "limit") (typep value '(integer 1 30)))
                                   ((equal key "offset") (typep value '(integer 0 *)))
                                   ((equal key "scope") (member value '("user" "system") :test #'equal))
@@ -161,7 +167,7 @@
                  '("profile" "revision" "appRef" "scope" "source" "commit" "review"
                    "interfaceSha256" "provenanceSha256" "slotResolution" "queryId"))
             (map 'vector (lambda (k) (gethash k args :null))
-                 '("target" "version" "scope" "entry" "scenario" "parameter" "slot" "trail" "query" "limit"))))))
+                 '("target" "version" "scope" "entry" "scenario" "parameter" "slot" "trail" "query" "limit" "compact" "pageBytes"))))))
 
 (defun %interface-page-key (snapshot row part)
   (han.digest:sha256-string (format nil "~A/~D/~D" snapshot row part)))
@@ -192,27 +198,51 @@
       (when (> (length *interface-cursors*) 64) (setf *interface-cursors* (subseq *interface-cursors* 0 64)))))
   page)
 
-(defun %interface-fragment (data text snapshot offset part)
-  ;; Even a single parameter, its evidence or a required warning may be
-  ;; larger than a page. Slice only the serialized projection, never the CWL.
+(defun %interface-fragment (data text snapshot offset part budget)
+  ;; The frame is already ASCII JSON. Quoting it inside the fragment can
+  ;; double its size. Count the actual encoded envelope before issuing a cursor.
   (let* ((length (length text))
-         (end (min length (+ part 7600)))
-         (more (< end length))
-         (next (if more offset (gethash "nextOffset" data))))
+         (frame (han.digest:sha256-string text))
+         (end (min length (+ part (min 7600 (- budget 800))))))
     (unless (< part length) (error "Invalid interface continuation."))
-    (%interface-issue
-     (%json-object
-      (cons "status" "fragment") (cons "interfaceSha256" (gethash "interfaceSha256" data))
-      (cons "provenanceSha256" (gethash "provenanceSha256" data))
-      (cons "queryId" (gethash "queryId" data))
-      (cons "frameSha256" (han.digest:sha256-string text))
-      (cons "frameBytes" length) (cons "part" part) (cons "fragment" (subseq text part end))
-      (cons "notice" "Join fragments in order and verify frameSha256 before reading this JSON page.")
-      (cons "nextOffset" next) (cons "nextPart" (if more end 0))
-      (cons "nextCursor" (if (integerp next) (%interface-page-key snapshot next (if more end 0)) :null))))))
+    (loop
+      (let* ((more (< end length))
+             (next (if more offset (gethash "nextOffset" data)))
+             (page (%interface-fields data "interfaceSha256" "provenanceSha256" "queryId")))
+        (setf (gethash "status" page) "fragment"
+              (gethash "frameSha256" page) frame
+              (gethash "frameBytes" page) length
+              (gethash "part" page) part
+              (gethash "fragment" page) (subseq text part end)
+              (gethash "notice" page) "Join fragments in order and verify frameSha256 before reading this JSON page."
+              (gethash "nextOffset" page) next
+              (gethash "nextPart" page) (if more end 0)
+              (gethash "nextCursor" page)
+              (if (integerp next) (%interface-page-key snapshot next (if more end 0)) :null))
+        (when (<= (length (%compact-json page)) budget)
+          (return (%interface-issue page)))
+        (setf end (+ part (floor (- end part) 2)))
+        (when (= end part) (error "Interface fragment metadata exceeds pageBytes."))))))
+
+(defun %interface-compact-view (data)
+  ;; Only advertise navigation and the selected definition. A scenario always
+  ;; keeps all native rules, evidence, stream semantics and side effects.
+  (let ((out (%interface-fields data "ok" "status" "appRef" "app" "scope" "source" "commit"
+                                "profile" "revision" "interfaceSha256" "provenanceSha256"
+                                "review" "reviewSha256" "entryCoverage" "explicitEntryRequired"
+                                "entry" "baseCommand" "scenarios" "parameterId" "parameter"
+                                "defaultLexemes")))
+    (setf (gethash "compact" out) t
+          (gethash "notice" out)
+          "Lookup only. Entry rules, effects and evidence omitted. Read the full scenario before planning. Keep both digests and scope. Drop offset, queryId and cursor for new selections.")
+    out))
 
 (defun %interface-page (data field rows args)
-  (let* ((offset (gethash "offset" args 0)) (total (length rows))
+  (let* ((compact (gethash "compact" args))
+         (budget (gethash "pageBytes" args (if compact 4096 16384)))
+         (data (if (and compact (not (gethash "scenario" args)))
+                   (%interface-compact-view data) data))
+         (offset (gethash "offset" args 0)) (total (length rows))
          (end (min total (+ offset (gethash "limit" args 10))))
          (snapshot nil) (part nil))
     (when (> offset total) (error "Interface offset is beyond the end."))
@@ -224,15 +254,15 @@
             (gethash "nextCursor" data) (if (< end total) (%interface-page-key snapshot end 0) :null))
       ;; Han JSON escapes every non-ASCII character in its wire format.
       (let ((text (%compact-json data)))
-        (when (<= (length text) 16384)
+        (when (<= (length text) budget)
           (when (plusp part) (error "Interface page changed."))
           (return (%interface-issue data)))
         ;; When even the metadata with [] would overflow, fragment this
         ;; whole selection once instead of repeating all rules for each row.
         (when (or (<= end (1+ offset))
                   (> (- (length text) (length (%compact-json (gethash field data))))
-                     (- 16384 2)))
-          (return (%interface-fragment data text snapshot offset part))))
+                     (- budget 2)))
+          (return (%interface-fragment data text snapshot offset part budget))))
       (setf end (+ offset (floor (- end offset) 2))))))
 
 (defun %interface-data (view args)

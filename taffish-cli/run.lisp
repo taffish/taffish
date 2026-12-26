@@ -9,7 +9,7 @@
 ;;;; ------------------------------------------------------------
 
 (defparameter *taffish-version*
-  "taffish     0.13.0")
+  "taffish     0.13.1")
 
 (defun run-taffish-version ()
   (format t "~A~%" *taffish-version*))
@@ -44,6 +44,12 @@ Input:
   Otherwise, read standard input and pass all arguments to the TAF program.
   A nonexistent filename also selects standard input and may wait for input.
   A leading -- forces standard input and forwards the remaining arguments.
+
+Writing TAF:
+  Under <shell>, ::$1:: reads the first argument when numbering from 1.
+  Under <taffish>, put pipes and redirects outside [[taf: taf-demo-v1.0-r1 ]].
+  A named value such as ::(--)name=World:: accepts --name and defaults to World.
+  Use one tag per line, no closing tag. Scalars have no automatic quoting.
 
 Container settings:
   TAFFISH_CONTAINER_BACKEND

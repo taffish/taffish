@@ -57,7 +57,7 @@ vendor/han
 
 ## han.host 的作用
 
-`han.host` 负责隔离 Common Lisp 实现差异。随仓库分发的库包含 SBCL、LispWorks、macOS/Linux 上的 Unicode ECL 和 64 位 Clozure CL 后端。TAFFISH 0.13.0 的 macOS arm64 官方构建使用关闭 core 压缩支持的 SBCL，Linux x86_64 使用 LispWorks；CCL 和 ECL 继续用于开发与兼容性测试。具体装配条件见 [han.asd](../../../../vendor/han/han.asd)。
+`han.host` 负责隔离 Common Lisp 实现差异。随仓库分发的库包含 SBCL、LispWorks、macOS/Linux 上的 Unicode ECL 和 64 位 Clozure CL 后端。TAFFISH 0.13.1 的 macOS arm64 官方构建使用关闭 core 压缩支持的 SBCL，Linux x86_64 使用 LispWorks；CCL 和 ECL 继续用于开发与兼容性测试。具体装配条件见 [han.asd](../../../../vendor/han/han.asd)。
 
 如果某个上层模块需要判断 Lisp 实现，优先考虑是否应该把判断下沉到 `han.host`。
 

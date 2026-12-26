@@ -100,6 +100,7 @@ _taf() {
         '(-u --user -s --system)'{-u,--user}'[read user index]' \
         '(-u --user -s --system)'{-s,--system}'[read system index]' \
         '(-j --json)'{-j,--json}'[print JSON]' \
+        '--compact[show compact matches with summaries]' \
         '(-l --limit)'{-l,--limit}'[result limit]:limit:' \
         '*:keyword:'
       ;;
@@ -109,6 +110,7 @@ _taf() {
         '(-u --user -s --system)'{-u,--user}'[read user index]' \
         '(-u --user -s --system)'{-s,--system}'[read system index]' \
         '(-j --json)'{-j,--json}'[print JSON]' \
+        '--compact[show a summary and version choices]' \
         '*:app or command:'
       ;;
     install)

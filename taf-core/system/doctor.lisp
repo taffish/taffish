@@ -279,6 +279,64 @@
              "Initialize the selected TAFFISH home and review command-directory permissions.")
          (%doctor-docs-url "choose-user-or-system-scope")))))
 
+(defun %doctor-install-receipt (scope home)
+  ;; Older receipts have no bin_dir. Never infer it from the App directory.
+  (let ((file (han.path:join-path home "install-receipt.toml"))
+        (fields (make-hash-table :test #'equal)))
+    (ignore-errors
+      (with-input-from-string
+          (in (decode-utf8-octets (han.host:read-regular-file-octets file :max-bytes 65536)))
+        (loop for line = (read-line in nil) for n from 1 while line do
+          (multiple-value-bind (key value) (%config-parse-key-value line file n)
+            (when (nth-value 1 (gethash key fields))
+              (return-from %doctor-install-receipt nil))
+            (setf (gethash key fields) value))))
+      (let ((bin (gethash "bin_dir" fields))
+            (version (gethash "version" fields)))
+        (when (and (eql (gethash "format_version" fields) 1)
+                   (equal (gethash "scope" fields) (%doctor-status-string scope))
+                   (stringp bin) (eql (position #\/ bin) 0)
+                   (stringp version) (plusp (length version))
+                   (notany (lambda (c) (< (char-code c) 32)) bin)
+                   (notany (lambda (c) (< (char-code c) 32)) version))
+          fields)))))
+
+(defun %doctor-core-path-conflict (name bin path)
+  ;; Shell lookup respects the effective execute permission and PATH. Neither
+  ;; command is run. -ef also recognizes hard links and directory aliases.
+  (let* ((expected (format nil "~A/~A" (string-right-trim "/" bin) name))
+         (actual (%probe-command-output
+                  (list "/bin/sh" "-c"
+                        "p=$(command -v \"$1\") || exit 1
+                         [ -f \"$p\" ] && [ -x \"$p\" ] && [ -f \"$2\" ] && [ -x \"$2\" ] &&
+                         [ ! \"$p\" -ef \"$2\" ] && printf '%s' \"$p\""
+                        "taf-doctor" name expected)
+                  8192 *taffish-doctor-probe-timeout-seconds*
+                  :environment (list (cons "PATH" path)))))
+    (when (and actual (plusp (length actual)))
+      (list :name name :expected expected :actual actual))))
+
+(defun %doctor-core-command-diagnostic (scope home &optional (path (han.host:getenv "PATH")))
+  (let* ((receipt (%doctor-install-receipt scope home))
+         (bin (and receipt (gethash "bin_dir" receipt))))
+    (when (and bin path)
+      (let ((conflicts
+              (loop for (name key) in '(("taf" "taf_sha256") ("taffish" "taffish_sha256")
+                                        ("taffish-mcp" "taffish_mcp_sha256"))
+                    for digest = (gethash key receipt)
+                    for conflict = (and (stringp digest) (= (length digest) 64)
+                                        (every (lambda (c) (digit-char-p c 16)) digest)
+                                        (%doctor-core-path-conflict name bin path))
+                    when conflict collect conflict)))
+        (when conflicts
+          (%doctor-diagnostic
+           :core-command-path :warning scope
+           "PATH selects different files from those in the recorded installation directory."
+           (list :version (gethash "version" receipt) :bin-dir bin
+                 :conflicts (coerce conflicts 'vector))
+           "Use the intended command by its full path or review PATH order."
+           (%doctor-docs-url "choose-user-or-system-scope")))))))
+
 (defun %doctor-normalize-shell (shell)
   (let ((value (cond
                  ((or (null shell) (eql shell :auto)) :auto)
@@ -642,14 +700,16 @@
 
 (defun %doctor-build-diagnostics (scope user-home system-home home dir-results
                                   executable-results path-results shell)
-  (list (%doctor-home-diagnostic scope home dir-results)
-        (%doctor-config-diagnostic scope user-home system-home)
-        (%doctor-index-diagnostic scope home)
-        (%doctor-command-path-diagnostic scope path-results executable-results)
-        (%doctor-completion-diagnostic scope home shell)
-        (%doctor-vim-diagnostic scope home executable-results)
-        (%doctor-sif-diagnostic scope user-home system-home)
-        (%doctor-container-diagnostic scope)))
+  (remove nil
+          (list (%doctor-home-diagnostic scope home dir-results)
+                (%doctor-config-diagnostic scope user-home system-home)
+                (%doctor-index-diagnostic scope home)
+                (%doctor-command-path-diagnostic scope path-results executable-results)
+                (%doctor-completion-diagnostic scope home shell)
+                (%doctor-vim-diagnostic scope home executable-results)
+                (%doctor-sif-diagnostic scope user-home system-home)
+                (%doctor-container-diagnostic scope)
+                (%doctor-core-command-diagnostic scope home))))
 
 (defun %doctor-print-paths (scope user-home system-home)
   (format t "~A~%" (taffish.i18n:message "doctor.header"))

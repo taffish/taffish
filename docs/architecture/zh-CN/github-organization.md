@@ -52,7 +52,7 @@ flowchart TD
 | `taffish/taffish` | 核心源码与发布仓库 | 维护 `taf`、`taffish` 和 `taffish-mcp` 的源码、[Reproducible Bioinformatics Skill](../../../skills/reproducible-bioinformatics/SKILL.md)、安装脚本、Shell 补全、Vim 文件、文档和平台包。 |
 | `taffish/.github` | 组织首页仓库 | GitHub organization profile 和项目总览。 |
 
-安装三个命令请从[主仓库](../../../README-CN.md#快速安装)开始。0.13.0 的两个平台包包含相同的 Skill 文件。[安装器](../../../install/README-CN.md#agent-skill)管理供本地客户端发现 Skill 的链接，保留客户端原有的 MCP 配置。
+安装三个命令请从[主仓库](../../../README-CN.md#快速安装)开始。0.13.1 的两个平台包包含相同的 Skill 文件。[安装器](../../../install/README-CN.md#agent-skill)管理供本地客户端发现 Skill 的链接，保留客户端原有的 MCP 配置。
 
 ### 文档和展示仓库
 
@@ -112,7 +112,7 @@ taf-<app-name>-v<version>-r<release>
 
 ## app 仓库职责
 
-使用 TAFFISH 0.13.0 发布 App 时，仓库中应有 `taffish.toml`、清单声明的主文件
+使用 TAFFISH 0.13.0 及以上版本发布 App 时，仓库中应有 `taffish.toml`、清单声明的主文件
 （通常为 `src/main.taf`）、`docs/help.md`、README 和 LICENSE。
 使用 `taf publish` 预演或正式发布时，都需要在 `docs/interface.cwl` 中提供与该版本匹配、
 状态为 `ready` 的 `help-v1` 参数描述。详见[项目发布要求](../../standards/zh-CN/taffish-project-spec.md)。

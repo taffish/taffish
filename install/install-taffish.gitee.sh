@@ -21,7 +21,7 @@ TAFFISH_INSTALL_CONNECT_TIMEOUT=${TAFFISH_INSTALL_CONNECT_TIMEOUT:-15}
 TAFFISH_RELEASE_KEY_FINGERPRINT=F86333E60BD674F159A5651AB9193F30C4247BB2
 
 REPO=taffish-org/taffish
-VERSION=0.13.0
+VERSION=0.13.1
 DEFAULT_VERSION=$VERSION
 LOCAL_INSTALL=0
 ARCHIVE=
@@ -97,6 +97,13 @@ TAFFISH_SKILL_PROBLEM=0
 TAFFISH_SKILL_SELECTED=0
 TAFFISH_SKILL_LINKED=0
 
+TAFFISH_VERBOSE=0
+TAFFISH_MODIFY_PATH=auto
+
+taffish_detail() {
+    if [ "$TAFFISH_VERBOSE" = 1 ]; then taffish_info "$@"; fi
+}
+
 taffish_info() {
     printf '%s\n' "[TAFFISH-INSTALL] $*"
 }
@@ -151,14 +158,23 @@ taffish_should_install_mcp() {
     esac
 }
 
-taffish_platform_package_version_p() {
+# Compare the release line numerically. A suffix does not change its layout.
+taffish_release_line_p() {
     case "$1" in ''|*[!0-9A-Za-z.+-]*) return 1 ;; esac
-    printf '%s\n' "$1" | awk -F. '
+    printf '%s\n' "$1" | awk -F. -v minor="$2" '
         /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/ {
-            packaged = ($1 + 0 > 0 || $2 + 0 >= 12)
+            packaged = ($1 + 0 > 0 || $2 + 0 >= minor)
         }
         END { exit !packaged }
     '
+}
+
+taffish_platform_package_version_p() {
+    taffish_release_line_p "$1" 12
+}
+
+taffish_skill_version_p() {
+    taffish_release_line_p "$(taffish_version_plain)" 13
 }
 
 taffish_platform_archive_name() {
@@ -420,7 +436,7 @@ taffish_expected_sha256() {
 
 taffish_check_sha256() {
     [ "$2" = "$3" ] || taffish_die "SHA256 mismatch for $1 (expected $2, got $3)"
-    taffish_info "verified SHA256: $1"
+    taffish_detail "verified SHA256: $1"
 }
 
 taffish_verify_sha256_entry() {
@@ -457,7 +473,7 @@ taffish_download_archive_parts() (
     while read -r _taf_parts_hash _taf_parts_name; do
         _taf_parts_index=$((_taf_parts_index + 1))
         _taf_parts_file=$TMPDIR_INSTALL/archive-part
-        taffish_info "downloading archive part $_taf_parts_index/$_taf_parts_count"
+        taffish_detail "downloading archive part $_taf_parts_index/$_taf_parts_count"
         taffish_download_file "${_taf_parts_url%/*}/$_taf_parts_name" "$_taf_parts_file"
         _taf_parts_size=$(wc -c < "$_taf_parts_file")
         if [ "$_taf_parts_size" -le 0 ] || [ "$_taf_parts_size" -gt 8388608 ]; then
@@ -469,7 +485,7 @@ taffish_download_archive_parts() (
         _taf_parts_actual=$(taffish_sha256_file "$_taf_parts_file")
         [ "$_taf_parts_actual" = "$_taf_parts_hash" ] || \
             taffish_die "SHA256 mismatch for $_taf_parts_name (expected $_taf_parts_hash, got $_taf_parts_actual)"
-        taffish_info "verified SHA256: $_taf_parts_name"
+        taffish_detail "verified SHA256: $_taf_parts_name"
         cat "$_taf_parts_file" >> "$_taf_parts_output" || taffish_die 'could not assemble platform archive'
         rm -f "$_taf_parts_file"
     done < "$_taf_parts_rows"
@@ -835,7 +851,7 @@ taffish_download_github_archive() {
         # With a valid checksum entry, check the archive even if another
         # asset was unavailable. A confirmed mismatch always stops the install.
         if [ "$TAFFISH_RELEASE_MISSING" != ARCHIVE-SHA256SUMS ]; then
-            taffish_info "downloading $URL"
+            taffish_detail "downloading $URL"
             if taffish_try_download_file "$URL" "$1"; then
                 taffish_check_archive_digest "$1"
             elif [ "$_taf_channel" = release ]; then
@@ -857,7 +873,7 @@ taffish_download_github_archive() {
 taffish_download_file() {
     _taf_url=$1
     _taf_out=$2
-    taffish_info "downloading $_taf_url"
+    taffish_detail "downloading $_taf_url"
     taffish_try_download_file "$_taf_url" "$_taf_out" || \
         taffish_die "download failed: $_taf_url"
 }
@@ -1255,7 +1271,15 @@ taffish_prepare_install_home() {
 }
 
 taffish_print_dry_run() {
+    taffish_install_plan
+    taffish_path_plan
     taffish_info "dry-run install plan"
+    printf '  action            : %s\n' "$TAFFISH_ACTION"
+    printf '  config            : %s %s (profile: %s)\n' "$TAFFISH_CONFIG_PLAN" "$TAFFISH_CONFIG_PATH" "${TAFFISH_INSTALL_CONFIG_PROFILE:-none}"
+    printf '  doctor            : %s\n' "$(if [ "$TAFFISH_INSTALL_NO_DOCTOR" = 1 ]; then echo skip; else echo initialize; fi)"
+    printf '  update            : %s\n' "$(if [ "$TAFFISH_INSTALL_NO_UPDATE" = 1 ]; then echo skip; else echo refresh; fi)"
+    printf '  PATH              : %s\n' "$TAFFISH_PATH_PLAN"
+    if [ "$TAFFISH_PATH_PLAN" = ensure ]; then printf '  shell profiles    : %s\n' "$TAFFISH_RC${TAFFISH_LOGIN_FILE:+ and $TAFFISH_LOGIN_FILE}"; fi
     printf '  scope             : %s\n' "$TAFFISH_INSTALL_SCOPE"
     printf '  bin dir           : %s\n' "$TAFFISH_INSTALL_BIN_DIR"
     printf '  TAFFISH home      : %s\n' "$TAFFISH_INSTALL_HOME"
@@ -1379,7 +1403,7 @@ taffish_smoke_candidate() {
             taffish_die "candidate version mismatch for $_taf_name (expected $_taf_expected_version, got: $_taf_smoke_first)"
             ;;
     esac
-    taffish_info "candidate smoke passed: $_taf_name $_taf_expected_version"
+    taffish_detail "candidate smoke passed: $_taf_name $_taf_expected_version"
 }
 
 taffish_matching_command_p() {
@@ -1450,10 +1474,12 @@ taffish_rollback_binary_transaction() {
     TAFFISH_INSTALL_TRANSACTION_ACTIVE=0
     if [ "$_taf_rollback_failed" != "0" ]; then
         taffish_warn "rollback was incomplete; recovery files were retained at: $TAFFISH_INSTALL_TRANSACTION_DIR"
+        taffish_warn "back up that directory and check the commands and receipt before retrying"
     elif ! rm -rf "$TAFFISH_INSTALL_TRANSACTION_DIR"; then
         taffish_warn "could not clean up transaction directory: $TAFFISH_INSTALL_TRANSACTION_DIR"
     else
         TAFFISH_INSTALL_TRANSACTION_DIR=
+        taffish_info "core binary rollback completed; retry with the same scope and paths after fixing the reported error"
     fi
 }
 
@@ -1594,7 +1620,7 @@ SKILL_FILES
 }
 
 taffish_skill_plan() {
-    if [ -z "$TAFFISH_PLATFORM_ARCHIVE" ] || [ "$(taffish_version_plain)" != 0.13.0 ]; then
+    if [ -z "$TAFFISH_PLATFORM_ARCHIVE" ] || ! taffish_skill_version_p; then
         TAFFISH_SKILL_SKIP="no bundled Skill for this source or version"
     elif [ "$TAFFISH_INSTALL_VERIFY" = none ]; then
         TAFFISH_SKILL_SKIP="verification disabled"
@@ -1666,7 +1692,7 @@ taffish_preview_skill() {
 }
 
 taffish_check_skill_payload() {
-    [ -n "$TAFFISH_PLATFORM_ARCHIVE" ] && [ "$(taffish_version_plain)" = 0.13.0 ] || return 0
+    [ -n "$TAFFISH_PLATFORM_ARCHIVE" ] && taffish_skill_version_p || return 0
     [ "$TAFFISH_INSTALL_VERIFY" != none ] || return 0
     case "$TAFFISH_ARCHIVE_VERIFICATION:$TAFFISH_INSTALL_VERIFICATION_LEVEL" in
         sha256:sha256|sha256:gpg|gpg:sha256|gpg:gpg) ;;
@@ -1881,7 +1907,7 @@ taffish_skill_link() (
             printf 'link %s\n' "$_s_client" >> "$TAFFISH_SKILL_RECORD" || exit 1
         fi
     fi
-    printf '  Skill link        : %s\n' "$_s_link"
+    taffish_detail "Skill link: $_s_link"
 )
 
 taffish_try_skill_link() {
@@ -1920,7 +1946,7 @@ taffish_install_skill() {
     _s_server=$TAFFISH_SKILL_BIN/taffish-mcp
     [ -f "$_s_server" ] && [ -x "$_s_server" ] && [ ! -L "$_s_server" ] || return 1
     if TAFFISH_SKILL_STATUS=$(taffish_skill_entity); then
-        taffish_info "Skill: $TAFFISH_SKILL_STATUS $TAFFISH_SKILL_ROOT/$TAFFISH_SKILL_NAME"
+        taffish_detail "Skill: $TAFFISH_SKILL_STATUS $TAFFISH_SKILL_ROOT/$TAFFISH_SKILL_NAME"
         if [ "$TAFFISH_SKILL_CHOICE" = yes ] && [ -f "$_s_disabled" ]; then
             [ ! -L "$_s_disabled" ] && [ "$(cat "$_s_disabled")" = taffish-skill-v1 ] || return 1
             rm -f "$_s_disabled" || return 1
@@ -2010,6 +2036,14 @@ EOF
     then
         taffish_die "failed to write install receipt"
     fi
+    # An older receipt has no command directory. Do not invent one in doctor.
+    _taf_bin_dir=$(CDPATH='' cd -P "$TAFFISH_INSTALL_BIN_DIR" && pwd -P) || \
+        taffish_die "cannot resolve install command directory: $TAFFISH_INSTALL_BIN_DIR"
+    case "$_taf_bin_dir" in
+        *[[:cntrl:]]*) ;; # A line-based path would be ambiguous.
+        *) printf 'bin_dir = "%s"\n' "$(taffish_receipt_value "$_taf_bin_dir")" \
+            >>"$_taf_receipt_tmp" || taffish_die "failed to record install command directory" ;;
+    esac
     if [ -n "$TAFFISH_PLATFORM_ARCHIVE" ]; then
         printf 'archive_asset = "%s"\narchive_sha256 = "%s"\narchive_verification = "%s"\n' \
             "$TAFFISH_PLATFORM_ARCHIVE" "$TAFFISH_ARCHIVE_SHA256" "$TAFFISH_ARCHIVE_VERIFICATION" \
@@ -2108,126 +2142,288 @@ taffish_validate_stage() {
     [ -d "$_taf_root/vim-highlight" ] || taffish_warn "stage has no vim-highlight/ directory"
 }
 
+# Compare the selected scope's receipt for display only. File replacement
+# still requires the independent checks in taffish_existing_command_p.
+taffish_install_plan() {
+    _taf_prior=$TAFFISH_INSTALL_HOME/install-receipt.toml
+    _taf_previous_version=
+    if [ -f "$_taf_prior" ] && [ ! -L "$_taf_prior" ] && [ -r "$_taf_prior" ]; then
+        _taf_previous_version=$(awk -F '"' -v scope="$TAFFISH_INSTALL_SCOPE" '
+            /^format_version = 1$/ {fmt++}
+            /^scope = "/ && $2 == scope {match_scope++}
+            /^version = "[0-9][0-9A-Za-z.+-]*"$/ {v=$2; versions++}
+            END {if (fmt==1 && match_scope==1 && versions==1) print v}' "$_taf_prior") || _taf_previous_version=
+    fi
+    _taf_new=$(taffish_version_plain)
+    if [ -z "$_taf_previous_version" ]; then
+        TAFFISH_ACTION="Install TAFFISH $_taf_new"
+    elif [ "$_taf_previous_version" = "$_taf_new" ]; then
+        TAFFISH_ACTION="Reinstall TAFFISH $_taf_new"
+    else
+        TAFFISH_ACTION="Update TAFFISH $_taf_previous_version -> $_taf_new"
+    fi
+
+    TAFFISH_CONFIG_PATH=$TAFFISH_INSTALL_HOME/config.toml
+    if [ -L "$TAFFISH_CONFIG_PATH" ] || { [ -e "$TAFFISH_CONFIG_PATH" ] && [ ! -f "$TAFFISH_CONFIG_PATH" ]; }; then
+        TAFFISH_CONFIG_PLAN=inspect
+    elif [ -f "$TAFFISH_CONFIG_PATH" ]; then
+        TAFFISH_CONFIG_PLAN=preserve
+        if [ -n "$TAFFISH_INSTALL_CONFIG_PROFILE" ] && [ "$TAFFISH_INSTALL_CONFIG_FORCE" = 1 ]; then
+            TAFFISH_CONFIG_PLAN=replace
+        fi
+    elif [ -n "$TAFFISH_INSTALL_CONFIG_PROFILE" ]; then
+        TAFFISH_CONFIG_PLAN=create
+    else
+        TAFFISH_CONFIG_PLAN=skip
+    fi
+}
+
+# Run the installed command in the chosen scope. Keep ordinary doctor output
+# out of the success summary (its first scan precedes the index download).
+taffish_scoped_taf() {
+    if [ "$TAFFISH_INSTALL_SCOPE" = system ]; then
+        TAFFISH_SYSTEM_HOME=$TAFFISH_INSTALL_HOME TAFFISH_SYSTEM_BIN_DIR=$TAFFISH_INSTALL_BIN_DIR \
+            "$TAFFISH_INSTALL_BIN_DIR/taf" "$@"
+    else
+        TAFFISH_USER_HOME=$TAFFISH_INSTALL_HOME "$TAFFISH_INSTALL_BIN_DIR/taf" "$@"
+    fi
+}
+
+taffish_post_step() {
+    if [ "$TAFFISH_VERBOSE" = 1 ]; then
+        taffish_scoped_taf "$@"
+    # Keep stderr visible even on success (e.g. a partial catalog refresh).
+    elif taffish_scoped_taf "$@" >"$TMPDIR_INSTALL/post.log"; then
+        return 0
+    else
+        cat "$TMPDIR_INSTALL/post.log" >&2
+        return 1
+    fi
+}
+
 taffish_post_install() {
-    TAFFISH_POST_DOCTOR_STATUS=skipped
-    TAFFISH_POST_CONFIG_STATUS=skipped
-    TAFFISH_POST_UPDATE_STATUS=skipped
-    if [ "$TAFFISH_INSTALL_NO_DOCTOR" != "1" ]; then
-        if [ "$TAFFISH_INSTALL_SCOPE" = "system" ]; then
-            if TAFFISH_SYSTEM_HOME=$TAFFISH_INSTALL_HOME \
-               TAFFISH_SYSTEM_BIN_DIR=$TAFFISH_INSTALL_BIN_DIR \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" doctor --init --system; then
-                TAFFISH_POST_DOCTOR_STATUS=ok
-            else
-                TAFFISH_POST_DOCTOR_STATUS=warning
-                taffish_warn "taf doctor --init --system failed"
-            fi
+    _taf_scope=--$TAFFISH_INSTALL_SCOPE
+    if [ "$TAFFISH_INSTALL_NO_DOCTOR" != 1 ]; then
+        if taffish_post_step doctor --init "$_taf_scope"; then
+            TAFFISH_POST_DOCTOR_STATUS=ok
         else
-            if TAFFISH_USER_HOME=$TAFFISH_INSTALL_HOME \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" doctor --init --user; then
-                TAFFISH_POST_DOCTOR_STATUS=ok
-            else
-                TAFFISH_POST_DOCTOR_STATUS=warning
-                taffish_warn "taf doctor --init --user failed"
-            fi
+            TAFFISH_POST_DOCTOR_STATUS=warning
+            taffish_warn "taf doctor --init $_taf_scope failed"
         fi
     fi
-
-    if [ -n "$TAFFISH_INSTALL_CONFIG_PROFILE" ]; then
-        _taf_config_force_arg=
-        if [ "$TAFFISH_INSTALL_CONFIG_FORCE" = "1" ]; then
-            _taf_config_force_arg=--force
-        fi
-        if [ "$TAFFISH_INSTALL_SCOPE" = "system" ]; then
-            # shellcheck disable=SC2086
-            if TAFFISH_SYSTEM_HOME=$TAFFISH_INSTALL_HOME \
-               TAFFISH_SYSTEM_BIN_DIR=$TAFFISH_INSTALL_BIN_DIR \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" config init --system "--$TAFFISH_INSTALL_CONFIG_PROFILE" $_taf_config_force_arg; then
-                TAFFISH_POST_CONFIG_STATUS=ok
+    case "$TAFFISH_CONFIG_PLAN" in
+        preserve)
+            if taffish_scoped_taf config "$_taf_scope" >/dev/null 2>&1; then
+                taffish_info "Existing configuration preserved: $TAFFISH_CONFIG_PATH"
             else
                 TAFFISH_POST_CONFIG_STATUS=warning
-                taffish_warn "taf config init --system --$TAFFISH_INSTALL_CONFIG_PROFILE failed"
-            fi
-        else
-            # shellcheck disable=SC2086
-            if TAFFISH_USER_HOME=$TAFFISH_INSTALL_HOME \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" config init --user "--$TAFFISH_INSTALL_CONFIG_PROFILE" $_taf_config_force_arg; then
+                taffish_warn "Configuration preserved. Run taf config $_taf_scope to check the active settings."
+            fi ;;
+        inspect)
+            TAFFISH_POST_CONFIG_STATUS=warning
+            taffish_warn "Expected a regular config file. Inspect $TAFFISH_CONFIG_PATH before initializing." ;;
+        create|replace)
+            set -- config init "$_taf_scope" "--$TAFFISH_INSTALL_CONFIG_PROFILE"
+            if [ "$TAFFISH_INSTALL_CONFIG_FORCE" = 1 ]; then set -- "$@" --force; fi
+            if taffish_post_step "$@"; then
                 TAFFISH_POST_CONFIG_STATUS=ok
+                taffish_info "Configuration initialized ($TAFFISH_INSTALL_CONFIG_PROFILE): $TAFFISH_CONFIG_PATH"
             else
                 TAFFISH_POST_CONFIG_STATUS=warning
-                taffish_warn "taf config init --user --$TAFFISH_INSTALL_CONFIG_PROFILE failed"
-            fi
-        fi
-    fi
-
-    if [ "$TAFFISH_INSTALL_NO_UPDATE" != "1" ]; then
-        if [ "$TAFFISH_INSTALL_SCOPE" = "system" ]; then
-            if TAFFISH_SYSTEM_HOME=$TAFFISH_INSTALL_HOME \
-               TAFFISH_SYSTEM_BIN_DIR=$TAFFISH_INSTALL_BIN_DIR \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" update --system; then
-                TAFFISH_POST_UPDATE_STATUS=ok
-            else
-                TAFFISH_POST_UPDATE_STATUS=warning
-                taffish_warn "taf update --system failed; installation itself is complete"
-            fi
+                taffish_warn "taf config init $_taf_scope --$TAFFISH_INSTALL_CONFIG_PROFILE failed"
+            fi ;;
+    esac
+    if [ "$TAFFISH_INSTALL_NO_UPDATE" != 1 ]; then
+        if taffish_post_step update "$_taf_scope"; then
+            TAFFISH_POST_UPDATE_STATUS=ok
         else
-            if TAFFISH_USER_HOME=$TAFFISH_INSTALL_HOME \
-                "$TAFFISH_INSTALL_BIN_DIR/taf" update --user; then
-                TAFFISH_POST_UPDATE_STATUS=ok
-            else
-                TAFFISH_POST_UPDATE_STATUS=warning
-                taffish_warn "taf update --user failed; installation itself is complete"
-            fi
+            TAFFISH_POST_UPDATE_STATUS=warning
+            taffish_warn "taf update $_taf_scope failed; installation itself is complete. Retry taf update $_taf_scope with the same home when online."
         fi
     fi
 }
 
-taffish_print_post_install_notes() {
-    taffish_info "installed binaries:"
-    printf '  %s\n' "$TAFFISH_INSTALL_BIN_DIR/taf"
-    printf '  %s\n' "$TAFFISH_INSTALL_BIN_DIR/taffish"
-    if taffish_should_install_mcp; then
-        printf '  %s\n' "$TAFFISH_INSTALL_BIN_DIR/taffish-mcp"
+# Never source shell files. Only standard personal paths have a portable,
+# static startup block. All other layouts receive explicit activation steps.
+taffish_path_plan() {
+    TAFFISH_PATH_PLAN=manual
+    TAFFISH_PATH_DISABLED=$TAFFISH_INSTALL_HOME/.path-disabled
+    TAFFISH_LOGIN_FILE=
+    [ "$TAFFISH_INSTALL_SCOPE" = user ] && [ "$TAFFISH_SKILL_CUSTOM" = 0 ] || return 0
+    case "$TAFFISH_MODIFY_PATH" in
+        no) TAFFISH_PATH_PLAN=disabled; return 0 ;;
+        auto)
+            if [ -e "$TAFFISH_PATH_DISABLED" ] || [ -L "$TAFFISH_PATH_DISABLED" ]; then
+                TAFFISH_PATH_PLAN=disabled
+                return 0
+            fi
+            [ -t 1 ] && [ -z "${CI:-}" ] || return 0
+            case ":$PATH:" in
+                *":$TAFFISH_INSTALL_BIN_DIR:"*)
+                    case ":$PATH:" in *":$TAFFISH_INSTALL_HOME/bin:"*) TAFFISH_PATH_PLAN=present; return 0 ;; esac ;;
+            esac ;;
+    esac
+    case "$HOME" in *:*|*[[:cntrl:]]*) return 0 ;; /*) ;; *) return 0 ;; esac
+    _taf_shell=${SHELL:-}
+    case "${_taf_shell##*/}" in
+        zsh)
+            [ "${ZDOTDIR:-$HOME}" = "$HOME" ] || return 0
+            TAFFISH_RC=$HOME/.zshrc ;;
+        bash)
+            TAFFISH_RC=$HOME/.bashrc
+            # Bash login shells read only the first existing login profile.
+            for _taf_file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                if [ -e "$_taf_file" ] || [ -L "$_taf_file" ]; then
+                    TAFFISH_LOGIN_FILE=$_taf_file
+                    break
+                fi
+            done
+            if [ -z "$TAFFISH_LOGIN_FILE" ]; then
+                case "$(uname -s)" in
+                    Darwin) TAFFISH_LOGIN_FILE=$HOME/.bash_profile ;;
+                    *) TAFFISH_LOGIN_FILE=$HOME/.profile ;;
+                esac
+            fi ;;
+        *) return 0 ;;
+    esac
+    TAFFISH_PATH_PLAN=ensure
+    for _taf_file in "$TAFFISH_RC" "$TAFFISH_LOGIN_FILE"; do
+        [ -n "$_taf_file" ] || continue
+        if [ -L "$_taf_file" ] || { [ -e "$_taf_file" ] &&
+            { [ ! -f "$_taf_file" ] || [ ! -w "$_taf_file" ] || [ ! -r "$_taf_file" ]; }; }; then
+            TAFFISH_PATH_PLAN=manual
+        fi
+    done
+}
+
+taffish_append_path() {
+    if [ -f "$1" ] && grep -Fq 'TAFFISH PATH' "$1"; then
+        # Do not duplicate or repair a block the user may have edited.
+        grep -Fxq '# >>> TAFFISH PATH >>>' "$1" && grep -Fxq '# <<< TAFFISH PATH <<<' "$1" || return 1
+        return 0
     fi
-    taffish_info "TAFFISH home:"
-    printf '  %s\n' "$TAFFISH_INSTALL_HOME"
-    taffish_info "verification: $TAFFISH_INSTALL_VERIFICATION_LEVEL"
-    taffish_info "core binaries: $TAFFISH_INSTALL_BINARY_ACTION"
+    # The leading newline also handles a file without a final newline.
+    cat >>"$1" <<'PATH_BLOCK'
+
+# >>> TAFFISH PATH >>>
+case ":$PATH:" in *":$HOME/.local/share/taffish/bin:"*) ;; *) PATH="$HOME/.local/share/taffish/bin:$PATH" ;; esac
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+export PATH
+# <<< TAFFISH PATH <<<
+PATH_BLOCK
+}
+
+taffish_prepare_path() {
+    taffish_path_plan
+    [ "$TAFFISH_INSTALL_SCOPE" = user ] || return 0
+    case "$TAFFISH_MODIFY_PATH" in
+        no)
+            if [ ! -e "$TAFFISH_PATH_DISABLED" ] && [ ! -L "$TAFFISH_PATH_DISABLED" ]; then
+                (set -C; : >"$TAFFISH_PATH_DISABLED") || taffish_warn "Could not remember --no-modify-path"
+            fi ;;
+        yes)
+            if [ -L "$TAFFISH_PATH_DISABLED" ] || [ -s "$TAFFISH_PATH_DISABLED" ]; then
+                taffish_warn "Leaving $TAFFISH_PATH_DISABLED unchanged. Check it before enabling automatic PATH updates."
+                TAFFISH_PATH_PLAN=manual
+            elif [ -f "$TAFFISH_PATH_DISABLED" ]; then
+                rm -f "$TAFFISH_PATH_DISABLED" || taffish_warn "Could not clear --no-modify-path"
+            fi ;;
+    esac
+    [ "$TAFFISH_PATH_PLAN" = ensure ] || return 0
+    for _taf_file in "$TAFFISH_RC" "$TAFFISH_LOGIN_FILE"; do
+        [ -n "$_taf_file" ] || continue
+        if ! taffish_append_path "$_taf_file"; then
+            TAFFISH_PATH_PLAN=manual
+            taffish_warn "Check $_taf_file before adding TAFFISH to PATH"
+            return 0
+        fi
+    done
+    taffish_info "PATH setup: $TAFFISH_RC${TAFFISH_LOGIN_FILE:+ and $TAFFISH_LOGIN_FILE}. Open a new terminal."
+}
+
+taffish_path_literal() {
+    printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'
+}
+
+taffish_check_command_path() {
+    # Compare file identities. Never invoke a different program found on PATH.
+    set -- taf taffish
+    if taffish_should_install_mcp; then set -- "$@" taffish-mcp; fi
+    _taf_path_hint=no
+    for _taf_program do
+        _taf_expected=$TAFFISH_INSTALL_BIN_DIR/$_taf_program
+        _taf_found=$(command -v "$_taf_program" 2>/dev/null) || _taf_found=
+        if [ -f "$_taf_found" ] && [ -x "$_taf_found" ]; then
+            [ "$_taf_found" -ef "$_taf_expected" ] && continue
+            taffish_warn "PATH selects $_taf_found instead of $_taf_expected (installed $(taffish_version_plain))"
+            _taf_path_hint=conflict
+        elif [ "$_taf_path_hint" != conflict ]; then
+            _taf_path_hint=yes
+        fi
+    done
+    if [ "$TAFFISH_INSTALL_SCOPE" = user ]; then
+        case ":$PATH:" in *":$TAFFISH_INSTALL_HOME/bin:"*) ;; *) [ "$_taf_path_hint" != no ] || _taf_path_hint=yes ;; esac
+    fi
+    if [ "$TAFFISH_SKILL_CUSTOM" = 0 ]; then
+        [ "$_taf_path_hint" != no ] || return 0
+        if [ "$TAFFISH_PATH_PLAN" = ensure ] && [ "$_taf_path_hint" != conflict ]; then return 0; fi
+    fi
+    case "$TAFFISH_INSTALL_BIN_DIR$TAFFISH_INSTALL_HOME" in
+        *:*|*[[:cntrl:]]*) taffish_warn "Cannot represent this installation as a single PATH entry"; return 0 ;;
+    esac
+    _taf_bin=$TAFFISH_INSTALL_BIN_DIR
+    _taf_home=$TAFFISH_INSTALL_HOME
+    case "$_taf_bin" in /*) ;; *) _taf_bin=$PWD/$_taf_bin ;; esac
+    case "$_taf_home" in /*) ;; *) _taf_home=$PWD/$_taf_home ;; esac
+    _taf_bin=$(taffish_path_literal "$_taf_bin")
+    _taf_home=$(taffish_path_literal "$_taf_home")
+    taffish_info "To activate this installation in a POSIX shell, run and save in your shell profile:"
+    if [ "$TAFFISH_INSTALL_SCOPE" = user ]; then
+        if [ "$TAFFISH_SKILL_CUSTOM" = 1 ]; then printf '  export TAFFISH_USER_HOME="%s"\n' "$_taf_home"; fi
+        printf "  export PATH=\"%s:%s/bin:\$PATH\"\n" "$_taf_bin" "$_taf_home"
+    else
+        if [ "$TAFFISH_SKILL_CUSTOM" = 1 ]; then
+            printf '  export TAFFISH_SYSTEM_HOME="%s"\n  export TAFFISH_SYSTEM_BIN_DIR="%s"\n' "$_taf_home" "$_taf_bin"
+        fi
+        printf "  export PATH=\"%s:\$PATH\"\n" "$_taf_bin"
+    fi
+}
+
+taffish_print_post_install_notes() {
+    taffish_info "TAFFISH $(taffish_version_plain) installed ($TAFFISH_INSTALL_SCOPE). Core verification: $TAFFISH_INSTALL_VERIFICATION_LEVEL"
+    taffish_info "installed binaries: $TAFFISH_INSTALL_BIN_DIR (core binaries: $TAFFISH_INSTALL_BINARY_ACTION)"
+    if [ "$TAFFISH_VERBOSE" = 1 ]; then
+        for _taf_installed in taf taffish taffish-mcp; do
+            if [ "$_taf_installed" = taffish-mcp ] && ! taffish_should_install_mcp; then continue; fi
+            printf '  %s\n' "$TAFFISH_INSTALL_BIN_DIR/$_taf_installed"
+        done
+        taffish_info "SIF cache policy: $TAFFISH_INSTALL_EFFECTIVE_SIF_POLICY"
+        taffish_info "install receipt: $TAFFISH_INSTALL_RECEIPT_PATH"
+        if [ -n "$TAFFISH_LICENSE_SOURCE" ]; then
+            taffish_info "licenses and runtime terms: $TAFFISH_INSTALL_HOME/share/licenses"
+        fi
+        taffish_info "completion files installed under: $TAFFISH_INSTALL_HOME/share/completions"
+        taffish_info "vim files installed under: $TAFFISH_INSTALL_HOME/share/vim"
+    fi
     if [ -n "$TAFFISH_SKILL_SKIP" ]; then
         taffish_info "Skill: skipped ($TAFFISH_SKILL_SKIP); existing Skills unchanged"
         if [ -e "$TAFFISH_INSTALL_HOME/share/skills/$TAFFISH_SKILL_NAME" ]; then
             taffish_warn "existing Skill links may still be active; check the bound MCP version, mode and tools before use"
-            if [ "$(taffish_version_plain)" != 0.13.0 ]; then
+            if ! taffish_skill_version_p; then
                 taffish_warn "older MCP versions may expose management tools without reporting or supporting readonly mode"
             fi
         fi
     else
-        taffish_info "Agent skill: $TAFFISH_SKILL_STATUS; client settings unchanged"
-        taffish_info "Skill links: $TAFFISH_SKILL_LINKED/$TAFFISH_SKILL_SELECTED selected entries in place"
+        taffish_info "Agent skill: $TAFFISH_SKILL_STATUS; Skill links: $TAFFISH_SKILL_LINKED/$TAFFISH_SKILL_SELECTED; client settings unchanged"
+        if [ "$TAFFISH_SKILL_PROBLEM" = 1 ]; then
+            taffish_warn "core installed. Back up changes and review the reported Skill paths. Retry with the same scope and --with-skill to restore missing managed entries; --force does not replace edited Skills."
+        fi
         if [ "$TAFFISH_SKILL_LINKED" -gt 0 ]; then
-            taffish_info "If your AI client is already open and scans one of these links, refresh its Skill list or restart it. Check which path it loads."
+            taffish_info "For an open AI client, refresh its Skill list or restart it."
         fi
     fi
-    taffish_info "SIF cache policy: $TAFFISH_INSTALL_EFFECTIVE_SIF_POLICY"
-    taffish_info "install receipt: $TAFFISH_INSTALL_RECEIPT_PATH"
     taffish_info "post-install: doctor=$TAFFISH_POST_DOCTOR_STATUS config=$TAFFISH_POST_CONFIG_STATUS update=$TAFFISH_POST_UPDATE_STATUS"
-
-    case ":${PATH:-}:" in
-        *":$TAFFISH_INSTALL_BIN_DIR:"*) ;;
-        *)
-            taffish_warn "$TAFFISH_INSTALL_BIN_DIR is not in PATH"
-            printf '%s\n' "  add this to your shell profile:"
-            printf '%s\n' "  export PATH=\"$TAFFISH_INSTALL_BIN_DIR:\$PATH\""
-            ;;
-    esac
-
-    if [ -n "$TAFFISH_LICENSE_SOURCE" ]; then
-        taffish_info "licenses and runtime terms: $TAFFISH_INSTALL_HOME/share/licenses"
-    fi
-    taffish_info "completion files installed under:"
-    printf '  %s\n' "$TAFFISH_INSTALL_HOME/share/completions"
-    taffish_info "vim files installed under:"
-    printf '  %s\n' "$TAFFISH_INSTALL_HOME/share/vim"
+    taffish_check_command_path
 }
 
 taffish_prepare_runtime_license() {
@@ -2376,9 +2572,9 @@ taffish_install_from_stage() {
     fi
     taffish_validate_stage "$_taf_root"
 
-    taffish_info "install scope: $TAFFISH_INSTALL_SCOPE"
-    taffish_info "bin dir      : $TAFFISH_INSTALL_BIN_DIR"
-    taffish_info "TAFFISH home : $TAFFISH_INSTALL_HOME"
+    taffish_detail "install scope: $TAFFISH_INSTALL_SCOPE"
+    taffish_detail "bin dir      : $TAFFISH_INSTALL_BIN_DIR"
+    taffish_detail "TAFFISH home : $TAFFISH_INSTALL_HOME"
 
     if taffish_stage_has_bin_layout "$_taf_root"; then
         _taf_install_src_taf=$_taf_root/bin/taf
@@ -2437,6 +2633,8 @@ taffish_install_from_stage() {
     fi
     taffish_prepare_install_home
     taffish_acquire_install_lock
+    taffish_install_plan
+    taffish_info "$TAFFISH_ACTION ($TAFFISH_INSTALL_SCOPE)"
     taffish_install_license_files
     taffish_make_required_dirs
     if taffish_should_install_mcp; then
@@ -2459,6 +2657,7 @@ taffish_install_from_stage() {
         taffish_warn "cannot safely install Skill under $TAFFISH_INSTALL_HOME"
     fi
 
+    taffish_prepare_path
     taffish_release_install_lock
     taffish_post_install
     taffish_print_post_install_notes
@@ -2515,7 +2714,7 @@ taffish_try_download_raw_binary() {
         for _taf_arch_alias in $(taffish_target_arch_aliases "$_taf_arch"); do
             _taf_asset="$_taf_name-$_taf_os_alias-$_taf_arch_alias-$_taf_version_plain"
             _taf_url=$(taffish_raw_file_url "target/$_taf_asset")
-            taffish_info "trying $_taf_url"
+            taffish_detail "trying $_taf_url"
             if taffish_try_download_file "$_taf_url" "$_taf_out"; then
                 TAFFISH_DOWNLOADED_ASSET=$_taf_asset
                 return 0
@@ -2523,7 +2722,7 @@ taffish_try_download_raw_binary() {
 
             _taf_asset="$_taf_name-$_taf_os_alias-$_taf_arch_alias"
             _taf_url=$(taffish_raw_file_url "target/$_taf_asset")
-            taffish_info "trying $_taf_url"
+            taffish_detail "trying $_taf_url"
             if taffish_try_download_file "$_taf_url" "$_taf_out"; then
                 TAFFISH_DOWNLOADED_ASSET=$_taf_asset
                 return 0
@@ -2610,11 +2809,11 @@ taffish_install_share_tree() {
 taffish_install_from_remote_raw() {
     TAFFISH_INSTALL_SOURCE_KIND=raw
     taffish_resolve_install_paths
-    taffish_info "install scope: $TAFFISH_INSTALL_SCOPE"
-    taffish_info "bin dir      : $TAFFISH_INSTALL_BIN_DIR"
-    taffish_info "TAFFISH home : $TAFFISH_INSTALL_HOME"
-    taffish_info "provider     : $TAFFISH_INSTALL_PROVIDER"
-    taffish_info "source tag   : $(taffish_version_tag)"
+    taffish_detail "install scope: $TAFFISH_INSTALL_SCOPE"
+    taffish_detail "bin dir      : $TAFFISH_INSTALL_BIN_DIR"
+    taffish_detail "TAFFISH home : $TAFFISH_INSTALL_HOME"
+    taffish_detail "provider     : $TAFFISH_INSTALL_PROVIDER"
+    taffish_detail "source tag   : $(taffish_version_tag)"
 
     _taf_bin_dir="$TMPDIR_INSTALL/bin"
     mkdir -p "$_taf_bin_dir" || taffish_die "failed to create temp bin dir"
@@ -2676,6 +2875,8 @@ taffish_install_from_remote_raw() {
 
     taffish_prepare_install_home
     taffish_acquire_install_lock
+    taffish_install_plan
+    taffish_info "$TAFFISH_ACTION ($TAFFISH_INSTALL_SCOPE)"
     taffish_make_required_dirs
     if taffish_should_install_mcp; then
         taffish_install_binaries_transactionally \
@@ -2696,6 +2897,7 @@ taffish_install_from_remote_raw() {
     # Individual downloads have no bundled Skill, but still remember --no-skill.
     taffish_install_skill
 
+    taffish_prepare_path
     taffish_release_install_lock
     taffish_post_install
     taffish_print_post_install_notes
@@ -2720,6 +2922,10 @@ Default online mode (no --local, --archive or --url):
 Options:
   --user                    Install for current user [default]
   --system                  Install system-wide
+  --verbose                 Show detailed verification, paths and setup output
+  --no-modify-path          Remember not to add shell setup (existing entries stay)
+  --modify-path             Enable Bash/Zsh setup even without a terminal
+                            (default user paths only; automatic in interactive installs)
   --no-skill                Skip the bundled Skill and remember this choice
   --with-skill              Enable or restore the bundled Skill and missing links
   --skill-links MODE         all (default), detected (existing client directories),
@@ -2785,7 +2991,7 @@ Release tarball layout:
   LICENSE, vendor/han/LICENSE, licenses/<platform runtime text>
   completion/
   vim-highlight/
-  skills/reproducible-bioinformatics/ (0.13.0 platform packages)
+  skills/reproducible-bioinformatics/ (0.13.0 and later platform packages)
 
 Platform package URLs (0.12.0 and later):
   Official GitHub online installs try https://github.com/taffish/taffish/releases/download/v<version>/<package>
@@ -2827,6 +3033,15 @@ while [ "$#" -gt 0 ]; do
             ;;
         --system)
             TAFFISH_INSTALL_SCOPE=system
+            shift
+            ;;
+        --verbose)
+            TAFFISH_VERBOSE=1
+            shift
+            ;;
+        --modify-path|--no-modify-path)
+            [ "$TAFFISH_MODIFY_PATH" = auto ] || taffish_die "select only one PATH option"
+            if [ "$1" = --modify-path ]; then TAFFISH_MODIFY_PATH=yes; else TAFFISH_MODIFY_PATH=no; fi
             shift
             ;;
         --no-skill)

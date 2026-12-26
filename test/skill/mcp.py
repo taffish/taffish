@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -157,6 +158,54 @@ def query(root, env, skill, *, paired=False):
     return [r["result"] for r in replies]
 
 
+def check_flow(root, env, skill, listing):
+    """Repair the Skill's example through the read-only launcher. Never run its shell."""
+    body = (skill / "SKILL.md").read_text(encoding="utf-8")
+    schemas = {t["name"]: t["inputSchema"]["properties"] for t in listing["tools"]}
+    named = set(re.findall(r"`(taffish_\w+)`", body))
+    assert named <= schemas.keys() | MANAGEMENT | RUN, named - schemas.keys()
+    source = next(s for s in re.findall(r"```taf\n(.*?)```", body, re.S) if "::$2::" in s)
+
+    def preview(tool, draft, args, **options):
+        params = dict(source=draft, args=args, **options)
+        assert params.keys() <= schemas[tool].keys(), (tool, params)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"_meta": META, "name": tool, "arguments": params}}
+        reply = launch(root, env, launcher=skill / "scripts/mcp.sh",
+                       data=(json.dumps(request) + "\n").encode())
+        assert not reply.stderr, reply.stderr
+        result = json.loads(reply.stdout)["result"]
+        return result["isError"], result["structuredContent"]
+
+    values = ["path in", "path out"]
+    broken = source.replace("::$2::", "::$2", 1)
+    failed, data = preview("taffish_validate_source", broken, values)
+    assert not failed and data["ok"] is False and "shell" not in data, data
+    error = data["error"]
+    lines = broken.splitlines(keepends=True)
+    row, col = error["line"] - 1, error["column"] - 1
+    assert "::" in error["hint"] and lines[row][col:].startswith("::$2"), error
+    lines[row] = lines[row][:col] + lines[row][col:].replace("::$2", "::$2::", 1)
+    repaired = "".join(lines)
+    assert repaired == source
+
+    tool = "taffish_compile_source"
+    failed, data = preview(tool, repaired, values[:1])
+    assert failed and data["ok"] is False and "shell" not in data, data
+    assert "$2" in data["error"]["message"] and "args" in data["error"]["hint"], data
+    failed, data = preview(tool, repaired, values)
+    assert not failed and data["ok"] is True, data
+    shell = data["shell"]
+    assert '< "path in" |' in shell and '> "path out"' in shell, shell
+    if {"limit", "offset", "shellSha256"} <= schemas[tool].keys():
+        failed, page = preview(tool, repaired, values, limit=7)
+        assert not failed and page["ok"] and "shell" not in page, page
+        assert page["shellPart"] == shell[:7] and page["nextOffset"] == 7, page
+        assert page["shellSha256"] == hashlib.sha256(shell.encode()).hexdigest(), page
+    assert not (root / "path out").exists()
+    print("PASS Skill Flow diagnostics, repair and preview without execution")
+
+
 def check_server(root, binary, skill, mode, expected):
     env = dict(HOME=str(root), PATH="/usr/bin:/bin")
     if mode is not None:
@@ -172,6 +221,8 @@ def check_server(root, binary, skill, mode, expected):
     assert {"taffish_get_config_paths", "taffish_get_app_interface", "taffish_plan_invocation"} <= names
     assert names.isdisjoint(RUN)
     assert names & MANAGEMENT == (MANAGEMENT if expected == "classic" else set()), names
+    if binary and mode == "readonly":
+        check_flow(root, env, skill, listing)
     if not binary:
         resolved = skill.resolve(strict=True)
         magic, scope, path, home = (resolved.parent / ".taffish-local").read_text().splitlines()

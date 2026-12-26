@@ -27,6 +27,11 @@ token 与机器接口必须一致。
 
 ## 错误处理
 
+`taf check` 静态解析项目，不绑定运行参数。用 `taf compile -- --name Ada`
+核对命名参数并查看生成的 shell。这两条命令都不会运行 Flow。若编译器可定位来源，
+CLI 在 stderr 显示原始行，有修复提示时一并显示。消息保留 `[TAF-ERROR]` 前缀。
+见[编译示例](../taffish-cli/README.md)。
+
 可执行入口在 TAFFISH runtime I/O 和语言初始化前建立内部错误边界。逃逸出命令处理器的
 错误使用 `[TAF-ERROR]` 前缀写入 stderr，并以状态码 1 退出。报告错误本身再次失败时，
 进程仍以失败退出，不向 stdout 写入备用错误信息。正常命令结果和既有非零退出语义不变。
@@ -69,7 +74,7 @@ user
 
 ## Hub 维护命令
 
-用 `taf info gget 0.30.8` 查看该上游版本已收录的最高包装号，用 `taf install --dry-run gget 0.30.8` 预演安装。若要在索引刷新后仍指定同一包装，请传完整 ID，例如 `taf install gget 0.30.8-r2`。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
+用 `taf info gget 0.30.8 --compact --json` 选择该上游版本已收录的最高包装号。记录 `version_id`，用返回的 `selector` 预演该包装的安装。例如，若选择值为 `0.30.8-r2`，则执行 `taf install gget 0.30.8-r2 --dry-run`。详见[查询解析](../../../standards/zh-CN/hub-index-spec.md#查询解析)。
 
 只有普通索引安装和信息查询支持这一简写。卸载时可用 `taf uninstall gget 0.30.8-r2` 或 `taf uninstall taf-gget-v0.30.8-r2`。仍可批量指定相互独立的目标，安装和卸载会在写入前[检查目标](../taf-core/hub-install-uninstall.md)。
 

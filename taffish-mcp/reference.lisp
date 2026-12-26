@@ -80,7 +80,7 @@ that arguments or streams reach the child.~%~%~A~%~A~%~A"
          (record (assoc topic *reference-records* :test #'string-equal))
          (section (%json-get arguments "section" ""))
          (offset (%json-get arguments "offset" 0))
-         (limit (%json-get arguments "limit" 4096)))
+         (limit (%json-get arguments "limit" 3456)))
     (unless (and record (stringp section) (typep offset '(integer 0 *))
                  (typep limit '(integer 1 8192)))
       (error "Expected a reference topic, optional section, offset >= 0 and limit 1..8192."))

@@ -66,6 +66,9 @@
     :initarg :column
     :initform nil
     :reader taffish-error-column)
+   ;; Optional CLI repair key and named substitutions. The native message
+   ;; and the condition report are independent of language and presentation.
+   (hint :initarg :hint :initform nil :reader taffish-error-hint)
    (source-string
     :initarg :source-string
     :initform nil
@@ -74,9 +77,10 @@
    (lambda (condition stream)
      (format stream "~A" (taffish-error-message condition)))))
 
-(defun signal-taffish-error (message &key line column source-string)
+(defun signal-taffish-error (message &key line column source-string hint)
   (error 'taffish-error
          :message message
+         :hint hint
          :line line
          :column column
          :source-string source-string))

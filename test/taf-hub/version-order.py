@@ -45,6 +45,55 @@ def save(index):
     INDEX.write_text(json.dumps(index), encoding="utf-8")
 
 
+def search_metadata():
+    packages = {}
+    for name in ("atlas", "atlas-pro", "chart", "other"):
+        url = "https://example.org/team/" + name
+        record = dict(version_id=LATEST, command={"name": "taf-" + name},
+                      repository_url=url, source={"html_url": url + "/tree/v" + LATEST})
+        if name == "chart":
+            record["meta"] = dict(keywords=["atlas", "taf-atlas", "newick", "layout editor"],
+                                  summary="Tree drawing", category="graphics")
+        packages[name] = dict(name=name, latest=LATEST, versions={
+            LATEST: record, OLD: {"version_id": OLD, "meta": {"keywords": ["retired"]}}})
+    # Discovery may show the package but never another release's command or metadata.
+    for name, latest in (("no-default", None), ("no-record", "9-r1"), ("bad-id", LATEST)):
+        packages[name] = dict(latest=latest, command={"name": "taf-" + name}, versions={
+            LATEST: dict(version_id=OLD if name == "bad-id" else LATEST,
+                         command={"name": "taf-wrong"}, meta={"keywords": ["misleading"]}),
+            OLD: dict(version_id=OLD, meta={"keywords": ["retired"]})})
+    save(dict(schema_version="taffish.index/v1", packages=packages, commands={}))
+    before = INDEX.read_bytes()
+
+    def hits(*terms):
+        return json.loads(run("search", *terms, "--json"))
+
+    result = hits("TrEE", "NEWICK")
+    assert len(result) == 1 and result[0]["name"] == "chart", result
+    assert set(result[0]) == {"name", "kind", "command", "version_id", "repository_url", "container_image"}
+    assert hits("tree") == hits("newick") == hits("graphics", LATEST) == result
+    assert hits("layout-editor") == hits("LAYOUT_EDITOR", "tree") == result
+    assert not hits("layout-editor", "missing") and not hits("no_default")
+    assert hits("https://example.org/team/chart/tree/v" + LATEST) == result
+    assert "meta.keywords" in run("search", "newick")
+    short, = hits("newick", "--compact")
+    assert short == dict(name="chart", command="taf-chart", version_id=LATEST,
+                         kind=None, summary="Tree drawing", matched_fields=["meta.keywords"])
+    assert "Tree drawing" in run("search", "--compact", "newick")
+    assert not hits("missing", "--compact")
+    assert json.loads(run("info", "--compact", "chart", "atlas", "--json"))[1]["summary"] is None
+    for query in ("atlas", "taf-atlas"):
+        assert hits(query, "--limit", "1")[0]["name"] == "atlas"
+    assert not hits("retired") and not hits("newick", "missing")
+    for options in ((), ("--compact",)):
+        assert not hits("misleading", *options)
+        for name in ("no-default", "no-record", "bad-id"):
+            hit, = hits(name, *options)
+            assert hit["name"] == name and hit["command"] == "taf-" + name, hit
+            assert hit["version_id"] is None, hit
+    assert INDEX.read_bytes() == before
+
+
 def local_package(name, identities, latest, kind="flow"):
     records = {}
     for identity in identities:
@@ -262,11 +311,11 @@ def selector_literals():
     index = {"schema_version": "taffish.index/v1", "packages": {"mmseqs2": package},
              "commands": {}}
     save(index)
-    refused("info", "mmseqs2")
-    refused("install", "mmseqs2")
+    for command in ("info", "install"):
+        assert "v18-r1 (vv18-r1)" in refused(command, "mmseqs2")
     for missing in ("1.50b", "1-r2"):
-        refused("info", "mmseqs2", missing)
-        refused("install", "mmseqs2", missing)
+        for command in ("info", "install"):
+            assert "v18-r1 (vv18-r1)" in refused(command, "mmseqs2", missing)
     check_selection("mmseqs2", "18-r10", "mmseqs2", "18")
     check_selection("mmseqs2", "v18-r1", "mmseqs2", "v18")
     check_selection("mmseqs2", "1.50B-r1", "mmseqs2", "1.50B")
@@ -337,7 +386,9 @@ def artifact_or_id():
           "packages": {"driver": app, "kit": local_package("kit", ["1-r1"], "1-r1")}})
     for args in [("info",), ("install", "--force"), ("install", "--repair", "--dry-run")]:
         assert "v" + value in refused(*args, "driver", value)
-    check_selection("driver", value, "driver", "v" + value)
+    row = json.loads(run("info", "driver", "v" + value, "--compact", "--json"))
+    assert row["version_id"] == value and row["selector"] == "v" + value
+    check_selection("driver", value, "driver", row["selector"])
     run("install", value)
     for args in [("which", "--json"), ("uninstall", "--dry-run"), ("uninstall", "--force")]:
         assert "v" + value in refused(*args, "driver", value)
@@ -423,6 +474,34 @@ def prefixed():
     index, package = fixture(identities=(old, latest, numeric), latest=latest)
     # An exact index key must also work without the optional, redundant ID.
     del package["versions"][latest]["version_id"]
+    package["versions"][latest]["meta"] = {"summary": "Recommended"}
+    package["versions"][old]["meta"] = {"description": "Earlier"}
+    index["commands"]["taf-order-demo"] = {"package": "order-demo", "version": old}
+    save(index)
+    def brief(*args):
+        return json.loads(run("info", *args, "--compact", "--json"))
+
+    choice = brief("order-demo")
+    assert set(choice) == {"name", "command", "kind", "version_id", "selector",
+                           "latest", "versions", "summary"}
+    assert choice["latest"] == choice["version_id"] == latest
+    assert set(choice["versions"]) == {old, numeric, latest}
+    assert choice["selector"] == "v" + latest and choice["summary"] == "Recommended"
+    # Copy the selector from an upstream lookup when the numeric ID also exists.
+    assert brief("order-demo", "v0.2.0") == choice
+    assert "taf-order-demo-v" + latest in run("install", "order-demo", choice["selector"], "--dry-run")
+    assert brief("order-demo", choice["selector"]) == choice
+    assert brief("order-demo", latest)["version_id"] == numeric
+    assert brief("taf-order-demo")["version_id"] == old
+    assert brief("taf-order-demo-v" + old)["summary"] == "Earlier"
+    assert "Recommended" in run("info", "order-demo", "--compact")
+    assert "Earlier" in run("info", "taf-order-demo")
+    for arg in ("taf-order-demo", "taf-order-demo-v" + latest):
+        hit, = json.loads(run("search", "--json", arg))
+        assert hit["version_id"] == latest, hit
+    assert not json.loads(run("search", "--json", "taf-order-demo-v" + old))
+    refused("info", "order-demo", "--compact", "v0.3.0-r9")
+    index["commands"].clear()
     save(index)
     assert item("install", "--all")["latest_version_id"] == latest
     run("install", "--all", "--yes")
@@ -432,6 +511,12 @@ def prefixed():
     assert item("upgrade", "--all")["latest_version_id"] == latest
     run("upgrade", "--all", "--yes")
     assert versions() == {old, latest}, versions()
+    # An ID beginning with v needs a second v when passed as a selector.
+    candidates = refused("which", "order-demo")
+    for identity in (old, latest):
+        assert f"order-demo v{identity} (taf-order-demo-v{identity})" in candidates, candidates
+        selected = json.loads(run("which", "order-demo", "v" + identity, "--json"))
+        assert selected["version_id"] == identity, selected
     # Reinstall a Flow with an exact dependency, then with a default one.
     for dep in (latest, "latest"):
         run("uninstall", "order-demo", "v" + old)
@@ -440,6 +525,19 @@ def prefixed():
         save(index)
         install("v" + old)
         assert versions() == {old, latest}, (dep, versions())
+
+    # A hand-authored version can start with a dash. It must not become an option.
+    identity = "-2.4-r12"
+    package["versions"][identity] = dict(
+        name="order-demo", version="-2.4", release=12, version_id=identity,
+        command={"name": "taf-order-demo"}, repository_url=package["repository_url"],
+        source={"local_path": str(ROOT / "source" / "order-demo"), "ref": "v" + identity})
+    package["latest"] = identity
+    save(index)
+    row = brief("order-demo")
+    assert row["version_id"] == identity and row["selector"] == "v" + identity, row
+    assert brief("order-demo", row["selector"]) == row
+    assert "taf-order-demo-v" + identity in run("install", "order-demo", row["selector"], "--dry-run")
 
 
 def mixed():
@@ -645,7 +743,7 @@ def mcp():
     assert inventory() == before, "MCP planner modified installation"
 
 
-CASES = {"mixed": mixed, "prefixed": prefixed, "authoritative": authoritative, "protections": protections,
+CASES = {"search-metadata": search_metadata, "mixed": mixed, "prefixed": prefixed, "authoritative": authoritative, "protections": protections,
          "selector": selector, "selector-literals": selector_literals,
          "install-preflight": install_preflight, "uninstall-preflight": uninstall_preflight,
          "dependency-preflight": dependency_preflight, "case-fold": case_fold,

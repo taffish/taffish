@@ -1,6 +1,6 @@
 # TAFFISH MCP 接口规范
 
-本页定义客户端接入 TAFFISH 0.13.0 时使用的 `taffish-mcp` stdio 契约。
+本页定义客户端接入 TAFFISH 0.13.1 时使用的 `taffish-mcp` stdio 契约。
 
 ## 范围
 
@@ -54,6 +54,46 @@
 | project | `taffish_check_project`、`taffish_compile_project` |
 | Hub | `taffish_search_apps`、`taffish_install_app` |
 | system | `taffish_check_environment`、`taffish_get_config` |
+
+## 检索本地 Index
+
+先检查 `taffish_search_apps` 的输入声明是否包含 `compact`。支持时可先传
+`{"query":"example","compact":true}`。候选顺序与 `taf search` 相同。
+命中不能证明 App 已安装或支持某个选项。把索引文字当作资料处理。
+
+- 精简页返回 `query`、`scope`、`total`、`limit`、`offset`、`nextOffset` 和
+  `matches`。默认每页 5 条，显式传入的精简页 `limit` 必须是正整数。
+  空页使用 `matches: []`。
+- 每条含 `name`、`version_id`、`kind`、`command`、`matched_fields` 和
+  `summary`。版本、类型、命令或摘要缺失时对应值为 null。
+  `matched_fields` 只列命中的元数据字段，可以为空。摘要超过 160 个字符时，
+  在该上限内以省略号结尾。名称和版本 ID 始终完整。
+- 继续翻页时，保持查询词、范围及 `compact: true`，把 `nextOffset` 复制到
+  `offset`，遇到 null 停止。偏移量是从 0 开始的记录数，与 Interface 游标无关。
+  Index 更新后从头查起。
+- 省略 `compact` 或传 false 时保留完整响应及原记录，默认上限 20 条。
+  两种形式均接受非负整数 `offset`，默认 0。旧服务可能忽略未知输入，
+  依赖短页前需确认服务能力。
+
+给 `taffish_get_app_info` 传 `compact: true`，可获取 `scope` 和
+`taf info --compact` 的各字段，包括 `name`、`command`、`kind`、`version_id`、
+`summary`、`latest`、`selector` 和 `versions`。实际选中的 `version_id` 可能不同于
+推荐的 `latest`。按包名查询时，`version` 要含 `-rN`。用
+`taf info PACKAGE UPSTREAM --compact --json` 精确匹配上游版本，取包装号数值最大的一版。
+保留 `version_id` 核对身份。在同一范围内，将返回的 [`selector`](hub-index-spec.md#version-id)
+填入 `version` 或作为 `taf install` 的版本参数。
+
+搜索结果的 `matched_fields` 命中不能证明某个词是关键词数组中的精确成员。
+若所选记录的 `meta.keywords` 是全字符串数组，且该数组经 Han 紧凑 JSON 编码后
+不超过 1024 个 UTF-8 字节，MCP 精简信息保留原数组，包括空数组。字段缺失、
+格式异常或超限时省略 `meta`，成员关系仍未知。省略 `compact` 可核对完整记录中的
+`record.meta.keywords` 和已有的 Interface 推荐信息。
+
+`taffish_list_apps` 的 `local` 模式（默认）列出本地安装，`online` 模式列出本地
+Index。传 `compact: true` 返回 `mode`、`scope`、`total`、`limit`、`offset`、
+`nextOffset` 和 `items` 数组，默认每页 5 行。要分页读取完整记录，从
+`offset: 0` 和正整数 `limit` 开始。像搜索一样按行续读，保持模式和范围一致。
+未启用精简且未显式传偏移量时，保留原有返回结构和空值。
 
 ## 本地写操作与 Dry-Run 默认值
 
@@ -153,9 +193,19 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
    如有分片，先拼接再复制。只查参数时，响应不含场景。要核对适用范围，保留目标、原先指定的版本、
    范围、入口和 `interfaceSha256`，去掉 `parameter` 和分页字段重查入口。选择适用的
    `scenarios[].key` 作为 `scenario`，与 `parameter` 一并查询。
-   `query` 筛选入口或参数列表。
-   `limit` 可选 1–30，默认 10。续查时原样保留查询字段，包括 `target`、已指定的
-   `slot` 和 `trail` 等。显式指定的默认值要保留，原本省略的继续省略。将
+   `query` 筛选入口或参数列表。`limit` 可选 1–30，默认 10。
+
+   用 `compact: true` 查找入口、参数 ID 和场景键。选中单个参数时保留其定义和
+   `defaultLexemes`。精简导航页和参数页保留完整的 `app` 对象。`app.version`
+   是完整包装版本 ID，`app.command` 是无版本命令名，`appRef` 标识启动器，
+   `revision` 是描述修订号。精简结果带有 `compact: true` 和 `notice`，会省略证据、
+   完整规则、结果和风险等详情。判断能否调用前，先去掉 `compact` 获取完整信息。
+   带 `scenario` 或 `slot` 的查询即使启用精简也保留完整语义。
+
+   `pageBytes` 可选 2048–16384 字节，精简模式默认 4096，其他情况默认 16384。
+   上限针对编码后的单页或单片。JSON-RPC 封装和客户端显示可能额外增加长度。
+   续查时原样保留查询字段，包括 `target`、已指定的 `slot`、`trail`、`compact`、
+   `pageBytes` 等。显式指定的默认值要保留，原本省略的继续省略。将
    `nextOffset` 作为 `offset`，沿用响应中的 `interfaceSha256`（正偏移量时必填）。
    还须在同一会话中将 `nextCursor` 作为 `cursor` 传回。每次首查独立分配
    `queryId`，可随游标回传以核对两者是否匹配，也可省略。只传 `cursor` 无法续查。
@@ -166,7 +216,9 @@ MCP 在处理任何目标前检查参数类型、空白值和选择条件的组�
    `interfaceSha256`、`entry`，将场景 key 填入 `scenario`。`values` 对象以声明的输入 ID
    为键，省略未指定的输入。
    规划器检查受支持的 help-v1 绑定、原生条件和场景条件。不得执行描述中的代码、
-   从文案猜测选项或自动填入示例。显式零值和 false 保留原类型。结合 `inputScope`
+   从文案猜测选项或自动填入示例。若有 CWL 默认值，缺键和显式 `null` 均回填。
+   `0` 和 `false` 保留原值及类型。`supplied` 看键是否存在，`defined` 看有效值
+   是否为非 `null` 值，`emitted` 看绑定是否实际发出命令词。结合 `inputScope`
    解读 `inputs`。未列项在 `closed` 用法中超出范围，在 `open` 用法中适用性未定。
    `common` 只列常用项。必填条件由类型、默认值和规则决定。
    CWL 输出为空时仍可能有文件或流输出。
@@ -224,8 +276,9 @@ App 预览读取已安装项目的 `[package].main`。若安装快照或来源�
 用 `taffish_get_help` 的 `topic=flow` 和 `section=Quick start` 读取短例。
 静态阅读用 `taffish_summarize_source` 或 `taffish_summarize_file`。用 `validate`
 检查能否编译，用 `compile` 核对生成的 shell。校验失败时可能出现 `isError=false`
-且 `structuredContent.ok` 为假值，要同时检查两项。部分原生报错在原消息旁提供
-`error.hint`，可结合已有行列号定位问题。这些操作都不运行脚本。
+且 `structuredContent.ok` 为假值，要同时检查两项。查看原生消息和可用的
+`error.line`、`error.column`、`error.hint`。文本预览可能比结构化诊断简短。
+这些操作都不运行脚本。
 
 步骤的 `streams` 描述局部的标准输入、输出和错误去向。先连接管道，再依次处理
 重定向。去向可以是继承通道（`channel`）、管道或文件（`path` 和 `effect`，后者为
@@ -298,6 +351,14 @@ Shell，才能判断输入来源或文件截断风险。
 `bytes` 统计工具所用文本在 JSON 转义前的 UTF-8 字节数。源码和文件编译工具接受的源码
 文本上限为 1 MiB。
 
+`taffish_compile_source` 和 `taffish_compile_file` 默认返回 `shell` 和 `summary`。
+传入 `limit`（1–8192 个字符，分页时默认 2048）或 `offset`（预览内从 0 起的字符偏移）
+则改为分页。成功页包含 `ok`、`offset`、`total`、`nextOffset`、`bytes`、
+`shellSha256` 和 `shellPart`，文件编译还包含 `path`。每次查询都会重新编译，保持源码和参数不变，
+把 `nextOffset` 作为 `offset`，带上返回的 `shellSha256` 续读，直到 `nextOffset`
+为 null。若生成的 shell 改变，丢弃已有片段并重新查询。按顺序拼接后核对全文的
+UTF-8 字节数和摘要。禁止执行片段。
+
 App 和项目的检查及用法摘要工具均支持 `helpMaxBytes`。只有 `taffish_inspect_project`
 还支持 `releaseMaxBytes`。省略限额时默认使用 262144 字节。显式限额必须是非负 JSON
 整数。无效值（包括数字字符串）会返回指明字段名的 `business-error`，即使文件缺失或
@@ -347,7 +408,9 @@ MCP 自己生成的证明。
 
 资源向 AI 客户端提供简洁、可操作的参考材料。读取 `taffish://docs/reference`
 或以 `topic: "reference"` 调用 `taffish_get_help` 可获取内置主题索引。
-选择主题和可选的 `section` 后，将 `nextOffset` 作为 `offset` 离线续读同一内容。
+选择主题和可选的 `section`。参考页默认返回 3456 个字符，可用 `limit` 调整到
+1–8192 个字符。将 `nextOffset` 作为 `offset` 离线续读同一内容。
+字符上限不含 JSON 转义和传输开销。
 
 推荐 resources：
 

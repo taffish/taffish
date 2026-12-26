@@ -109,4 +109,14 @@
                     (return-from emit-block shell-string)
                     (error "FINALIZE-FUNCTION must return shell-string, but got: ~S"
                            (type-of shell-string))))))))))
-  (error "No emitter matched tag: ~A" tag))
+  (let* ((number (%block-tag-line-number lines))
+         (head (and number (taf-result-p taf-result)
+                    (taf-program-p (taf-result-program taf-result))
+                    (find number (taf-program-lines (taf-result-program taf-result))
+                          :key #'taf-line-line-number)))
+         (source (and head (taf-line-raw-string head)))
+         (start (and source (position #\< source))))
+    (signal-taffish-error
+     (%format-character-string "No emitter matched tag: ~A" tag)
+     :line number :column (when start (1+ start))
+     :source-string source :hint '("tag"))))

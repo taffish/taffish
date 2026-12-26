@@ -24,12 +24,12 @@ All platforms require a Common Lisp implementation, POSIX shell tools and Git.
 
 Maintainer builds by release
 
-| Platform | 0.11.0 | 0.12.0–0.13.0 |
+| Platform | 0.11.0 | 0.12.0–0.13.1 |
 | --- | --- | --- |
 | macOS Apple Silicon | SBCL, with Homebrew `zstd` at runtime | SBCL without core compression, distributed as `.tar.xz` |
 | Linux x86_64 | LispWorks | LispWorks, distributed as `.tar.gz` |
 
-The 0.13.0 Apple Silicon package requires macOS 15 or later. The system `tar` can unpack its archive. The current SBCL build without core compression links only macOS system libraries and does not need Homebrew `zstd`. The Linux installer requires `tar` and `gzip`. Installing the prebuilt commands requires no Lisp installation. Maintainers need LispWorks to reproduce the Linux release build. CCL and ECL development builds remain available. Before each release, verify the final signed packages, clean installation and upgrade from the previous release on both platforms.
+The 0.13.1 Apple Silicon package requires macOS 15 or later. The system `tar` can unpack its archive. The current SBCL build without core compression links only macOS system libraries and does not need Homebrew `zstd`. The Linux installer requires `tar` and `gzip`. Installing the prebuilt commands requires no Lisp installation. Maintainers need LispWorks to reproduce the Linux release build. CCL and ECL development builds remain available. Before each release, verify the final signed packages, clean installation and upgrade from the previous release on both platforms.
 
 ## Load For Development
 
@@ -143,11 +143,11 @@ Check the generated commands:
 
 These unsuffixed files are local build outputs. Maintainer release payloads are
 renamed/copied to versioned file names such as
-`taf-darwin-arm64-0.13.0` before signing and packaging.
+`taf-darwin-arm64-0.13.1` before signing and packaging.
 
 ## Binary Smoke Test
 
-Run the signed package checks as a **non-root user**. The installer skips the Skill for root in personal scope, and these checks require personal discovery links. On Linux, read the [LispWorks runtime terms](../../../licenses/LISPWORKS-RUNTIME.txt) first. Under revision 2, installing or using TAFFISH means you accept the terms. Run the checks only if you agree and are authorized to accept them. For 0.13.0 the script tests the default behavior in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
+Run the signed package checks as a **non-root user**. The installer skips the Skill for root in personal scope, and these checks require personal discovery links. On Linux, read the [LispWorks runtime terms](../../../licenses/LISPWORKS-RUNTIME.txt) first. Under revision 2, installing or using TAFFISH means you accept the terms. Run the checks only if you agree and are authorized to accept them. From the 0.13 release line onward, the script tests the default behavior in a custom prefix and passes `--accept-runtime-license` for the Gitee personal install.
 
 From the repository root, verify both archives, install the native package in a temporary directory and run the smoke test.
 
@@ -222,28 +222,28 @@ If your LispWorks executable has a different command name or path, invoke that e
 
 ## Packaging a platform release
 
-The published 0.11.0 tag carries six individual executables and their signed `SHA256SUMS`. The 0.13.0 packaging configuration uses SBCL built without core compression on macOS arm64 and LispWorks on Linux amd64. Run each program's `--version` on its native platform and verify its runtime dependencies before signing. Keep the version in the source and the default in the installer template in sync, then regenerate both installers.
+The published 0.11.0 tag carries six individual executables and their signed `SHA256SUMS`. The 0.13.1 packaging configuration uses SBCL built without core compression on macOS arm64 and LispWorks on Linux amd64. Run each program's `--version` on its native platform and verify its runtime dependencies before signing. Keep the version in the source and the default in the installer template in sync, then regenerate both installers.
 
-Place the release public key `TAFFISH-RELEASE-KEY.asc` and the six executables in `target/`. Name each executable `<program>-<platform>-<version>`, for example `taf-darwin-arm64-0.13.0`. From the repository root, run the unified signing and packaging entrypoint:
+Place the release public key `TAFFISH-RELEASE-KEY.asc` and the six executables in `target/`. Name each executable `<program>-<platform>-<version>`, for example `taf-darwin-arm64-0.13.1`. From the repository root, run the unified signing and packaging entrypoint:
 
 ```sh
 cd target
-./make-sha-asc.sh 0.13.0
+./make-sha-asc.sh 0.13.1
 ```
 
-The script detects the version from the six filenames, writes and signs `SHA256SUMS`, verifies the release key and executable digests, then creates both platform archives in `packages-0.13.0/`. An existing valid signature for the same manifest is reused, and packaging still proceeds. When several versions are present, select one with `./make-sha-asc.sh VERSION`. No separate `package-release.sh` step is needed.
+When the six filenames identify a single version, you can omit the version argument. The script writes and signs `SHA256SUMS`, verifies the release key and executable digests, then creates both platform archives in `packages-0.13.1/`. An existing valid signature for the same manifest is reused, and packaging still proceeds. When several versions are present, select one with `./make-sha-asc.sh VERSION`. No separate `package-release.sh` step is needed.
 
 The macOS archive also produces 8 MiB transport parts (`.part-aa`, `.part-ab`, etc.) and an ordered `.parts` checksum list for Gitee. Linux remains one `.tar.gz`. The complete macOS archive is retained for GitHub and local installation; splitting does not change its bytes or existing signatures. To add parts to an already signed archive without rebuilding or signing, run from `target/`:
 
 ```sh
-./make-sha-asc.sh --split-only packages-0.13.0/taffish-0.13.0-darwin-arm64.tar.xz
+./make-sha-asc.sh --split-only packages-0.13.1/taffish-0.13.1-darwin-arm64.tar.xz
 ```
 
 Existing parts or manifests are never overwritten. The `.parts` list is transport metadata, not a replacement for the signed full-archive checksum. Packaging uses the standard `split` utility; installation joins parts with `cat`.
 
 The output contains the macOS `.tar.xz`, Linux `.tar.gz`, outer manifest `ARCHIVE-SHA256SUMS`, release public key and a second `make-sha-asc.sh` for signing the archives. Each archive includes its three executables, the shared six-program manifest and signature, public key, completions, Vim files and license notices. The macOS archive includes `licenses/SBCL-NOTICES.txt`; the Linux archive includes `licenses/LISPWORKS-RUNTIME.txt`. Both archives must be rebuilt when the shared inner manifest or signature changes, even if only the macOS executables were replaced.
 
-The 0.13.0 archives include the same `skills/reproducible-bioinformatics/` files. The packager and installer generator share [a file and mode list](../../../install/skill-files.txt). Scripts use `0755` and other files use `0644`. After editing the list, regenerate both [installers](../../../install/README.md#files). Local bindings and discovery links are created at installation time. The outer archive signature covers the bundled Skill.
+From the 0.13 release line onward, both platform archives include the same `skills/reproducible-bioinformatics/` files. The packager and installer generator share [a file and mode list](../../../install/skill-files.txt). Scripts use `0755` and other files use `0644`. After editing the list, regenerate both [installers](../../../install/README.md#files). Local bindings and discovery links are created at installation time. The outer archive signature covers the bundled Skill.
 
 Signing uses an installed UTF-8 locale for GPG and Pinentry; checksum processing uses the C locale. Packaging uses `sh`, `tar`, `shasum`, `gpg` and `gpgv`. The macOS system tar compresses both formats directly. Hosts using GNU tar also need `xz` and `gzip`.
 
@@ -262,12 +262,12 @@ For recovery or automation, the same script supports separate stages:
 ./make-sha-asc.sh "$version" "$payload_dir" "$output_dir"
 ```
 
-The optional version precedes any custom directory arguments. An explicit output directory must be outside the source and input directories, under an existing parent. `--sign-only` accepts a version and input directory, but no output directory. The older `scripts/package-release.py` interface delegates to `--package-only`; it does not sign the programs. When only the Skill or accompanying notices change, reuse the verified programs and inner signature with `./make-sha-asc.sh --package-only 0.13.0`. Rebuild both archives and macOS parts, then sign the new outer manifest.
+The optional version precedes any custom directory arguments. An explicit output directory must be outside the source and input directories, under an existing parent. `--sign-only` accepts a version and input directory, but no output directory. The older `scripts/package-release.py` interface delegates to `--package-only`; it does not sign the programs. When only the Skill or accompanying notices change, reuse the verified programs and inner signature with `./make-sha-asc.sh --package-only 0.13.1`. Rebuild both archives and macOS parts, then sign the new outer manifest.
 
 Enter the output directory and run its generated signing script. It checks both archives against `ARCHIVE-SHA256SUMS`, then uses the release key to create `ARCHIVE-SHA256SUMS.asc`. It stops if that signature already exists and preserves the file. An old outer signature applies only to its original manifest.
 
 ```sh
-cd packages-0.13.0
+cd packages-0.13.1
 ./make-sha-asc.sh
 ```
 
@@ -275,7 +275,7 @@ Publish the two archives, macOS `.parts` manifest and every listed `.part-*` fil
 
 Also attach the two complete platform archives, `ARCHIVE-SHA256SUMS`, `ARCHIVE-SHA256SUMS.asc` and `TAFFISH-RELEASE-KEY.asc` to the GitHub Release for that tag. Verify that all five assets are downloadable and byte-identical to the tagged files. On each platform, install from the default GitHub source with `--verify gpg` and check that the log reports `GitHub Release` and both manifests pass signature verification.
 
-Once both signed packages are available, repeat the [non-root preparation](#binary-smoke-test) on each platform from the repository root. The same Linux license terms apply. For 0.13.0 the script verifies both archives and uses Python 3 to check the names, order, digests and exact bytes of the macOS parts against the verified archive.
+Once both signed packages are available, repeat the [non-root preparation](#binary-smoke-test) on each platform from the repository root. The same Linux license terms apply. For 0.13.1 the script verifies both archives and uses Python 3 to check the names, order, digests and exact bytes of the macOS parts against the verified archive.
 
 The script installs the native package twice in temporary directories. The custom prefix supplies the binaries for the external tests. A separate personal installation checks the default Skill links, file contents, executable permissions and MCP launcher. [Skill checks](../../../test/README.md#bundled-skill)
 
@@ -285,7 +285,7 @@ scratch=$(mktemp -d) &&
   test/run-tests.sh --target-dir "$scratch/release/target"
 ```
 
-Verify an upgrade from the published 0.12.0 using the same installation prefix, then check anonymous downloads from both tagged sources after publication. [Installer instructions](../../../install/README.md)
+On both platforms, test a clean install and an upgrade from the signed 0.13.0 release with the same scope and prefix. Verify all three versions, the receipt, the bundled Skill and the preservation of existing user settings. After publication, test anonymous downloads from both tagged sources. [Installer instructions](../../../install/README.md)
 
 ## Current Public API Boundary
 
