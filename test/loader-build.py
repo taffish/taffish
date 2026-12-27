@@ -88,6 +88,11 @@ def check_loader(implementation, work):
         for name in PROGRAMS:
             result = subprocess.check_output([str(target / name), "--version"], text=True, timeout=30)
             assert result.split() == [name, version], (name, result)
+        if implementation == "ccl":
+            # A stock CCL kernel interprets -I before MCP can answer --version.
+            result = subprocess.check_output([str(target / "taffish-mcp"), "--version", "-I"],
+                                             text=True, timeout=30)
+            assert result.split() == ["taffish-mcp", version], result
 
     def fingerprint(name):
         path = target / name

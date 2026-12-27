@@ -97,6 +97,15 @@ def block_roundtrip():
     ]
     write(ROOT / "glob-match", "fixture\n")
     check_args(compile_source(block(), ["@step:", *values]), values)
+    # The runtime must leave application options intact even before a literal --.
+    options = [
+        "-b", "-d", "--batch", "--debug", "--no-sigtrap", "--avx", "--no-avx",
+        "-I", "missing.image", "-Iref", "--image-name", "a path",
+        "-R", "1", "-R2", "--heap-reserve", "3",
+        "-S", "4", "-S5", "--stack-size", "6",
+        "-Z", "7", "-Z8", "--thread-stack-size", "9", "", "--", "-b", "--",
+    ]
+    check_args(compile_source(block(), ["@step:", *options]), options)
     # Caller expansion happens before TAFFISH; single quotes retain literal $HOME.
     path = write(ROOT / "caller.taf", block())
     shell = invoke([

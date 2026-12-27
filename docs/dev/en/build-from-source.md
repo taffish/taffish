@@ -85,7 +85,11 @@ ecl -shell ./load-taffish.lisp -- --compile
 
 If your CCL installation has no `ccl` launcher on PATH, invoke its executable by path (for example, `darm64cl` on Apple Silicon).
 
-ECL builds require Unicode ECL, a C compiler, headers and a linker. CCL builds require a 64-bit installation. The project uses ECL 26.5.5 and CCL 1.14 on macOS arm64 and Linux x86-64. To keep builds from different implementations side by side, the existing shell command accepts a separate output directory for each build.
+ECL builds require Unicode ECL, a C compiler, headers and a linker. The project uses ECL 26.5.5 and 64-bit CCL 1.14 on macOS arm64 and Linux x86-64.
+
+For CCL, use the full distribution with its matching `lisp-kernel/` sources, GNU Make and the platform compiler tools. On Apple Silicon use Xcode 16.4 or compatible developer tools with `mig`. On Linux x86-64 also install GNU `m4` and binutils. The build compiles one private copy of the kernel per invocation so that options such as `-b`, `-d` and `-I` reach the application unchanged. Your CCL installation stays intact. These tools are only needed at build time.
+
+To keep builds from different implementations side by side, use a separate output directory for each build.
 
 ```sh
 work=$(mktemp -d)

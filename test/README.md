@@ -64,7 +64,7 @@ sh test/source-build.sh ecl "$work/ecl"
 # Or: sh test/source-build.sh ccl "$work/ccl"
 ```
 
-This checks that compiler failure leaves no partial output and that a second build refuses an occupied directory. It builds all three commands and exercises their binary smoke, arguments, stdin and terminal progress using paths with spaces. The resulting commands remain in the chosen directory under `bin/`. See the [source build instructions](../docs/dev/en/build-from-source.md) for prerequisites and running the full suite.
+This checks that compiler failure leaves no partial output and that a second build refuses an occupied directory. It builds all three commands and exercises their binary smoke, arguments, stdin and terminal progress using paths with spaces. The argument checks compare option-like values byte for byte and verify that `taf run -b` and `--backend` select the same backend in nested Flows. The resulting commands remain in the chosen directory under `bin/`. See the [source build instructions](../docs/dev/en/build-from-source.md) for prerequisites and running the full suite.
 
 To test the root loader, choose the installed implementation. Set `LISPWORKS` to the executable path if needed.
 

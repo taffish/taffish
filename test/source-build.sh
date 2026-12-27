@@ -43,7 +43,9 @@ fi
 ln -s "$bin" "$scratch/programs with spaces"
 bin="$scratch/programs with spaces"
 set -- --taf "$bin/taf" --taffish "$bin/taffish" --taffish-mcp "$bin/taffish-mcp"
-for check in binary/smoke taffish/file-args-and-defaults taf-project/run-stdin-process-boundary \
+for check in binary/smoke taffish/file-args-and-defaults \
+    taffish/argument-contract-block-roundtrip taf-project/flow-backend \
+    taf-project/run-stdin-process-boundary \
     taf-project/run-concurrent-temp-directories taf-system/command-progress-update; do
     sh "$root/test/run-tests.sh" "$@" --filter "$check"
 done

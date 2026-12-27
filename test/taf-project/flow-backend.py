@@ -90,6 +90,15 @@ def check(ambient, *args, exported=None):
 
 
 check("docker", "run", "-b", "podman")
+check("docker", "run", "--backend", "podman")
 check("podman", "run", "--backend", "docker")
 check("podman", "run")
 check("docker", "compile", exported="podman")
+
+# A swallowed option would run the Flow with the default backend.
+for flag in ("-b", "--backend"):
+    events.write_text("")
+    result = subprocess.run([taf, "run", flag], cwd=parent, env=env,
+                            capture_output=True, timeout=30)
+    assert result.returncode == 1 and b"--backend" in result.stderr, result
+    assert not events.read_bytes(), flag

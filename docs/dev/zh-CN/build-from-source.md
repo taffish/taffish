@@ -85,7 +85,11 @@ ecl -shell ./load-taffish.lisp -- --compile
 
 如果 PATH 中没有 `ccl` 命令，可使用 CCL 可执行文件的实际路径，例如 Apple Silicon 上的 `darm64cl`。
 
-ECL 构建需要 Unicode ECL 及配套的 C 编译器、头文件和链接器，CCL 构建需要 64 位实现。项目在 macOS arm64 和 Linux x86-64 上使用 ECL 26.5.5 与 CCL 1.14。需要同时保留两种实现的产物时，可通过原有 shell 脚本为每次构建指定独立的输出目录。
+ECL 构建需要 Unicode ECL 及配套的 C 编译器、头文件和链接器。项目在 macOS arm64 和 Linux x86-64 上使用 ECL 26.5.5 与 64 位 CCL 1.14。
+
+使用 CCL 时，请准备包含对应 `lisp-kernel/` 源码的完整发行包、GNU Make 和平台编译工具。Apple Silicon 上使用 Xcode 16.4 或带有 `mig` 的兼容开发工具。Linux x86-64 还需 GNU `m4` 和 binutils。每次构建只编译一次内核的临时副本，让 `-b`、`-d`、`-I` 等选项原样传给应用。已安装的 CCL 保持不变。这些工具仅在构建时使用。
+
+需要同时保留两种实现的产物时，可为每次构建指定独立的输出目录。
 
 ```sh
 work=$(mktemp -d)

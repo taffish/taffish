@@ -73,6 +73,31 @@
   (deliver entry (uiop:native-namestring (program-path name)) 5))
 
 #+ccl
+(defun ccl-application-kernel ()
+  ;; The C kernel processes -b, -I, etc. before it loads the Lisp image.
+  ;; Keep its initialization, but give its option parser only argv[0].
+  ;; Build once per private stage and never edit the installed CCL tree.
+  (let ((kernel (merge-pathnames (ccl::standard-kernel-name) *build-stage*))
+        (source (merge-pathnames "lisp-kernel/" *build-stage*)))
+    (unless (probe-file kernel)
+      (uiop:run-program (list "cp" "-RL" (namestring (truename "ccl:lisp-kernel;"))
+                              (uiop:native-namestring source))
+                        :error-output t)
+      (let* ((file (merge-pathnames "pmcl-kernel.c" source))
+             (text (uiop:read-file-string file))
+             (call "process_options(argc,argv,utf_16_argv);")
+             (pos (search call text)))
+        (unless (and pos (not (search call text :start2 (1+ pos))))
+          (error "Unsupported CCL kernel option parser in ~A" file))
+        (with-open-file (out file :direction :output :if-exists :supersede)
+          (write-string text out :end pos)
+          (write-string "process_options(1,argv,utf_16_argv); /* TAFFISH: pass all arguments */" out)
+          (write-string text out :start (+ pos (length call)))))
+      (uiop:run-program (list (ccl::make-program) "-B" "-C" (ccl::kernel-build-directory))
+                        :directory source :output t :error-output :output))
+    kernel))
+
+#+ccl
 (progn
   (defclass taffish-application (ccl::application) ())
   ;; --help, --version and all other arguments belong to the chosen TAFFISH program.
@@ -84,4 +109,4 @@
     (ccl:save-application (program-path name)
                           :toplevel-function (symbol-function (find-symbol function package))
                           :application-class 'taffish-application
-                          :init-file nil :mode #o755 :prepend-kernel t)))
+                          :init-file nil :mode #o755 :prepend-kernel (ccl-application-kernel))))
