@@ -36,6 +36,22 @@ TAFFISH works at the level of a single command. Here, `0.12.1` identifies the Fa
 
 Use `taffish-mcp` to check installed App parameters, inspect TAF scripts and Flows, and preview calls offline. [Connect in read-only mode](docs/dev/en/taffish-mcp/usage.md#connect-in-read-only-mode-first) for inspection. For daily work, [pair management and execution connections](docs/dev/en/taffish-mcp/usage.md#prepare-and-run-in-one-conversation) in a compatible client. The default `classic` mode allows management changes and disables execution. On a configured `execute` connection, check prerequisites and review the exact inputs, outputs, image and limits. Each eligible plan requires your independent approval before it can start. [System architecture](docs/architecture/README.en.md)
 
+## Container Images for Developers
+
+All versioned tool images in the TAFFISH Hub are published on [GitHub Container Registry](https://github.com/orgs/taffish/packages) and mirrored to [Docker Hub](https://hub.docker.com/u/taffish).
+
+Developers are welcome to use these images directly in their own applications, workflows and container builds. No TAFFISH installation is required.
+
+```sh
+# GitHub Container Registry
+docker pull ghcr.io/taffish/fastqc:0.12.1-r1
+
+# Docker Hub
+docker pull taffish/fastqc:0.12.1-r1
+```
+
+We recommend using explicit version tags for reproducibility. Third-party software retains its original license.
+
 ## Quick Install
 
 TAFFISH 0.13.2 includes `taf`, `taffish` and `taffish-mcp` with Han Lisp 0.5.1 built in. You can install and check the commands without a separate Lisp installation, compiler or container backend. [Release notes](docs/releases/v0.13.2.md)

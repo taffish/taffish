@@ -35,6 +35,22 @@ taf-fastqc-v0.12.1-r1 fastqc reads.fq.gz
 
 使用 `taffish-mcp` 可离线查询已安装 App 的参数、检查 TAF 脚本和 Flow 并预览调用。只需检查时可[以只读模式连接](docs/dev/zh-CN/taffish-mcp/usage.md#先以只读模式连接)。日常使用时，可在支持多服务的客户端中[配对管理和运行连接](docs/dev/zh-CN/taffish-mcp/usage.md#在同一对话准备和运行)。默认的 `classic` 模式允许管理写入，关闭执行功能。在配置好的 `execute` 连接上，先检查运行条件，核对输入、输出、镜像和资源限额。每份符合条件的计划须经你独立批准后才能启动。[系统架构](docs/architecture/README.zh-CN.md)
 
+## 面向开发者的容器镜像
+
+TAFFISH Hub 收录的所有版本化工具镜像均发布于 [GitHub Container Registry](https://github.com/orgs/taffish/packages)，并同步至 [Docker Hub](https://hub.docker.com/u/taffish)。
+
+欢迎开发者直接使用这些镜像构建自己的应用、工作流和容器镜像，无需安装 TAFFISH。
+
+```sh
+# GitHub Container Registry
+docker pull ghcr.io/taffish/fastqc:0.12.1-r1
+
+# Docker Hub
+docker pull taffish/fastqc:0.12.1-r1
+```
+
+建议使用明确的版本标签，便于复现工具环境。第三方软件保留各自的原始许可证。
+
 ## 快速安装
 
 0.13.2 提供 `taf`、`taffish` 和 `taffish-mcp`，内置 Han Lisp 0.5.1。安装和验证命令无需另装 Lisp、编译器或容器后端。[发布说明（英文）](docs/releases/v0.13.2.md)
